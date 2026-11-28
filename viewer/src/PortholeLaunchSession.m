@@ -11,6 +11,8 @@
     NSMutableData *_errTail;
     BOOL _finished;
     BOOL _spawned;
+    BOOL _started;       // -start ran: the delegate is there to hear a failure
+    BOOL _stopPending;   // the launcher stopped before -start; report it then
     NSMutableArray *_held;     // messages read by -holdUntil:, delivered by -start
     NSMutableData *_partial;   // a line -holdUntil: had only begun to read
 }
@@ -166,7 +168,9 @@ static NSInteger PortholeHoldEndFor(NSDictionary *m) {
     // What a hold read, in order, before anything read from here on.
     NSArray *held = [[_held copy] autorelease];
     [_held release]; _held = nil;
+    _started = YES;
     for (NSDictionary *m in held) [self deliver:m];
+    if (_stopPending) [self stoppedWithoutAWord];
     int fd = _readFD;
     NSData *seed = [[_partial copy] autorelease] ?: [NSData data];
     [_partial release]; _partial = nil;
@@ -187,6 +191,9 @@ static NSInteger PortholeHoldEndFor(NSDictionary *m) {
 // output open), without ready or error: report it with the tail of what it said on stderr.
 - (void)stoppedWithoutAWord {
     if (_finished) return;
+    // During a hold the launcher can stop before the app delegate exists (AppKit services the main
+    // queue before didFinishLaunching): keep the report for -start rather than lose it.
+    if (!_started) { _stopPending = YES; return; }
     _finished = YES;
     NSString *tail;
     @synchronized (self) {

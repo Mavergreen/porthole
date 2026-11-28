@@ -116,6 +116,18 @@ static void ready_then_eof_reports_no_failure(void) {
     assert([r.events isEqualToArray:(@[@"ready:/s::"])]);
 }
 
+// A launcher that dies silently during the hold: its termination report may run before the delegate
+// exists (AppKit services the main queue before didFinishLaunching). The failure must still arrive.
+static void silent_exit_during_hold_still_fails(void) {
+    PortholeLaunchSession *s = [[[PortholeLaunchSession alloc] initWithLauncher:@"/usr/bin/false" arguments:@[]] autorelease];
+    assert([s holdUntil:in(2)] == PortholeHoldEnded);
+    pump(^BOOL{ return NO; });   // the termination handler's main-queue report runs now, with no delegate
+    Rec *r = [[[Rec alloc] init] autorelease]; s.delegate = r;
+    [s start];
+    pump(^BOOL{ return r.events.count >= 2; });
+    assert(r.events.count == 1 && [r.events[0] hasPrefix:@"failed:"]);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -219,7 +231,7 @@ int main(void) {
 
         hold_ends_on_ready(); hold_ends_on_ask(); hold_ends_on_quiet(); hold_ends_on_a_work_step();
         hold_reads_a_line_split_across_writes(); hold_times_out(); hold_partial_line_completes_after_start();
-        hold_sees_eof(); ready_then_eof_reports_no_failure();
+        hold_sees_eof(); ready_then_eof_reports_no_failure(); silent_exit_during_hold_still_fails();
 
         printf("test_launch_wire: OK\n");
     }

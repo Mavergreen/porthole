@@ -66,7 +66,7 @@
     PortholeLaunchSession *_launch;       // the launcher we run with --launch, until it says ready
     PortholeLaunchWindow *_launchWindow;  // its progress window, made on first need
     BOOL _preparing;                      // --prepare: show setup, then quit; never connect
-    PortholeLaunchFeedback *_feedback;    // when the launch window shows, and when the Dock shows progress
+    PortholeLaunchFeedback *_feedback;    // when the launch window shows
     NSTimeInterval _held;                 // how long main() held the launch before AppKit started
     BOOL _openAfterPrepare;               // opened while preparing: open the app once the build is done
     NSString *_runningImage;              // the image the app's container runs, from the launcher
@@ -180,7 +180,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [NSApp setMainMenu:[self buildMainMenu]];   // real App/Edit/Window menus
     [self setUpMenuBridge];
     // Started with --launch: run the app's launcher until it says which socket to connect. Its window
-    // shows for real work, a question or an error; a routine launch shows Dock progress instead.
+    // shows for real work, a question or an error; a routine launch shows nothing (main() held it while the Dock bounced).
     // Otherwise connect straight away: a socket path argument > PORTHOLE_SOCKET > a temp default.
     PortholeLaunchArgs *la = PortholeParseLaunchArgs([[NSProcessInfo processInfo] arguments]);
     if (la.launcherPath) {
@@ -1003,7 +1003,8 @@ int main(void) {
             PortholeHoldEnd end = [held holdUntil:[t0 dateByAddingTimeInterval:PortholeLaunchFallbackSeconds]];
             heldFor = -[t0 timeIntervalSinceNow];
             static const char *why[] = { "ready", "needs the app", "launcher output ended", "time limit" };
-            NSLog(@"Porthole: launch held %.2fs (%s)", heldFor, why[end]);
+            NSLog(@"Porthole: launch held %.2fs (%s)", heldFor,
+                  (size_t)end < sizeof why / sizeof why[0] ? why[end] : "?");
         }
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
