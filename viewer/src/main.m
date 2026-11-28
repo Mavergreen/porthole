@@ -16,7 +16,6 @@
 #import "PortholeLaunchSession.h"
 #import "PortholeLaunchWindow.h"
 #import "PortholeLaunchFeedback.h"
-#import "PortholeDockProgress.h"
 #import "PortholeUpdateItem.h"
 
 // The native (Cocoa) shell. It drives a remote-display session through the
@@ -68,12 +67,17 @@
     PortholeLaunchWindow *_launchWindow;  // its progress window, made on first need
     BOOL _preparing;                      // --prepare: show setup, then quit; never connect
     PortholeLaunchFeedback *_feedback;    // when the launch window shows, and when the Dock shows progress
-    PortholeDockProgress *_dockProgress;
+    NSTimeInterval _held;                 // how long main() held the launch before AppKit started
     BOOL _openAfterPrepare;               // opened while preparing: open the app once the build is done
     NSString *_runningImage;              // the image the app's container runs, from the launcher
     BOOL _appShownSomething;              // the app has put up a window or tray of its own
     PortholeURLQueue *_urls;              // links to the app, held until it is up
     BOOL _launchedAtLogin;                // a Login Item launch: stay put until the user activates it
+}
+
+- (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held {
+    if ((self = [super init])) { _launch = [launch retain]; _held = held; }
+    return self;
 }
 
 // ---- session event callbacks (backend -> shell), bridged from C ----
@@ -180,13 +184,14 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     // Otherwise connect straight away: a socket path argument > PORTHOLE_SOCKET > a temp default.
     PortholeLaunchArgs *la = PortholeParseLaunchArgs([[NSProcessInfo processInfo] arguments]);
     if (la.launcherPath) {
-        _launch = [[PortholeLaunchSession alloc] initWithLauncher:la.launcherPath arguments:la.launcherArgs];
+        // main() already ran and held a routine launch (the Dock bounced meanwhile); a prepare starts here.
+        if (!_launch) _launch = [[PortholeLaunchSession alloc] initWithLauncher:la.launcherPath arguments:la.launcherArgs];
         _launch.delegate = self;
         _preparing = la.prepare;
-        _dockProgress = [[PortholeDockProgress alloc] init];
         _feedback = [[PortholeLaunchFeedback alloc] initWithSink:self preparing:_preparing];
+        // Feedback first: -start delivers what the hold read (ready, a question, an error) at once.
+        [_feedback startAfterHold:_held];   // an install's prepare is why the window exists, so it shows at once
         [_launch start];
-        [_feedback start];   // an install's prepare is why the window exists, so it shows at once
         return;
     }
     NSString *socketPath = la.socketPath;
@@ -215,7 +220,6 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [NSApp activateIgnoringOtherApps:YES];
 }
 - (void)feedbackCloseWindow { [_launchWindow close]; }
-- (void)feedbackDockProgress:(BOOL)on { if (on) [_dockProgress start]; else [_dockProgress stop]; }
 - (void)feedbackSchedule:(PortholeFeedbackTimer)timer after:(NSTimeInterval)seconds {
     [self performSelector:@selector(feedbackTimer:) withObject:@(timer) afterDelay:seconds];
 }
@@ -370,7 +374,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title {
     PortholeNewWindowAction action = PortholeNewWindowFor(overrideRedirect, _appShownSomething, [NSApp isActive],
                                                           _launchedAtLogin, _trayPopupPending);
-    if (!overrideRedirect) { [self appIsUp]; [_feedback firstWindow]; }
+    if (!overrideRedirect) [self appIsUp];
     NSString *tracked = PortholeTrackedTitle(overrideRedirect, title);
     if (tracked) { _titles[@(wid)] = tracked; [self titlesChanged]; }
     // Every window after the main one is positioned at its server (root) position
@@ -985,9 +989,25 @@ int main(void) {
     // viewer: a dead peer is a disconnect, and the disconnect path is what leaves the recovery marker.
     signal(SIGPIPE, SIG_IGN);
     @autoreleasepool {
+        // A routine launch is held here, before NSApplication exists: until AppKit starts, LaunchServices
+        // keeps the app launching and the Dock bounces its icon, as for a native app that is slow to start
+        // (measured on 10.9.5; holding inside -finishLaunching doesn't work, the run loop signals ready).
+        // The hold ends when the launcher says ready or needs the app to show something, or at the time
+        // limit, after which the launch window shows where it's got to.
+        PortholeLaunchSession *held = nil;
+        NSTimeInterval heldFor = 0;
+        PortholeLaunchArgs *la = PortholeParseLaunchArgs([[NSProcessInfo processInfo] arguments]);
+        if (la.launcherPath && !la.prepare) {
+            held = [[[PortholeLaunchSession alloc] initWithLauncher:la.launcherPath arguments:la.launcherArgs] autorelease];
+            NSDate *t0 = [NSDate date];
+            PortholeHoldEnd end = [held holdUntil:[t0 dateByAddingTimeInterval:PortholeLaunchFallbackSeconds]];
+            heldFor = -[t0 timeIntervalSinceNow];
+            static const char *why[] = { "ready", "needs the app", "launcher output ended", "time limit" };
+            NSLog(@"Porthole: launch held %.2fs (%s)", heldFor, why[end]);
+        }
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-        PortholeAppDelegate *d = [[PortholeAppDelegate alloc] init];
+        PortholeAppDelegate *d = [[PortholeAppDelegate alloc] initWithHeldLaunch:held held:heldFor];
         [app setDelegate:d];
         [app run];
     }
