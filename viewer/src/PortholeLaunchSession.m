@@ -1,6 +1,8 @@
 #import "PortholeLaunchSession.h"
 #include <unistd.h>
 #include <signal.h>
+#include <poll.h>
+#include <errno.h>
 
 @implementation PortholeLaunchSession {
     int _readFD, _writeFD;
@@ -8,6 +10,9 @@
     NSFileHandle *_stderr;
     NSMutableData *_errTail;
     BOOL _finished;
+    BOOL _spawned;
+    NSMutableArray *_held;     // messages read by -holdUntil:, delivered by -start
+    NSMutableData *_partial;   // a line -holdUntil: had only begun to read
 }
 @synthesize delegate = _delegate;
 
@@ -45,7 +50,59 @@
     return self;
 }
 
-- (void)dealloc { [_task release]; [_stderr release]; [_errTail release]; [super dealloc]; }
+- (void)dealloc { [_task release]; [_stderr release]; [_errTail release]; [_held release]; [_partial release]; [super dealloc]; }
+
+// Split whole lines off the front of buf, handing each launcher message to take.
+static void PortholeTakeLines(NSMutableData *buf, void (^take)(NSDictionary *m)) {
+    for (;;) {
+        const char *b = buf.bytes; NSUInteger len = buf.length, i = 0;
+        while (i < len && b[i] != '\n') i++;
+        if (i == len) return;
+        NSString *line = [[[NSString alloc] initWithBytes:b length:i encoding:NSUTF8StringEncoding] autorelease];
+        [buf replaceBytesInRange:NSMakeRange(0, i + 1) withBytes:NULL length:0];
+        NSDictionary *m = line ? [PortholeLaunchSession messageFromLine:line] : nil;
+        if (m) take(m);
+    }
+}
+
+// Does this message end a hold, and how? -1: it doesn't (a routine step, progress, anything unknown).
+static NSInteger PortholeHoldEndFor(NSDictionary *m) {
+    NSString *t = m[@"t"];
+    if ([t isEqualToString:@"ready"]) return PortholeHoldReady;
+    if ([t isEqualToString:@"step"]) {
+        id r = m[@"routine"];
+        return [r isKindOfClass:[NSNumber class]] && [r boolValue] ? -1 : PortholeHoldNeedsApp;
+    }
+    if ([t isEqualToString:@"ask"] || [t isEqualToString:@"error"] || [t isEqualToString:@"prepared"]
+        || [t isEqualToString:@"quiet"]) return PortholeHoldNeedsApp;
+    return -1;
+}
+
+- (PortholeHoldEnd)holdUntil:(NSDate *)deadline {
+    [self spawn];
+    if (!_held) _held = [[NSMutableArray alloc] init];
+    if (!_partial) _partial = [[NSMutableData alloc] init];
+    __block NSInteger end = -1;
+    for (;;) {
+        NSTimeInterval left = [deadline timeIntervalSinceNow];
+        if (left <= 0) return PortholeHoldDeadline;
+        struct pollfd pfd = { _readFD, POLLIN, 0 };
+        int r = poll(&pfd, 1, (int)(left * 1000) + 1);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return r == 0 ? PortholeHoldDeadline : PortholeHoldEnded;
+        char chunk[4096];
+        ssize_t n = read(_readFD, chunk, sizeof chunk);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return PortholeHoldEnded;
+        [_partial appendBytes:chunk length:(NSUInteger)n];
+        NSMutableArray *held = _held;
+        PortholeTakeLines(_partial, ^(NSDictionary *m) {
+            [held addObject:m];
+            if (end < 0) end = PortholeHoldEndFor(m);
+        });
+        if (end >= 0) return (PortholeHoldEnd)end;
+    }
+}
 
 - (void)deliver:(NSDictionary *)m {
     NSString *t = m[@"t"];
@@ -62,7 +119,9 @@
     else if ([t isEqualToString:@"quiet"]) [d launchSessionQuiet:self];
 }
 
-- (void)start {
+- (void)spawn {
+    if (_spawned) return;
+    _spawned = YES;
     if (_stderr) {
         // A blocking read on its own thread, like stdout's: on 10.9 a readabilityHandler keeps its
         // source firing at EOF even after it is cleared, spinning a core for the app's whole life.
@@ -100,21 +159,25 @@
             [[[_task standardError] fileHandleForWriting] closeFile];
         }
     }
+}
+
+- (void)start {
+    [self spawn];
+    // What a hold read, in order, before anything read from here on.
+    NSArray *held = [[_held copy] autorelease];
+    [_held release]; _held = nil;
+    for (NSDictionary *m in held) [self deliver:m];
     int fd = _readFD;
+    NSData *seed = [[_partial copy] autorelease] ?: [NSData data];
+    [_partial release]; _partial = nil;
     [self retain];   // released when the reader finishes
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSMutableData *buf = [NSMutableData data]; char chunk[4096]; ssize_t n;
+        NSMutableData *buf = [NSMutableData dataWithData:seed]; char chunk[4096]; ssize_t n;
         while ((n = read(fd, chunk, sizeof chunk)) > 0) @autoreleasepool {
             [buf appendBytes:chunk length:(NSUInteger)n];
-            for (;;) {
-                const char *b = buf.bytes; NSUInteger len = buf.length, i = 0;
-                while (i < len && b[i] != '\n') i++;
-                if (i == len) break;
-                NSString *line = [[[NSString alloc] initWithBytes:b length:i encoding:NSUTF8StringEncoding] autorelease];
-                [buf replaceBytesInRange:NSMakeRange(0, i + 1) withBytes:NULL length:0];
-                NSDictionary *m = line ? [PortholeLaunchSession messageFromLine:line] : nil;
-                if (m) dispatch_async(dispatch_get_main_queue(), ^{ [self deliver:m]; });
-            }
+            PortholeTakeLines(buf, ^(NSDictionary *m) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self deliver:m]; });
+            });
         }
         dispatch_async(dispatch_get_main_queue(), ^{ [self stoppedWithoutAWord]; [self release]; });
     });

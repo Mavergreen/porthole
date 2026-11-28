@@ -30,6 +30,92 @@ static void pump(BOOL (^cond)(void)) {
 }
 static void put(int fd, const char *s) { write(fd, s, strlen(s)); }
 
+// ---- The hold: read before AppKit runs, deliver nothing until start, then replay in order. ----
+typedef struct { int toViewer[2], toLauncher[2]; } Pipes;
+static PortholeLaunchSession *holdSession(Pipes *p, Rec **rec) {
+    assert(pipe(p->toViewer) == 0 && pipe(p->toLauncher) == 0);
+    PortholeLaunchSession *s = [[[PortholeLaunchSession alloc] initWithReadFD:p->toViewer[0] writeFD:p->toLauncher[1]] autorelease];
+    *rec = [[[Rec alloc] init] autorelease]; s.delegate = *rec;
+    return s;
+}
+static NSDate *in(double sec) { return [NSDate dateWithTimeIntervalSinceNow:sec]; }
+
+static void hold_ends_on_ready(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    put(p.toViewer[1], "{\"t\":\"step\",\"text\":\"a\",\"routine\":true}\n{\"t\":\"progress\",\"fraction\":0.5}\n");
+    put(p.toViewer[1], "{\"t\":\"ready\",\"socket\":\"/s\"}\n");
+    assert([s holdUntil:in(2)] == PortholeHoldReady);
+    assert(r.events.count == 0);
+    [s start];
+    assert([r.events isEqualToArray:(@[@"routine:a", @"progress:0.50", @"ready:/s::"])]);
+}
+
+static void hold_ends_on_ask(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    put(p.toViewer[1], "{\"t\":\"step\",\"text\":\"a\",\"routine\":true}\n{\"t\":\"ask\",\"id\":\"q1\",\"text\":\"?\",\"choices\":[\"A\",\"B\"]}\n");
+    assert([s holdUntil:in(2)] == PortholeHoldNeedsApp);
+    [s start];
+    assert([[r.events lastObject] isEqualToString:@"ask:q1:2"]);
+}
+
+static void hold_ends_on_quiet(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    put(p.toViewer[1], "{\"t\":\"quiet\"}\n");
+    assert([s holdUntil:in(2)] == PortholeHoldNeedsApp);
+}
+
+static void hold_ends_on_a_work_step(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    put(p.toViewer[1], "{\"t\":\"step\",\"text\":\"Downloading\"}\n");
+    assert([s holdUntil:in(2)] == PortholeHoldNeedsApp);
+}
+
+static void hold_reads_a_line_split_across_writes(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    int w = p.toViewer[1];
+    put(w, "{\"t\":\"ready\",\"so");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{ put(w, "cket\":\"/s\"}\n"); });
+    assert([s holdUntil:in(2)] == PortholeHoldReady);
+}
+
+static void hold_times_out(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    NSDate *t0 = [NSDate date];
+    assert([s holdUntil:in(0.3)] == PortholeHoldDeadline);
+    double e = -[t0 timeIntervalSinceNow];
+    assert(e >= 0.29 && e < 1.0);
+}
+
+static void hold_partial_line_completes_after_start(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    put(p.toViewer[1], "{\"t\":\"step\",\"text\":\"a\",\"routine\":true}\n{\"t\":\"rea");
+    assert([s holdUntil:in(0.3)] == PortholeHoldDeadline);
+    [s start];
+    put(p.toViewer[1], "dy\",\"socket\":\"/s\"}\n");
+    pump(^BOOL{ return r.events.count >= 2; });
+    assert([r.events isEqualToArray:(@[@"routine:a", @"ready:/s::"])]);
+}
+
+static void hold_sees_eof(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    close(p.toViewer[1]);
+    assert([s holdUntil:in(2)] == PortholeHoldEnded);
+    [s start];
+    pump(^BOOL{ return r.events.count >= 2; });   // time for a wrongful second report
+    assert(r.events.count == 1 && [r.events[0] isEqualToString:@"failed:The app's setup stopped unexpectedly."]);
+}
+
+static void ready_then_eof_reports_no_failure(void) {
+    Pipes p; Rec *r; PortholeLaunchSession *s = holdSession(&p, &r);
+    put(p.toViewer[1], "{\"t\":\"ready\",\"socket\":\"/s\"}\n");
+    close(p.toViewer[1]);
+    assert([s holdUntil:in(2)] == PortholeHoldReady);
+    [s start];
+    pump(^BOOL{ return r.events.count >= 2; });
+    assert([r.events isEqualToArray:(@[@"ready:/s::"])]);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -130,6 +216,10 @@ int main(void) {
         assert([r8.events[0] isEqualToString:@"routine:Checking"]);
         assert([r8.events[1] isEqualToString:@"step:Downloading"]);
         assert([r8.events[2] isEqualToString:@"step:Odd"]);
+
+        hold_ends_on_ready(); hold_ends_on_ask(); hold_ends_on_quiet(); hold_ends_on_a_work_step();
+        hold_reads_a_line_split_across_writes(); hold_times_out(); hold_partial_line_completes_after_start();
+        hold_sees_eof(); ready_then_eof_reports_no_failure();
 
         printf("test_launch_wire: OK\n");
     }
