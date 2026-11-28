@@ -21,8 +21,8 @@ grep -q 'fetch_clang22.sh' "$ROOT/build/fetch-s6.sh" \
 if grep -qE '^CC="clang ' "$ROOT/build/fetch-s6.sh"; then
   fail "build/fetch-s6.sh: still compiles with a bare PATH clang"
 fi
-grep -qE -- '--preset (cross|native)|MavericksClang22Toolchain\.cmake' "$ROOT/.github/workflows/release.yml" \
-  || fail ".github/workflows/release.yml: configures without the clang22 toolchain (use --preset cross)"
+grep -qE -- '--preset x86_64|MavericksClang22Toolchain\.cmake' "$ROOT/.github/workflows/release.yml" \
+  || fail ".github/workflows/release.yml: configures without the clang22 toolchain (use --preset x86_64)"
 # skarnet's Makefiles assign AR/RANLIB/STRIP with :=, so only make's command line can set them.
 [ "$(grep -cE '^make .*AR="\$AR" RANLIB="\$RANLIB" STRIP=' "$ROOT/build/fetch-s6.sh")" -ge 4 ] \
   || fail "build/fetch-s6.sh: every make (build and install, skalibs and s6) must pass clang22's AR/RANLIB/STRIP"

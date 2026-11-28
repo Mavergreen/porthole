@@ -1,8 +1,9 @@
 name: release
 
 # Porthole is a Mavericks app that IS its own upstream, so it is versioned by DATE with no
-# -mavericks suffix: a release is YYYYMMDD.N, from shipyard's self-upstream-version.sh (the date is
-# the day Porthole's own code last changed). push/PR to main build + test only; a manual
+# -mavericks suffix: a release is YYYYMMDD.N, the declared self-upstream-date scheme (INGREDIENTS.md
+# ## Versioning; the date is the day Porthole's own code last changed), derived once by version-check.
+# push/PR to main build + test only; a manual
 # workflow_dispatch cuts + publishes a release. Build -> signed .pkg +
 # Sparkle appcast -> the shared publish-release.yml (which mints the tag, checksums, notes body).
 # Built on Linux; installed and tested on Mac OS X 10.9 in a VM (vm-test).
@@ -18,7 +19,7 @@ permissions:
   contents: write
 
 # Only a pull_request supersedes -- keyed per ref, so a force-push replaces its own predecessor.
-# Everything else (a branch push, a *-mavericks.* tag, a workflow_dispatch) is keyed per RUN and is
+# Everything else (a branch push, a workflow_dispatch) is keyed per RUN and is
 # therefore alone in its group: never queued, never evicted, never cancelled.
 #
 # cancel-in-progress:false was never the protection it looked like: it protects the RUNNING job and
@@ -26,7 +27,7 @@ permissions:
 # the old shared group discarded runs silently. golang lost one on 2026-09-09, 13 seconds after the
 # run that evicted it.
 #
-# This repo publishes only from a tag or a dispatch, but keeps the family's one shape: most of the
+# This repo publishes only from a dispatch, but keeps the family's one shape: most of the
 # family's product repos auto-cut on a push to main, and a rule that holds only in some of them is a
 # rule nobody can apply from memory.
 concurrency:
@@ -36,7 +37,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The one place the version is decided: the declared scheme's tag (release-version.sh), and whether
+  # this run publishes it (only a workflow_dispatch does). check-release-version.sh refuses a mismatched
+  # version, and a publishing run whose notes are missing (release-notes/<tag>/changes/, unless only
+  # pins moved).
+  version-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read }
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      publish: ${{ steps.tag.outputs.publish }}
+      mode: ${{ steps.tag.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }   # the history and <date>.N tags the version reads
+
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+
+      - id: tag
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -eu
+          mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
+          t="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product porthole --mode "$mode")"
+          pub=no
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && pub=yes
+          sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product porthole --version "$t" --sha "$GITHUB_SHA" \
+            --mode "$mode" --publishing "$pub"
+          { echo "tag=$t"; echo "publish=$pub"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
+          echo "version=$t publish=$pub mode=$mode"
+
   build:
+    needs: version-check
     # Linux, like most of the family: the pinned clang22 cross-builds every Mac binary against the 10.9
     # SDK, the llvm-* readers measure them, and shipyard's stevedore seams make the pkg. What needs a
     # Mac to RUN -- the macOS-only tests and the transport's real relay -- runs on 10.9 in vm-test.
@@ -47,12 +82,12 @@ jobs:
     # is fixed; this is the backstop that makes the NEXT hang cheap and legible instead of silent.
     timeout-minutes: 45
     outputs:
-      ver: ${{ steps.ver.outputs.ver }}
-      publish: ${{ steps.ver.outputs.publish }}
+      ver: ${{ needs.version-check.outputs.tag }}
+      publish: ${{ needs.version-check.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # self-upstream-version.sh reads history and the <date>.N tags
+          fetch-depth: 0
 
       - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
@@ -65,16 +100,8 @@ jobs:
           echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build" >> "$GITHUB_ENV"
           echo "PH_BUILD=$RUNNER_TEMP/mm-build/porthole-cross" >> "$GITHUB_ENV"
 
-      - name: Version (YYYYMMDD.N) + publish decision
-        id: ver
-        run: |
-          set -eu
-          ver="$(sh "$SHIPYARD_SCRIPTS/self-upstream-version.sh")"
-          pub=no
-          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && pub=yes
-          printf '%s\n' "$ver" > VERSION
-          { echo "ver=$ver"; echo "publish=$pub"; } >> "$GITHUB_OUTPUT"
-          echo "version=$ver publish=$pub"
+      - name: Pin the version decided by version-check
+        run: printf '%s\n' "${{ needs.version-check.outputs.tag }}" > VERSION
 
       # The pinned clang22 (components/clang22/version), unpacked once by fetch_clang22.sh and kept.
       - name: Cache the pinned clang22
@@ -116,8 +143,8 @@ jobs:
           UPD_APP="$PH_BUILD/_build/porthole-updater.app" \
           PORTHOLE_TRANSPORT_DIR="$PH_BUILD/_build/engine-bin" \
           PORTHOLE_STANDIN_DIR="$PH_BUILD/_build/standin" \
-            sh packaging/macos/build_pkg.sh "${{ steps.ver.outputs.ver }}" \
-               "$PH_BUILD/dist/porthole-${{ steps.ver.outputs.ver }}.pkg" \
+            sh packaging/macos/build_pkg.sh "${{ needs.version-check.outputs.tag }}" \
+               "$PH_BUILD/dist/porthole-${{ needs.version-check.outputs.tag }}.pkg" \
                "$PH_BUILD/_build/viewer/Porthole.app"
 
       # Generate the single notes file ONCE, before it has two consumers: the appcast's <description>
@@ -125,16 +152,16 @@ jobs:
       # does not check out the repo (dist/RELEASE_NOTES.md is uploaded below with the rest of dist/*).
       # Same bytes, same file, read twice -- so the Release page and Sparkle tell one story.
       - name: Generate release notes
-        if: steps.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         run: |
           set -eu
-          VER="${{ steps.ver.outputs.ver }}"
+          VER="${{ needs.version-check.outputs.tag }}"
           sh "$SHIPYARD_SCRIPTS/release-notes.sh" \
             --tag "$VER" --version "$VER" \
             --product Porthole --min-os 10.9.5 --out "$PH_BUILD/dist/RELEASE_NOTES.md"
 
       - name: EdDSA-sign the .pkg + generate the Sparkle appcast
-        if: steps.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}   # sign_and_appcast.sh fetches ed25519-sign via `gh`
@@ -142,7 +169,7 @@ jobs:
           set -eu
           # printenv, not [ -n "$SPARKLE_PRIVATE_KEY" ]: the shell never expands the key, so no trace can print it
           printenv SPARKLE_PRIVATE_KEY | grep -q . || { echo "::error::SPARKLE_PRIVATE_KEY secret not set"; exit 1; }
-          VER="${{ steps.ver.outputs.ver }}"
+          VER="${{ needs.version-check.outputs.tag }}"
           PKG="$(ls "$PH_BUILD"/dist/porthole-*.pkg | head -1)"
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/$VER"
           sh "$SHIPYARD_SCRIPTS/sign_and_appcast.sh" \
@@ -156,9 +183,9 @@ jobs:
       # floor and version scheme (INGREDIENTS.md "Conformance deviations" excuses the rest)?
       # Gated like the signing step and run after it: the checker cross-validates appcast<->pkg.
       - name: Artifact conformance
-        if: steps.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         run: |
-          sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$PH_BUILD/dist" "${{ steps.ver.outputs.ver }}" \
+          sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$PH_BUILD/dist" "${{ needs.version-check.outputs.tag }}" \
             | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
 
       - name: The build must not have written into the source tree
@@ -174,7 +201,7 @@ jobs:
   # bats-core, unpacked, not installed; it runs on 10.9's bash 3.2); Longboat (for clang22's SDK), clang22,
   # cmake and shipyard are the family's own pkgs, for the tests that compile or configure.
   vm-test:
-    needs: build
+    needs: [version-check, build]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -231,7 +258,7 @@ jobs:
             done
             # Porthole's pkg requires Container Tools (--requires container-tools), as a user's Mac has it.
             for p in deps/container-tools-*.pkg; do sudo installer -pkg "$p" -target /; done
-            V='${{ needs.build.outputs.ver }}'
+            V='${{ needs.version-check.outputs.tag }}'
             sudo installer -pkg "dist/porthole-$V.pkg" -target /
             sh build/check-transport.sh --run-only /Applications/Porthole.app/Contents/Resources/engine/bin
 
@@ -271,7 +298,7 @@ jobs:
   # base-image.yml exists to BUILD the same image (via the same script, no push) on every PR that can
   # change it. Without that, a rotted pin stays invisible until a release dispatch goes red.
   base-image:
-    needs: build
+    needs: [version-check, build]
     if: needs.build.outputs.publish == 'yes'
     runs-on: ubuntu-latest   # Linux, for `docker build` of the amd64 image
     permissions:
@@ -293,7 +320,7 @@ jobs:
         run: |
           set -eu
           IMG=ghcr.io/mavergreen/porthole-base
-          VER="${{ needs.build.outputs.ver }}"
+          VER="${{ needs.version-check.outputs.tag }}"
           # One script assembles the context and reads the XPRA_VERSION pin, so this job and the
           # PR-time base-image.yml build byte-identical instructions.
           sh build/build-base-image.sh "$IMG:$VER" "$IMG:latest"
@@ -305,8 +332,8 @@ jobs:
         run: |
           set -eu
           docker logout ghcr.io
-          docker rmi "ghcr.io/mavergreen/porthole-base:${{ needs.build.outputs.ver }}"
-          docker pull "ghcr.io/mavergreen/porthole-base:${{ needs.build.outputs.ver }}"
+          docker rmi "ghcr.io/mavergreen/porthole-base:${{ needs.version-check.outputs.tag }}"
+          docker pull "ghcr.io/mavergreen/porthole-base:${{ needs.version-check.outputs.tag }}"
 
   # Before anything is published: no log of this run, and no file about to be released, carries a
   # piece of the signing key. shipyard's publish-release.yml looks for this job's record on any signed
@@ -325,11 +352,13 @@ jobs:
 
   # A Porthole whose base image is missing can build no app at all (20260802.5 shipped that way).
   publish:
-    needs: [build, vm-test, scan, base-image]
-    if: needs.build.outputs.publish == 'yes'
+    needs: [version-check, build, vm-test, scan, base-image]
+    if: needs.version-check.outputs.publish == 'yes'
     permissions:
       contents: write
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
     with:
-      version: ${{ needs.build.outputs.ver }}
+      version: ${{ needs.version-check.outputs.tag }}
+      product: porthole
+      release-mode: ${{ needs.version-check.outputs.mode }}
       artifact: porthole

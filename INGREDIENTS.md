@@ -28,7 +28,7 @@ private half is the `SPARKLE_PRIVATE_KEY` CI secret.
 
 Every Mac binary (the viewer, the updater, the s6 transport) is compiled by the pinned clang22, chosen by
 `cmake/MavericksClang22Toolchain.cmake` before `project()` and by `build/fetch-s6.sh`; configure with
-`shipyard-cmake --preset native` on 10.9 or `--preset cross` on a modern Mac. **Deviation:** that toolchain
+`shipyard-cmake --preset x86_64` on any host. **Deviation:** that toolchain
 file lives here because shipyard has no shared way to select the pinned clang22 (each product rolls its own:
 make's `build/toolchain.sh`, iterm2's inputs file) and `include(Mavericks)` still defaults to the AppleClang
 gate. It is written to move into shipyard unchanged; once shipyard ships it, this copy goes.
@@ -72,6 +72,10 @@ check would agree with itself, and a protocol break would surface only as "the a
 The client currently advertises `6.5.1` while the image pins `6.5.2`. That is known and left alone:
 it demonstrably works, and changing what the client claims to be is a live handshake change with no
 test to catch a regression.
+
+## Versioning
+
+- self-upstream-date
 
 ## Conformance deviations
 

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Porthole -- the app-agnostic viewer-generator ENGINE, built as its own top-level product:
-# `shipyard-cmake --preset native` (on 10.9) or `--preset cross` (on a modern Mac) -- or, by hand,
+# `shipyard-cmake --preset x86_64` (on any host) -- or, by hand,
 # `-DCMAKE_TOOLCHAIN_FILE=cmake/MavericksClang22Toolchain.cmake -DMAVERICKS_CLANG22_PIN=components/clang22`
 # -- produces Porthole.app with no product repo and no container, compiled by the pinned clang22. Per-app
 # name/icon are resolved at RUNTIME by `porthole materialize`, never baked here. Product repos
@@ -29,7 +29,7 @@ project(porthole VERSION ${PORTHOLE_VERSION} LANGUAGES C OBJC)
 # on PATH -- Xcode's on a CI runner, clang22 at another release on a 10.9 box).
 if(NOT MAVERICKS_CLANG22_ROOT)
   message(FATAL_ERROR "porthole compiles only with the pinned clang22: configure with a preset "
-    "(shipyard-cmake --preset native|cross), or -DCMAKE_TOOLCHAIN_FILE=cmake/MavericksClang22Toolchain.cmake "
+    "(shipyard-cmake --preset x86_64), or -DCMAKE_TOOLCHAIN_FILE=cmake/MavericksClang22Toolchain.cmake "
     "-DMAVERICKS_CLANG22_PIN=components/clang22")
 endif()
 # A reused build dir keeps the compiler it detected first, whatever the toolchain now says: a pin bump (or
