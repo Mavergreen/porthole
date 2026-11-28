@@ -1,0 +1,1 @@
+Opening an app now bounces its Dock icon until the app is ready, as a Mac app that is slow to start does.
