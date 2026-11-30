@@ -39,7 +39,10 @@ while [ "$_i" -lt 20 ] && ! lpstat -r >/dev/null 2>&1; do sleep 0.3; _i=$((_i + 
 # non-dumpable helper's /proc to authenticate a peer (1Password's browser support).
 # The ambient cap survives the uid drop and later execs (xpra, its start-child, app).
 #@ENDIF
-exec env HOME=@HOME@ XDG_RUNTIME_DIR=/run/user/1000 @EXTRA_ENV@\
+# XCURSOR_SIZE: xpra's virtual screen is 8192x4096 with no DPI, so libXcursor would default to its
+# short side / 48 (85 px) and apps draw cursors 3-4x a Mac's. 24 is X's usual size. (A Retina viewer
+# would want twice this and to show the image at half size.)
+exec env HOME=@HOME@ XDG_RUNTIME_DIR=/run/user/1000 XCURSOR_SIZE=24 @EXTRA_ENV@\
   setpriv --reuid @USER@ --regid @USER@ --init-groups \
 #@IF PTRACE
     --inh-caps +sys_ptrace --ambient-caps +sys_ptrace \

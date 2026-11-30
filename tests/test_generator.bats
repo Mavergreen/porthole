@@ -268,6 +268,13 @@ version_conf() {  # $1 = dir, $2 = APP_VERSION line or empty
   [ -n "$tz" ] && [ -n "$xp" ] && [ "$tz" -lt "$xp" ] || { echo "tz=$tz xpra=$xp"; return 1; }
 }
 
+# xpra's virtual screen is 8192x4096 with no DPI, so libXcursor's default size is its short side / 48
+# (85 px): Signal drew 96 px cursors, one Mac point per pixel. Pin the X default to a normal size.
+@test "the generated entrypoint gives the app a normal cursor size" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  grep -q 'XCURSOR_SIZE=24' examples/thunderbird/start-thunderbird-gui.sh
+}
+
 # The launcher's bridges run s6 inside the container, which only the base of the SAME Porthole
 # version is sure to carry; an installed engine must never render FROM …:latest.
 @test "an installed engine (with a VERSION) renders FROM the base of exactly that version" {

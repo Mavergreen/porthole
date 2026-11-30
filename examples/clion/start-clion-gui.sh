@@ -24,7 +24,10 @@ chmod 700 /run/user/1000
 
 # --encodings matches the Porthole client (rgb is alpha-preserving; no jpeg black
 # margins). open-url + file-transfer are generic bridges (links, attachments).
-exec env HOME=/home/clion XDG_RUNTIME_DIR=/run/user/1000 \
+# XCURSOR_SIZE: xpra's virtual screen is 8192x4096 with no DPI, so libXcursor would default to its
+# short side / 48 (85 px) and apps draw cursors 3-4x a Mac's. 24 is X's usual size. (A Retina viewer
+# would want twice this and to show the image at half size.)
+exec env HOME=/home/clion XDG_RUNTIME_DIR=/run/user/1000 XCURSOR_SIZE=24 \
   setpriv --reuid clion --regid clion --init-groups \
     -- xpra start "$XPRA_DISPLAY" --daemon=no --bind="$XPRA_SOCKET" \
        --encodings=rgb \
