@@ -275,6 +275,27 @@ version_conf() {  # $1 = dir, $2 = APP_VERSION line or empty
   grep -q 'XCURSOR_SIZE=24' examples/thunderbird/start-thunderbird-gui.sh
 }
 
+# Xvfb starts its screensaver after 10 minutes without X input, and an app only gets X input while
+# its window has the Mac's focus. 1Password locks on that screensaver ("ScreenSaverActivated"), so
+# working in other Mac apps locked it every 10 minutes and dropped its SSH approvals.
+@test "the generated entrypoint starts Xvfb with its screensaver off" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  e=examples/thunderbird/start-thunderbird-gui.sh
+  line="$(grep -E "^sed .*xvfb = Xvfb" "$e")"
+  [ -n "$line" ]
+  conf="$(mktemp "${TMPDIR:-/tmp}/phx11.XXXXXX")"
+  printf '%s\n' 'xvfb = Xvfb -screen 0 8192x4096x24 +extension GLX \' '    -auth $XAUTHORITY' > "$conf"
+  XPRA_X11_CONF="$conf" sh -c "$line"
+  XPRA_X11_CONF="$conf" sh -c "$line"   # a container restart runs it again
+  run head -1 "$conf"
+  rm -f "$conf"
+  [ "$output" = 'xvfb = Xvfb -s 0 -screen 0 8192x4096x24 +extension GLX \' ]
+  # it runs before xpra starts
+  s=$(grep -n -E "^sed .*xvfb = Xvfb" "$e" | cut -d: -f1)
+  x=$(grep -n 'xpra start' "$e" | head -1 | cut -d: -f1)
+  [ "$s" -lt "$x" ]
+}
+
 # The launcher's bridges run s6 inside the container, which only the base of the SAME Porthole
 # version is sure to carry; an installed engine must never render FROM …:latest.
 @test "an installed engine (with a VERSION) renders FROM the base of exactly that version" {

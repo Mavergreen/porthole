@@ -16,6 +16,12 @@ if [ -n "${PORTHOLE_TZ:-}" ] && [ -f "/usr/share/zoneinfo/$PORTHOLE_TZ" ]; then
   printf '%s\n' "$PORTHOLE_TZ" > /etc/timezone
 fi
 
+# Xvfb's screensaver off (-s 0): it starts after 10 minutes without X input, and the app only gets X
+# input while its window has the Mac's focus. Apps react to it: 1Password locked every 10 minutes
+# while the owner worked in other Mac apps, dropping its SSH approvals. Idempotent across restarts.
+sed -e '/^xvfb = Xvfb -s 0 /b' -e 's/^xvfb = Xvfb /xvfb = Xvfb -s 0 /' "${XPRA_X11_CONF:=/etc/xpra/conf.d/55_server_x11.conf}" > "$XPRA_X11_CONF.porthole" && cat "$XPRA_X11_CONF.porthole" > "$XPRA_X11_CONF" && rm -f "$XPRA_X11_CONF.porthole"
+grep -q '^xvfb = Xvfb -s 0 ' "$XPRA_X11_CONF" || echo "porthole: could not turn off Xvfb's screensaver in $XPRA_X11_CONF; apps may act as if the screen locked" >&2
+
 # Data volume (@VOLUME@) mounts at @DATADIR@, arrives root-owned.
 mkdir -p @DATADIR@ /run/user/1000
 chown -R @USER@:@USER@ @DATADIR_PARENT@ /run/user/1000
