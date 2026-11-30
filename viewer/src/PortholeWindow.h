@@ -32,6 +32,11 @@
 // Is this the app's key (focused) window? Lets the main-menu Edit actions route a
 // forwarded shortcut to whichever viewer window currently has focus.
 - (BOOL)isKeyWindow;
+// Is this window on screen?
+- (BOOL)isOnScreen;
+// The app removed this window: take it off the screen now. Freeing it can wait for an
+// autorelease pool that AppKit drains only after the next input event.
+- (void)remove;
 // The app resized this window itself (a prompt growing to fit its wrapped text): take that size,
 // keeping the top edge where it is. Ignored while the user is resizing it.
 - (void)appResizedTo:(NSSize)size;

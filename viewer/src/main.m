@@ -479,6 +479,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         [self scheduleDockSync:nil];   // the last tray gone with no window open: back to the Dock, or nothing is left to click
         return;
     }
+    [_windows[@(wid)] remove];   // now: its last release may wait for the next input event
     [_windows removeObjectForKey:@(wid)];
     [_titles removeObjectForKey:@(wid)];
     [self titlesChanged];

@@ -180,6 +180,13 @@ target_include_directories(test_tray_input PRIVATE src)
 target_link_libraries(test_tray_input PRIVATE ${COCOA_LIBRARY})
 add_test(NAME tray_input COMMAND test_tray_input)
 
+# --- a removed window leaves the screen at once, not when it is freed ---
+add_executable(test_window_teardown tests/test_window_teardown.m src/PortholeWindow.m src/PortholeBlit.m
+  src/PortholeLayerPresenter.m src/PortholeBgSample.m ${RDS_XPRA_SOURCES})
+target_include_directories(test_window_teardown PRIVATE src)
+target_link_libraries(test_window_teardown PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
+add_test(NAME window_teardown COMMAND test_window_teardown)
+
 # --- tray art unit test (pure C over pixel buffers) ---
 add_executable(test_tray_art tests/test_tray_art.m src/PortholeTrayArt.m)
 target_include_directories(test_tray_art PRIVATE src)

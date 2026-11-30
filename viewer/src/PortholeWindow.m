@@ -831,6 +831,12 @@ static NSString *PortholeKeyname(unichar c) {
     [_view sendCombo:mods keyname:keyname keyval:keyval];
 }
 - (BOOL)isKeyWindow { return [_window isKeyWindow]; }
+- (BOOL)isOnScreen { return [_window isVisible]; }
+- (void)remove {
+    // Off the screen now, and no more delegate callbacks into a window the app has dropped.
+    [_window setDelegate:nil];
+    [_window orderOut:nil];
+}
 - (void)dealloc {
     // Stop delegate callbacks (windowDidResignKey etc.) from firing on us mid-
     // teardown, and take the window off-screen before releasing it.
