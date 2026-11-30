@@ -1,0 +1,1 @@
+Apps no longer act as if the screen locked after 10 minutes spent in other Mac apps. 1Password locked itself every 10 minutes for this reason, dropping its SSH approvals; now only its own auto-lock setting applies.

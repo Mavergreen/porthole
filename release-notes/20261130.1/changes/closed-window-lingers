@@ -1,0 +1,1 @@
+A window an app closes by itself, such as 1Password's SSH approval prompt, now leaves the screen at once instead of staying up until the mouse or keyboard is touched.
