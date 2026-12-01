@@ -1,0 +1,19 @@
+#!/bin/sh
+# platform: macOS-only -- deliver to an existing app, without starting anything
+set -u
+usage() { echo 'usage: porthole-screen-state SLUG active|inactive' >&2; exit 2; }
+[ "$#" -eq 2 ] || usage
+case $1 in ''|*[!a-z0-9-]*) usage ;; esac
+case $2 in active|inactive) ;; *) usage ;; esac
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$here/porthole-spec-lib.sh"
+spec=$(spec_find "$1") || exit 1
+NAME= CONTAINER= APP_USER= APP_HOME=
+. "$spec"
+spec_docker_env
+spec_up "$NAME" "$CONTAINER" || exit 1
+docker exec -u "$APP_USER" -e "HOME=$APP_HOME" -e DISPLAY=:100 \
+  -e XDG_RUNTIME_DIR=/run/user/1000 "$CONTAINER" porthole-x-screen-state "$2"
+rc=$?
+[ "$rc" -ne 127 ] || echo 'porthole-screen-state: helper missing; update Porthole and rebuild the app image' >&2
+exit "$rc"

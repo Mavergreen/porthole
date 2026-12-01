@@ -86,12 +86,15 @@ static NSInteger PortholeHoldEndFor(NSDictionary *m) {
     if (!_partial) _partial = [[NSMutableData alloc] init];
     __block NSInteger end = -1;
     for (;;) {
+        // Before NSApplication exists, keep host lock/power sources responsive.
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
         NSTimeInterval left = [deadline timeIntervalSinceNow];
         if (left <= 0) return PortholeHoldDeadline;
         struct pollfd pfd = { _readFD, POLLIN, 0 };
-        int r = poll(&pfd, 1, (int)(left * 1000) + 1);
+        int r = poll(&pfd, 1, MIN(20, (int)(left * 1000) + 1));
         if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) return r == 0 ? PortholeHoldDeadline : PortholeHoldEnded;
+        if (r == 0) continue;
+        if (r < 0) return PortholeHoldEnded;
         char chunk[4096];
         ssize_t n = read(_readFD, chunk, sizeof chunk);
         if (n < 0 && errno == EINTR) continue;

@@ -4,6 +4,8 @@
 
 find_library(COCOA_LIBRARY Cocoa REQUIRED)
 find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
+find_library(IOKIT_LIBRARY IOKit REQUIRED)
+find_library(APPLICATIONSERVICES_LIBRARY ApplicationServices REQUIRED)
 # Carbon: RegisterEventHotKey for the global Quick Access hotkey (Cmd-Shift-Space).
 find_library(CARBON_LIBRARY Carbon REQUIRED)
 # AudioToolbox: decode + play forwarded app audio (AudioFileStream + AudioQueue).
@@ -47,8 +49,8 @@ if(PORTHOLE_ICON_CONTAINER AND PORTHOLE_ICON_GLOB)
 endif()
 
 # --- app bundle (the native Cocoa shell) ---
-add_executable(Porthole MACOSX_BUNDLE
-  src/main.m
+set(PORTHOLE_SCREEN_STATE_SOURCES src/PortholeHostScreenState.m src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
+set(PORTHOLE_VIEWER_SOURCES
   src/PortholeWindow.m
   src/PortholeAudioPlayer.m
   src/PortholeBlit.m
@@ -63,10 +65,12 @@ add_executable(Porthole MACOSX_BUNDLE
   src/PortholeLaunchArgs.m
   src/PortholeLaunchWindow.m
   src/PortholeLaunchFeedback.m
-  ${RDS_XPRA_SOURCES})
+  ${RDS_XPRA_SOURCES}
+  ${PORTHOLE_SCREEN_STATE_SOURCES})
+add_executable(Porthole MACOSX_BUNDLE src/main.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(Porthole PRIVATE src)
 target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
-  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
 # Per-app menu manifest (apps/<slug>.menu.json) -> Resources/menu.json; Porthole reads it at
 # launch and inserts the app's menus. Absent = the default App/Edit/Window only.
 set(PORTHOLE_MENU_JSON "" CACHE FILEPATH "Per-app menu manifest bundled as Resources/menu.json")
@@ -115,6 +119,29 @@ add_executable(iosurface-probe tools/iosurface-probe.m)
 target_link_libraries(iosurface-probe PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 
 # --- off-device codec test (registers with the top-level ctest) ---
+add_executable(test_host_screen_state tests/test_host_screen_state.m ${PORTHOLE_SCREEN_STATE_SOURCES})
+target_include_directories(test_host_screen_state PRIVATE src)
+target_link_libraries(test_host_screen_state PRIVATE ${COCOA_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+add_test(NAME host_screen_state COMMAND test_host_screen_state)
+add_executable(test_host_screen_integration tests/test_host_screen_integration.m ${PORTHOLE_VIEWER_SOURCES})
+target_include_directories(test_host_screen_integration PRIVATE src)
+target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+add_test(NAME host_screen_integration COMMAND test_host_screen_integration)
+add_executable(test_host_screen_regressions tests/test_host_screen_regressions.m
+  src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
+target_include_directories(test_host_screen_regressions PRIVATE src)
+target_link_libraries(test_host_screen_regressions PRIVATE ${FOUNDATION_LIBRARY})
+foreach(_case unknown blocked wake clock)
+  add_test(NAME host_screen_${_case} COMMAND test_host_screen_regressions ${_case})
+  set_tests_properties(host_screen_${_case} PROPERTIES TIMEOUT 10)
+endforeach()
+add_executable(test_screen_output_budget tests/test_screen_output_budget.m src/PortholeScreenSleepGate.m)
+target_include_directories(test_screen_output_budget PRIVATE src)
+target_link_libraries(test_screen_output_budget PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME host_screen_output_budget COMMAND test_screen_output_budget)
+set_tests_properties(host_screen_output_budget PROPERTIES TIMEOUT 5)
+
 add_executable(test_protocol tests/test_protocol.m src/PortholeProtocol.m)
 target_include_directories(test_protocol PRIVATE src)
 target_link_libraries(test_protocol PRIVATE ${FOUNDATION_LIBRARY})

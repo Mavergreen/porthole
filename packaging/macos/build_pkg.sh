@@ -62,6 +62,7 @@ install -m 0644 "$REPO/bin/porthole-icon-lib.sh"          "$ENGDIR/bin/porthole-
 # The runtime tools that give each app native behaviour, from its spec (porthole-spec-lib.sh).
 install -m 0644 "$REPO/bin/porthole-spec-lib.sh"          "$ENGDIR/bin/porthole-spec-lib.sh"
 install -m 0755 "$REPO/bin/porthole-cli"                 "$ENGDIR/bin/porthole-cli"
+install -m 0755 "$REPO/bin/porthole-screen-state"        "$ENGDIR/bin/porthole-screen-state"
 install -m 0755 "$REPO/bin/porthole-follow"              "$ENGDIR/bin/porthole-follow"
 install -m 0755 "$REPO/bin/porthole-native-host"         "$ENGDIR/bin/porthole-native-host"
 install -m 0755 "$REPO/bin/porthole-menubar-art"         "$ENGDIR/bin/porthole-menubar-art"

@@ -1,0 +1,38 @@
+#!/usr/bin/python3
+# platform: host-agnostic -- runs inside the Linux container, not on the Mac
+# Notify X screensaver listeners; never change idle timeouts.
+import ctypes as C
+import os
+import sys
+
+
+def main(args):
+    if len(args) != 1 or args[0] not in ('active', 'inactive'):
+        print('usage: porthole-x-screen-state active|inactive', file=sys.stderr)
+        return 2
+    try:
+        x = C.CDLL('libX11.so.6')
+    except OSError as error:
+        print('porthole-x-screen-state: cannot open X display: ' + str(error), file=sys.stderr)
+        return 1
+    x.XOpenDisplay.argtypes = [C.c_char_p]
+    x.XOpenDisplay.restype = C.c_void_p
+    x.XForceScreenSaver.argtypes = [C.c_void_p, C.c_int]
+    x.XSync.argtypes = [C.c_void_p, C.c_int]
+    x.XCloseDisplay.argtypes = [C.c_void_p]
+    display = x.XOpenDisplay(None)
+    if not display:
+        print('porthole-x-screen-state: cannot open X display ' +
+              os.environ.get('DISPLAY', '(unset)') + '; check DISPLAY, HOME and X authority',
+              file=sys.stderr)
+        return 1
+    try:
+        x.XForceScreenSaver(display, 1 if args[0] == 'active' else 0)
+        x.XSync(display, 0)
+    finally:
+        x.XCloseDisplay(display)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

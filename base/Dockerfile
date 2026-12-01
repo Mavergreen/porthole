@@ -77,6 +77,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY porthole-menu-daemon.py /usr/local/bin/porthole-menu-daemon.py
 RUN chmod 755 /usr/local/bin/porthole-menu-daemon.py
 COPY mac-fonts.conf /etc/fonts/conf.d/09-mac-fonts.conf
+COPY porthole-x-screen-state /usr/local/bin/porthole-x-screen-state
+RUN chmod 755 /usr/local/bin/porthole-x-screen-state
 COPY --from=s6 /stage/bin/s6-ipcclient /stage/bin/s6-ioconnect /stage/bin/porthole-standin /stage/bin/porthole-standin-at /usr/local/bin/
 # The empty mount point porthole-standin-at builds its mirror on (base/porthole-standin-at.c).
 RUN mkdir -p /usr/local/lib/porthole-standin/mnt

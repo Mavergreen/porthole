@@ -7,6 +7,7 @@
 
 @interface Rec : NSObject <PortholeLaunchSessionDelegate>
 @property(retain) NSMutableArray *events;
+@property(assign) BOOL ticked;
 @end
 @implementation Rec
 - (id)init { if ((self = [super init])) _events = [[NSMutableArray alloc] init]; return self; }
@@ -21,6 +22,7 @@
     [_events addObject:[NSString stringWithFormat:@"ready:%@:%@:%@", k, i, m]]; }
 - (void)launchSessionPrepared:(id)s { [_events addObject:@"prepared"]; }
 - (void)launchSessionQuiet:(id)s { [_events addObject:@"quiet"]; }
+- (void)tick:(NSTimer *)timer { (void)timer; _ticked = YES; }
 @end
 
 static void pump(BOOL (^cond)(void)) {
@@ -131,6 +133,12 @@ static void silent_exit_during_hold_still_fails(void) {
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        // Host lock/power sources must run while the pre-AppKit launch is held.
+        Pipes hp; Rec *hr; PortholeLaunchSession *hs = holdSession(&hp, &hr);
+        [NSTimer scheduledTimerWithTimeInterval:0.02 target:hr selector:@selector(tick:) userInfo:nil repeats:NO];
+        assert([hs holdUntil:in(0.1)] == PortholeHoldDeadline);
+        assert(hr.ticked && hr.events.count == 0);
+        close(hp.toViewer[0]); close(hp.toViewer[1]); close(hp.toLauncher[0]); close(hp.toLauncher[1]);
         // Parser.
         assert([PortholeLaunchSession messageFromLine:@"{\"t\":\"step\",\"text\":\"x\"}"] != nil);
         assert([PortholeLaunchSession messageFromLine:@"Step 4/7 : RUN apt-get"] == nil);

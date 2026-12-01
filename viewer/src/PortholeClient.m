@@ -362,6 +362,15 @@
         if (p.count < 4) return;
         long wid=[p[1] integerValue]; int w=[p[2] intValue], h=[p[3] intValue];
         NSLog(@"[TRAY] new-tray wid=%ld %dx%d", wid, w, h);
+        // GTK can dock its initial 1x1 XEmbed window before allocating the icon.
+        // The tray host chooses the slot: echoing that placeholder back races
+        // GTK's initial allocation and pins subsequent app redraws to one pixel.
+        // Request at least a normal 1x menu-bar slot; the app repaints into it.
+        // This does not scale a captured raster, or reduce larger app icons.
+        if (w < 16 || h < 16) {
+            w = MAX(16, w); h = MAX(16, h);
+            NSLog(@"[TRAY] allocating initial slot wid=%ld %dx%d", wid, w, h);
+        }
         // Xpra parks the XEmbed corral at (-200,-200) until configured. XTest
         // cannot click off-screen, so even a window-relative tray click misses.
         // Place it on the virtual screen BEFORE exposing it to the shell.
