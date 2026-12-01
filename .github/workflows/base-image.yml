@@ -14,6 +14,8 @@ on:
   pull_request:
     paths:
       - 'base/**'
+      - 'tests/base/test_screen_state.py'
+      - 'tests/base/screen_state_xvfb_test.sh'
       - 'XPRA_VERSION'
       - 'SKALIBS_REF'
       - 'S6_REF'
@@ -25,6 +27,8 @@ on:
     branches: [main]
     paths:
       - 'base/**'
+      - 'tests/base/test_screen_state.py'
+      - 'tests/base/screen_state_xvfb_test.sh'
       - 'XPRA_VERSION'
       - 'SKALIBS_REF'
       - 'S6_REF'

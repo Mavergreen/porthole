@@ -41,6 +41,7 @@ cp "$ROOT/templates/mac-fonts.conf" "$CTX/mac-fonts.conf"
 cp "$ROOT/base/porthole-standin.c"  "$CTX/porthole-standin.c"
 cp "$ROOT/base/porthole-standin-at.c" "$CTX/porthole-standin-at.c"
 cp "$ROOT/base/porthole-standin-ctl" "$CTX/porthole-standin-ctl"
+cp "$ROOT/base/porthole-x-screen-state" "$CTX/porthole-x-screen-state"
 
 TAGS=""
 for t in "$@"; do TAGS="$TAGS -t $t"; done
@@ -56,6 +57,13 @@ got=$(docker run --rm "$1" dpkg-query -W -f '${Version}' xpra)
 [ "$got" = "$XPRA_VERSION" ] \
   || { echo "$0: built image has xpra $got, expected $XPRA_VERSION" >&2; exit 1; }
 echo "base image OK: xpra $got"
+
+# Exercise the installed helper against an isolated Xvfb, including idle remaining disabled.
+tar -C "$ROOT" -cf - tests/base/test_screen_state.py tests/base/screen_state_xvfb_test.sh |
+  docker run --rm -i -e PORTHOLE_SCREEN_STATE_HELPER=/usr/local/bin/porthole-x-screen-state "$1" sh -c '
+    mkdir -p /tmp/porthole-screen-test
+    tar -xf - -C /tmp/porthole-screen-test
+    exec sh /tmp/porthole-screen-test/tests/base/screen_state_xvfb_test.sh'
 
 # Prove the bridges' relay, in the image: binary bytes (a NUL, a 0xff) through a real Unix socket and
 # back, and the relay EXITING (status 0, not timeout's 124) once the far side closes -- the server

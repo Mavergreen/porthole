@@ -6,7 +6,8 @@ import subprocess
 import sys
 import unittest
 
-HELPER = Path(__file__).resolve().parents[2] / 'base/porthole-x-screen-state'
+HELPER = Path(os.environ.get('PORTHOLE_SCREEN_STATE_HELPER',
+              str(Path(__file__).resolve().parents[2] / 'base/porthole-x-screen-state')))
 
 
 class Contract(unittest.TestCase):

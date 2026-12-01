@@ -17,6 +17,18 @@
 #import "PortholeLaunchWindow.h"
 #import "PortholeLaunchFeedback.h"
 #import "PortholeUpdateItem.h"
+#import "PortholeHostScreenState.h"
+
+static NSString *PortholeAppSlug(void) {
+    NSString *last = [[[[NSBundle mainBundle] bundleIdentifier] componentsSeparatedByString:@"."] lastObject];
+    return last.length ? last : @"1password";
+}
+static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs *args, NSString *command, NSString *slug) {
+    if (args.prepare) return nil;
+    PortholeHostScreenState *state = [[[PortholeHostScreenState alloc] initWithCommand:command slug:slug] autorelease];
+    [state start];
+    return state;
+}
 
 // The native (Cocoa) shell. It drives a remote-display session through the
 // remote_display C interface and renders/handles input via NSWindow/NSEvent/
@@ -42,6 +54,8 @@
 - (void)quickAccessHotKey;
 - (void)lockHotKey;
 - (void)sessionDisconnected;
+- (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held
+                   hostScreenState:(PortholeHostScreenState *)hostScreenState;
 @end
 
 @implementation PortholeAppDelegate {
@@ -73,10 +87,12 @@
     BOOL _appShownSomething;              // the app has put up a window or tray of its own
     PortholeURLQueue *_urls;              // links to the app, held until it is up
     BOOL _launchedAtLogin;                // a Login Item launch: stay put until the user activates it
+    PortholeHostScreenState *_hostScreenState;
 }
 
-- (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held {
-    if ((self = [super init])) { _launch = [launch retain]; _held = held; }
+- (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held
+                   hostScreenState:(PortholeHostScreenState *)hostScreenState {
+    if ((self = [super init])) { _launch = [launch retain]; _held = held; _hostScreenState = [hostScreenState retain]; }
     return self;
 }
 
@@ -164,6 +180,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // The app has put up a window or tray of its own: it is up, so held links can go.
 - (void)appIsUp {
     if (_appShownSomething) return;
+    [_hostScreenState sessionReady];
     _appShownSomething = YES;
     [self openURLs:[_urls appIsUp]];
 }
@@ -612,9 +629,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // (dev.mavergreen.porthole.<slug>). Per-app behavior + the menu socket key off THIS,
 // so a display name like "Linux 1Password" doesn't change identity or routing.
 - (NSString *)appSlug {
-    NSString *last = [[[[NSBundle mainBundle] bundleIdentifier]
-                       componentsSeparatedByString:@"."] lastObject];
-    return last.length ? last : @"1password";
+    return PortholeAppSlug();
 }
 - (BOOL)isOnePassword { return [[self appSlug] isEqualToString:@"1password"]; }
 
@@ -958,13 +973,18 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // socket bridge dropped). There's no reconnect, so terminate cleanly rather than
 // linger as a menu-bar zombie around a dead session -- a fresh `op gui` reconnects.
 - (void)sessionDisconnected {
+    [_hostScreenState stop];
     NSLog(@"Porthole: session disconnected; terminating");
     // Signal the launcher's watcher that this exit is a lost backend, not a user Quit.
     if (_lostMarker)
         [[NSData data] writeToFile:_lostMarker atomically:YES];
     [NSApp terminate:nil];
 }
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    (void)notification; [_hostScreenState stop];
+}
 - (void)dealloc {
+    [_hostScreenState stop]; [_hostScreenState release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     [_trayArt release];
@@ -998,6 +1018,9 @@ int main(void) {
         PortholeLaunchSession *held = nil;
         NSTimeInterval heldFor = 0;
         PortholeLaunchArgs *la = PortholeParseLaunchArgs([[NSProcessInfo processInfo] arguments]);
+        NSString *screenCommand = [[[NSProcessInfo processInfo] environment] objectForKey:@"PORTHOLE_SCREEN_STATE_COMMAND"]
+            ?: @"/Applications/Porthole.app/Contents/Resources/engine/bin/porthole-screen-state";
+        PortholeHostScreenState *hostScreenState = PortholeStartHostScreenState(la, screenCommand, PortholeAppSlug());
         if (la.launcherPath && !la.prepare) {
             held = [[[PortholeLaunchSession alloc] initWithLauncher:la.launcherPath arguments:la.launcherArgs] autorelease];
             NSDate *t0 = [NSDate date];
@@ -1009,9 +1032,10 @@ int main(void) {
         }
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-        PortholeAppDelegate *d = [[PortholeAppDelegate alloc] initWithHeldLaunch:held held:heldFor];
+        PortholeAppDelegate *d = [[PortholeAppDelegate alloc] initWithHeldLaunch:held held:heldFor hostScreenState:hostScreenState];
         [app setDelegate:d];
         [app run];
+        [hostScreenState stop];
     }
     return 0;
 }

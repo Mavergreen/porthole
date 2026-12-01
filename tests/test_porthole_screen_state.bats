@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # platform: host-agnostic
+bats_require_minimum_version 1.5.0
 setup() {
   W=$(mktemp -d "${TMPDIR:-/tmp}/pscreen.XXXXXX"); export STATE="$W/state"; mkdir -p "$STATE" "$W/bin"
   export PORTHOLE_APPS_DIRS="$W/apps" DOCKER_HOST=tcp://192.0.2.1:2376
@@ -74,7 +75,7 @@ teardown() { rm -rf "$W"; }
 
 @test "old image missing the helper names the required image refresh" {
   touch "$STATE/running" "$STATE/missing"
-  run "$TOOL" demo active
+  run -127 "$TOOL" demo active
   [ "$status" -eq 127 ]
   [[ "$output" == *"rebuild"* ]]
 }
