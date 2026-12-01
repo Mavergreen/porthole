@@ -77,7 +77,7 @@
                      arrayByAddingObject:_pending[0]];
     char **argv = calloc(args.count + 1, sizeof(char *));
     for (NSUInteger i = 0; i < args.count; i++) argv[i] = strdup([args[i] UTF8String]);
-    int fds[2]; int error = pipe(fds);
+    int fds[2]; int error = pipe(fds) == 0 ? 0 : errno;
     if (!error) {
         posix_spawnattr_t attr; posix_spawnattr_init(&attr);
         posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
