@@ -4,6 +4,8 @@
 
 find_library(COCOA_LIBRARY Cocoa REQUIRED)
 find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
+find_library(IOKIT_LIBRARY IOKit REQUIRED)
+find_library(APPLICATIONSERVICES_LIBRARY ApplicationServices REQUIRED)
 # Carbon: RegisterEventHotKey for the global Quick Access hotkey (Cmd-Shift-Space).
 find_library(CARBON_LIBRARY Carbon REQUIRED)
 # AudioToolbox: decode + play forwarded app audio (AudioFileStream + AudioQueue).
@@ -115,6 +117,12 @@ add_executable(iosurface-probe tools/iosurface-probe.m)
 target_link_libraries(iosurface-probe PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 
 # --- off-device codec test (registers with the top-level ctest) ---
+set(PORTHOLE_SCREEN_STATE_SOURCES src/PortholeHostScreenState.m src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
+add_executable(test_host_screen_state tests/test_host_screen_state.m ${PORTHOLE_SCREEN_STATE_SOURCES})
+target_include_directories(test_host_screen_state PRIVATE src)
+target_link_libraries(test_host_screen_state PRIVATE ${COCOA_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+add_test(NAME host_screen_state COMMAND test_host_screen_state)
+
 add_executable(test_protocol tests/test_protocol.m src/PortholeProtocol.m)
 target_include_directories(test_protocol PRIVATE src)
 target_link_libraries(test_protocol PRIVATE ${FOUNDATION_LIBRARY})
