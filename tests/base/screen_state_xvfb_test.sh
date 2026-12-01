@@ -1,8 +1,8 @@
 #!/bin/sh
-# platform: Linux-only -- run inside the shared base, or a container with Xvfb
+# platform: host-agnostic -- run inside the shared Linux base, or a container with Xvfb
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/pscreen-xvfb.XXXXXX")
 trap 'kill "${pid:-}" 2>/dev/null || :; rm -rf "$work"' EXIT
 Xvfb -displayfd 3 -s 0 -screen 0 640x480x24 -nolisten tcp 3>"$work/display" >"$work/xvfb.log" 2>&1 &
 pid=$!

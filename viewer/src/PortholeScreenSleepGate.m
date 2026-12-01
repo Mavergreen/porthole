@@ -26,7 +26,7 @@
     [_tokens addObject:@(token)];
     [_delivery setReason:PortholeScreenSleeping active:YES];
     if (!_timer) {
-        _deadline = [NSDate timeIntervalSinceReferenceDate] + _limit;
+        _deadline = [NSProcessInfo processInfo].systemUptime + _limit;
         _timer = [[NSTimer timerWithTimeInterval:0.02 target:self selector:@selector(check:)
                                       userInfo:nil repeats:YES] retain];
         [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
@@ -34,7 +34,7 @@
 }
 - (void)check:(NSTimer *)timer {
     (void)timer;
-    BOOL expired = [NSDate timeIntervalSinceReferenceDate] >= _deadline;
+    BOOL expired = [NSProcessInfo processInfo].systemUptime >= _deadline;
     if (![_delivery activationPending] || expired) {
         if (expired && [_delivery activationPending])
             NSLog(@"Porthole screen state: sleep deadline reached; activation remains pending");

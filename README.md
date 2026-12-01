@@ -25,9 +25,10 @@ is missing. The shared engine command is `porthole-screen-state SLUG active|inac
 it only reaches existing running containers.
 
 Before system sleep, Porthole allows up to four seconds for delivery. An unavailable
-Docker VM or failed delivery is logged and retried on wake before resetting the
+Docker VM or failed delivery is logged and retried on wake or a fresh host activation before resetting the
 screensaver. Delivery to X is not an acknowledgement that the app processed the event
-before suspension.
+before suspension. The timeout bounds the Mac-side command; a command already accepted
+by Docker may finish later in the VM.
 
 ## VM resources
 

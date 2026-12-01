@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-# platform: Linux-only -- notify X screensaver listeners; never change idle timeouts
+# platform: host-agnostic -- runs inside the Linux container, not on the Mac
+# Notify X screensaver listeners; never change idle timeouts.
 import ctypes as C
 import os
 import sys

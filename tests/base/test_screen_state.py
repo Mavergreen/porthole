@@ -1,3 +1,4 @@
+# platform: host-agnostic -- contract tests everywhere, real Xvfb checks in Linux
 """Contract and real-Xvfb checks for the common screen-state helper."""
 import ctypes as C
 import os

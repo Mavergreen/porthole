@@ -19,5 +19,5 @@ EOF
   run env PATH="$w/bin:$PATH" sh "$BATS_TEST_DIRNAME/../build/build-base-image.sh" demo:test
   rm -rf "$w"
   [ "$status" -eq 43 ] || { echo "$output"; return 1; }
-  [[ "$output" == *'context complete'* ]]
+  [[ "$output" == *'context complete'* ]] || false
 }

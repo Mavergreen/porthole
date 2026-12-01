@@ -36,7 +36,7 @@ teardown() { rm -rf "$W"; }
   for args in '' 'demo' 'demo bogus' 'demo active extra' '../demo active'; do
     run "$TOOL" $args
     [ "$status" -eq 2 ]
-    [[ "$output" == *usage:* ]]
+    [[ "$output" == *usage:* ]] || false
   done
   [ ! -e "$STATE/commands" ]
 }
@@ -44,14 +44,14 @@ teardown() { rm -rf "$W"; }
 @test "stopped app is reported and never started" {
   run "$TOOL" demo active
   [ "$status" -eq 1 ]
-  [[ "$output" == *"isn't running"* ]]
+  [[ "$output" == *"isn't running"* ]] || false
   [ "$(cat "$STATE/commands")" = inspect ]
 }
 
 @test "missing app is reported without touching Docker" {
   run "$TOOL" unknown active
   [ "$status" -ne 0 ]
-  [[ "$output" == *"no installed app"* ]]
+  [[ "$output" == *"no installed app"* ]] || false
   [ ! -e "$STATE/commands" ]
 }
 
@@ -59,7 +59,7 @@ teardown() { rm -rf "$W"; }
   touch "$STATE/unreachable"
   run "$TOOL" demo active
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Docker VM isn't answering"* ]]
+  [[ "$output" == *"Docker VM isn't answering"* ]] || false
   [ "$(cat "$STATE/commands")" = inspect ]
 }
 
@@ -77,12 +77,12 @@ teardown() { rm -rf "$W"; }
   touch "$STATE/running" "$STATE/missing"
   run -127 "$TOOL" demo active
   [ "$status" -eq 127 ]
-  [[ "$output" == *"rebuild"* ]]
+  [[ "$output" == *"rebuild"* ]] || false
 }
 
 @test "helper failures preserve status and diagnostic" {
   touch "$STATE/running" "$STATE/fail"
   run "$TOOL" demo active
   [ "$status" -eq 23 ]
-  [[ "$output" == *'X authority failed'* ]]
+  [[ "$output" == *'X authority failed'* ]] || false
 }

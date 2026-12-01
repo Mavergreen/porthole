@@ -11,7 +11,7 @@
     NSArray *_arguments;
     NSMutableArray *_pending;
     NSUInteger _reasons, _attempts;
-    BOOL _ready, _stopped, _blocked, _timedOut;
+    BOOL _ready, _stopped, _blocked, _timedOut, _lockKnown, _reconcileRequested;
     pid_t _pid;
     int _output;
     NSMutableData *_diagnostic;
@@ -29,6 +29,7 @@
 }
 - (void)seedLocked:(NSNumber *)locked screensaver:(BOOL)screensaver {
     if (_stopped) return;
+    if (locked) _lockKnown = YES;
     if (screensaver) [self setReason:PortholeScreenSaver active:YES];
     if ([locked boolValue]) [self setReason:PortholeScreenLocked active:YES];
     else if (locked && !_reasons && !_pending.count) {
@@ -37,12 +38,16 @@
 }
 - (void)setReason:(PortholeScreenReason)reason active:(BOOL)active {
     if (_stopped) return;
+    BOOL explicitUnlock = reason == PortholeScreenLocked && !active && !_lockKnown;
+    if (reason == PortholeScreenLocked) _lockKnown = YES;
     NSUInteger old = _reasons;
     if (active) _reasons |= reason; else _reasons &= ~reason;
-    if (!!old != !!_reasons) {
+    if (!!old != !!_reasons || (explicitUnlock && !_reasons)) {
         [_pending addObject:_reasons ? @"active" : @"inactive"];
-        [self pump];
     }
+    // Fresh activation is another opportunity to recover after Docker returns.
+    if (active && old != _reasons) [self retryPending];
+    else [self pump];
 }
 - (BOOL)activationPending { return [_pending containsObject:@"active"]; }
 - (void)sessionReady {
@@ -52,7 +57,9 @@
 }
 - (void)retryPending {
     if (_stopped) return;
-    if (_blocked) { _blocked = NO; _attempts = 0; _retryAt = 0; }
+    if (_blocked) {
+        _blocked = NO; _attempts = 0; _retryAt = 0; _reconcileRequested = NO;
+    } else if (_pid || _retryAt) _reconcileRequested = YES;
     [self pump];
 }
 - (void)ensureTimer {
@@ -64,7 +71,7 @@
 - (void)clearTimer { [_timer invalidate]; [_timer release]; _timer = nil; }
 - (void)pump {
     if (_stopped || !_ready || _blocked || _pid || !_pending.count) return;
-    if (_retryAt > [NSDate timeIntervalSinceReferenceDate]) { [self ensureTimer]; return; }
+    if (_retryAt > [NSProcessInfo processInfo].systemUptime) { [self ensureTimer]; return; }
     _retryAt = 0; _attempts++;
     NSArray *args = [[@[_command] arrayByAddingObjectsFromArray:_arguments]
                      arrayByAddingObject:_pending[0]];
@@ -97,16 +104,20 @@
         [self finished:NO]; return;
     }
     _timedOut = NO;
-    _deadline = [NSDate timeIntervalSinceReferenceDate] + _timeout;
+    _deadline = [NSProcessInfo processInfo].systemUptime + _timeout;
     [_diagnostic release]; _diagnostic = [[NSMutableData alloc] init];
     [self ensureTimer];
 }
 - (void)finished:(BOOL)success {
-    if (success) { [_pending removeObjectAtIndex:0]; _attempts = 0; }
-    else if (_attempts < 2) _retryAt = [NSDate timeIntervalSinceReferenceDate] + _retryDelay;
+    if (success) { [_pending removeObjectAtIndex:0]; _attempts = 0; _reconcileRequested = NO; }
+    else if (_attempts < 2) _retryAt = [NSProcessInfo processInfo].systemUptime + _retryDelay;
+    else if (_reconcileRequested) {
+        // A wake/readiness/activation during the failed attempt must not be lost.
+        _reconcileRequested = NO; _attempts = 0; _retryAt = 0;
+    }
     else {
         _blocked = YES;
-        NSLog(@"Porthole screen state: delivery deferred until wake or session readiness");
+        NSLog(@"Porthole screen state: delivery deferred until host activation, wake or session readiness");
     }
     if (_blocked || !_pending.count) [self clearTimer];
     else { [self ensureTimer]; [self pump]; }
@@ -115,12 +126,13 @@
     (void)timer;
     if (!_pid) { [self pump]; return; }
     char buf[1024]; ssize_t n;
-    while ((n = read(_output, buf, sizeof(buf))) > 0)
+    // Bound work per tick even if a child keeps replenishing its output pipe.
+    for (NSUInteger reads = 0; reads < 8 && (n = read(_output, buf, sizeof(buf))) > 0; reads++)
         if (_diagnostic.length < 4096) [_diagnostic appendBytes:buf length:MIN((NSUInteger)n, 4096 - _diagnostic.length)];
     int status = 0;
     pid_t result = waitpid(_pid, &status, WNOHANG);
     if (!result) {
-        if (!_timedOut && [NSDate timeIntervalSinceReferenceDate] >= _deadline) {
+        if (!_timedOut && [NSProcessInfo processInfo].systemUptime >= _deadline) {
             _timedOut = YES; kill(-_pid, SIGKILL);
             NSLog(@"Porthole screen state: command timed out after %.2f seconds", _timeout);
         }
