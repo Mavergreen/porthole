@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <link.h>
+#include <stdarg.h>
 
 static GModule *gtk_module;
 typedef struct { const char *name; gpointer result; } GtkSymbol;
@@ -29,19 +30,24 @@ static gpointer lookup(const char *name) {
     if(!result){GtkSymbol symbol={name,NULL};dl_iterate_phdr(loaded_gtk,&symbol);result=symbol.result;}
     return result;
 }
+static gboolean legacy_chooser(gpointer widget) {
+    GType type=g_type_from_name("GtkFileSelection");
+    return type && widget && G_TYPE_CHECK_INSTANCE_TYPE((GTypeInstance *)widget,type);
+}
 static gboolean chooser(gpointer widget) {
     GType type=g_type_from_name("GtkFileChooserDialog");
-    return type && widget && G_TYPE_CHECK_INSTANCE_TYPE((GTypeInstance *)widget,type);
+    return (type && widget && G_TYPE_CHECK_INSTANCE_TYPE((GTypeInstance *)widget,type)) || legacy_chooser(widget);
 }
 static guint major(void) {
     guint (*version)(void)=lookup("gtk_get_major_version");
-    return version?version():0;
+    if(version)return version();
+    const guint *value=lookup("gtk_major_version");return value?*value:0;
 }
 typedef struct {
     GPtrArray *files;
     GSubprocess *process;
     GMainLoop *loop;
-    gboolean running,accepted,destroyed;
+    gboolean running,accepted,destroyed,released_gdk;
     int response;
 } Selection;
 static void selection_free(gpointer data) {
@@ -59,6 +65,31 @@ static void member_string(JsonBuilder *b,const char *key,const char *value) {
 static void member_bool(JsonBuilder *b,const char *key,gboolean value) {
     json_builder_set_member_name(b,key);json_builder_add_boolean_value(b,value);
 }
+/* GTK2 predates filter serialization. Capture its public rule setters;
+ * custom callbacks remain application validation, not invented native rules. */
+typedef struct { guint kind;gchar *pattern; } FilterRule;
+static void filter_rule_free(gpointer data){FilterRule *rule=data;g_free(rule->pattern);g_free(rule);}
+static GQuark filter_rules_key(void){return g_quark_from_static_string("porthole-gtk-filter-rules-v1");}
+static void remember_rule(gpointer filter,guint kind,const char *pattern) {
+    if(!G_IS_OBJECT(filter)||!pattern)return;
+    GPtrArray *rules=g_object_get_qdata(filter,filter_rules_key());
+    if(!rules){rules=g_ptr_array_new_with_free_func(filter_rule_free);g_object_set_qdata_full(filter,filter_rules_key(),rules,(GDestroyNotify)g_ptr_array_unref);}
+    if(rules->len>=128)return;
+    FilterRule *rule=g_new0(FilterRule,1);rule->kind=kind;rule->pattern=g_strdup(pattern);g_ptr_array_add(rules,rule);
+}
+static GVariant *filter_variant(gpointer filter) {
+    GVariant *(*serialize)(gpointer)=lookup("gtk_file_filter_to_gvariant");if(serialize)return serialize(filter);
+    const char *(*get_name)(gpointer)=lookup("gtk_file_filter_get_name");
+    const char *label=get_name?get_name(filter):NULL;
+    GVariantBuilder builder;g_variant_builder_init(&builder,G_VARIANT_TYPE("a(us)"));
+    GPtrArray *rules=g_object_get_qdata(filter,filter_rules_key());
+    if(rules&&rules->len)for(guint i=0;i<rules->len;i++){FilterRule *rule=g_ptr_array_index(rules,i);g_variant_builder_add(&builder,"(us)",rule->kind,rule->pattern);}
+    else g_variant_builder_add(&builder,"(us)",0,"*");
+    return g_variant_ref_sink(g_variant_new("(s@a(us))",label?label:"Files",g_variant_builder_end(&builder)));
+}
+static GQuark folder_key(void){return g_quark_from_static_string("porthole-gtk-explicit-folder-v1");}
+static void remember_folder(gpointer widget,const char *folder){if(chooser(widget)&&folder)g_object_set_qdata_full(widget,folder_key(),g_strdup(folder),g_free);}
+
 typedef struct { gchar *id,*label;GPtrArray *values,*labels; } Choice;
 static void choice_free(gpointer data) {
     Choice *choice=data;g_free(choice->id);g_free(choice->label);g_ptr_array_unref(choice->values);g_ptr_array_unref(choice->labels);g_free(choice);
@@ -98,11 +129,11 @@ static void apply_choices(gpointer widget,JsonObject *result) {
 static void request_parent(JsonBuilder *builder,gpointer widget) {
     gpointer (*parent)(gpointer)=lookup("gtk_window_get_transient_for");gpointer window=parent?parent(widget):NULL;if(!window)return;
     gpointer surface=NULL;
-    if(major()==3){gpointer (*get_window)(gpointer)=lookup("gtk_widget_get_window");if(get_window)surface=get_window(window);}
+    if(major()<=3){gpointer (*get_window)(gpointer)=lookup("gtk_widget_get_window");if(get_window)surface=get_window(window);}
     else {gpointer (*get_surface)(gpointer)=lookup("gtk_native_get_surface");if(get_surface)surface=get_surface(window);}
     if(!surface)return;
-    unsigned long (*xid)(gpointer)=lookup(major()==3?"gdk_x11_window_get_xid":"gdk_x11_surface_get_xid");
-    GType type=g_type_from_name(major()==3?"GdkX11Window":"GdkX11Surface");
+    unsigned long (*xid)(gpointer)=lookup(major()==2?"gdk_x11_drawable_get_xid":major()==3?"gdk_x11_window_get_xid":"gdk_x11_surface_get_xid");
+    GType type=g_type_from_name(major()==2?"GdkWindow":major()==3?"GdkX11Window":"GdkX11Surface");
     if(xid&&type&&G_TYPE_CHECK_INSTANCE_TYPE((GTypeInstance *)surface,type)) {
         gchar *identity=g_strdup_printf("x11:%lx",xid(surface));member_string(builder,"parent",identity);g_free(identity);
     }
@@ -111,8 +142,20 @@ static gchar *request_json(gpointer widget) {
     int (*get_action)(gpointer)=lookup("gtk_file_chooser_get_action");
     gboolean (*multiple)(gpointer)=lookup("gtk_file_chooser_get_select_multiple");
     const gchar *(*title)(gpointer)=lookup("gtk_window_get_title");
-    if (!get_action || !multiple || !title) return NULL;
-    int action=get_action(widget);
+    if (!title) return NULL;
+    int action=0;gboolean choose_multiple=FALSE;
+    if(legacy_chooser(widget)) {
+        const char *intent=g_object_get_data(widget,"porthole-file-selection-action");
+        if(!intent)intent=g_getenv("PORTHOLE_GTK_FILE_SELECTION_ACTION");
+        if(intent&&strcmp(intent,"save")==0)action=1;
+        else if(intent&&strcmp(intent,"directory")==0)action=2;
+        else if(intent&&strcmp(intent,"open")!=0)return NULL;
+        gboolean (*legacy_multiple)(gpointer)=lookup("gtk_file_selection_get_select_multiple");
+        if(legacy_multiple)choose_multiple=legacy_multiple(widget);
+    } else {
+        if(!get_action||!multiple)return NULL;
+        action=get_action(widget);choose_multiple=multiple(widget);
+    }
     if (action<0 || action>3) return NULL;
     JsonBuilder *builder=json_builder_new();json_builder_begin_object(builder);
     member_string(builder,"operation",action==1?"SaveFile":"OpenFile");
@@ -120,25 +163,35 @@ static gchar *request_json(gpointer widget) {
     request_parent(builder,widget);
     json_builder_set_member_name(builder,"options");json_builder_begin_object(builder);
     request_choices(builder,widget);
-    member_bool(builder,"multiple",multiple(widget));member_bool(builder,"directory",action>=2);
+    member_bool(builder,"multiple",choose_multiple);member_bool(builder,"directory",action>=2);
     GFile *folder=NULL;
-    if (major()==3) {
+    if (!legacy_chooser(widget) && major()<=3) {
         GFile *(*get_folder)(gpointer)=lookup("gtk_file_chooser_get_current_folder_file");
         if (get_folder) folder=get_folder(widget);
-    } else {
+    } else if(!legacy_chooser(widget)) {
         GFile *(*get_folder)(gpointer)=lookup("gtk_file_chooser_get_current_folder");
         if (get_folder) folder=get_folder(widget);
     }
     if (folder) { gchar *path=g_file_get_path(folder);member_string(builder,"current_folder",path);g_free(path);g_object_unref(folder); }
-    if (action==1) {
+    if(legacy_chooser(widget)) {
+        const gchar *(*filename)(gpointer)=lookup("gtk_file_selection_get_filename");
+        const gchar *initial=filename?filename(widget):NULL;
+        if(initial&&*initial) {
+            member_string(builder,g_str_has_suffix(initial,"/")?"current_folder":"current_file",initial);
+            if(action==1&&!g_str_has_suffix(initial,"/")){gchar *name=g_path_get_basename(initial);member_string(builder,"current_name",name);g_free(name);}
+        }
+    }
+    const char *explicit_folder=g_object_get_qdata(widget,folder_key());
+    if(explicit_folder)member_string(builder,"current_folder",explicit_folder);
+    if (action==1 && !legacy_chooser(widget)) {
         gchar *(*get_name)(gpointer)=lookup("gtk_file_chooser_get_current_name");
         if (get_name) { gchar *name=get_name(widget);if(name&&*name)member_string(builder,"current_name",name);g_free(name); }
     }
-    GVariant *(*serialize)(gpointer)=lookup("gtk_file_filter_to_gvariant");
+    GVariant *(*serialize)(gpointer)=filter_variant;
     gpointer (*get_filters)(gpointer)=lookup("gtk_file_chooser_list_filters");
     GListModel *model=NULL;GSList *list=NULL;
-    if (serialize) {
-        if (major()==3 && get_filters) list=get_filters(widget);
+    if (!legacy_chooser(widget)) {
+        if (major()<=3 && get_filters) list=get_filters(widget);
         if (major()==4) { GListModel *(*filters4)(gpointer)=lookup("gtk_file_chooser_get_filters");if(filters4)model=filters4(widget); }
         guint count=model?g_list_model_get_n_items(model):g_slist_length(list);
         if (count) {
@@ -158,7 +211,7 @@ static gchar *request_json(gpointer widget) {
         g_slist_free(list);if(model)g_object_unref(model);
     }
     gpointer (*selected_filter)(gpointer)=lookup("gtk_file_chooser_get_filter");
-    gpointer current=selected_filter?selected_filter(widget):NULL;
+    gpointer current=selected_filter&&!legacy_chooser(widget)?selected_filter(widget):NULL;
     if(serialize&&current){GVariant *value=serialize(current);if(value){json_builder_set_member_name(builder,"current_filter");json_builder_add_value(builder,json_gvariant_serialize(value));g_variant_unref(value);}}
     json_builder_end_object(builder);json_builder_end_object(builder);
     JsonGenerator *generator=json_generator_new();JsonNode *root=json_builder_get_root(builder);
@@ -166,6 +219,7 @@ static gchar *request_json(gpointer widget) {
     json_node_free(root);g_object_unref(generator);g_object_unref(builder);return result;
 }
 static int accepted_response(gpointer widget) {
+    if(legacy_chooser(widget))return -5;
     gpointer (*button)(gpointer,int)=lookup("gtk_dialog_get_widget_for_response");
     const int codes[]={-3,-5,-8,-10};
     if(button)for(guint i=0;i<G_N_ELEMENTS(codes);i++)if(button(widget,codes[i]))return codes[i];
@@ -183,12 +237,13 @@ static gpointer embedded_chooser(gpointer widget,guint depth) {
     g_list_free(list);return found;
 }
 static void apply_filter(gpointer widget,JsonObject *result) {
+    if(legacy_chooser(widget))return;
     JsonNode *selected=json_object_get_member(result,"current_filter");if(!selected||!JSON_NODE_HOLDS_ARRAY(selected))return;
-    GVariant *(*serialize)(gpointer)=lookup("gtk_file_filter_to_gvariant");
+    GVariant *(*serialize)(gpointer)=filter_variant;
     void (*set_filter)(gpointer,gpointer)=lookup("gtk_file_chooser_set_filter");
     if(!serialize||!set_filter)return;
     GSList *list=NULL;GListModel *model=NULL;
-    if(major()==3){GSList *(*filters)(gpointer)=lookup("gtk_file_chooser_list_filters");if(filters)list=filters(widget);}
+    if(major()<=3){GSList *(*filters)(gpointer)=lookup("gtk_file_chooser_list_filters");if(filters)list=filters(widget);}
     else {GListModel *(*filters)(gpointer)=lookup("gtk_file_chooser_get_filters");if(filters)model=filters(widget);}
     guint count=model?g_list_model_get_n_items(model):g_slist_length(list);
     for(guint i=0;i<count;i++) {
@@ -200,13 +255,31 @@ static void apply_filter(gpointer widget,JsonObject *result) {
     }
     g_slist_free(list);if(model)g_object_unref(model);
 }
+static gpointer stock_button(gpointer widget,const char *stock,guint depth) {
+    if(depth>16)return NULL;
+    GType button=g_type_from_name("GtkButton");
+    if(button&&G_TYPE_CHECK_INSTANCE_TYPE((GTypeInstance *)widget,button)) {
+        const char *(*label)(gpointer)=lookup("gtk_button_get_label");
+        gboolean (*uses_stock)(gpointer)=lookup("gtk_button_get_use_stock");
+        if(label&&uses_stock&&uses_stock(widget)&&g_strcmp0(label(widget),stock)==0)return widget;
+    }
+    GType container=g_type_from_name("GtkContainer");
+    if(!container||!G_TYPE_CHECK_INSTANCE_TYPE((GTypeInstance *)widget,container))return NULL;
+    GList *(*children)(gpointer)=lookup("gtk_container_get_children");if(!children)return NULL;
+    GList *list=children(widget);gpointer found=NULL;
+    for(GList *item=list;item&&!found;item=item->next)found=stock_button(item->data,stock,depth+1);
+    g_list_free(list);return found;
+}
 static void observed_response(gpointer widget,int response,gpointer data) {
     (void)widget;(void)response;*(gboolean *)data=TRUE;
 }
 static void completed(GObject *process,GAsyncResult *result,gpointer widget) {
     Selection *state=selection(widget);gchar *output=NULL;GError *error=NULL;
+    gboolean relock=state&&state->released_gdk;
+    void (*enter)(void)=lookup("gdk_threads_enter"),(*leave)(void)=lookup("gdk_threads_leave");
+    if(relock&&enter)enter();
     gboolean ok=g_subprocess_communicate_utf8_finish(G_SUBPROCESS(process),result,&output,NULL,&error);
-    if(g_getenv("PORTHOLE_CHOOSER_DEBUG"))fprintf(stderr,"Porthole complete ok=%d bytes=%lu\n",ok,(unsigned long)(output?strlen(output):0));
+    if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole complete ok=%d bytes=%lu\n",ok,(unsigned long)(output?strlen(output):0));
     if (state && state->running) {
         state->running=FALSE;state->response=-6;
         if (ok && output && strlen(output)<=262144 && !state->destroyed) {
@@ -239,10 +312,18 @@ static void completed(GObject *process,GAsyncResult *result,gpointer widget) {
             }
             g_object_unref(parser);
         }
-        if(g_getenv("PORTHOLE_CHOOSER_DEBUG"))fprintf(stderr,"Porthole response %d\n",state->response);
+        if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole response %d\n",state->response);
         if (!state->destroyed) {
             gboolean activated=FALSE;
-            if(state->accepted) {
+            if(legacy_chooser(widget)) {
+                gpointer (*button)(gpointer,int)=lookup("gtk_dialog_get_widget_for_response");
+                gpointer target=button?button(widget,state->response):NULL;
+                if(!target)target=stock_button(widget,state->accepted?"gtk-ok":"gtk-cancel",0);
+                if(target){g_signal_emit_by_name(target,"clicked");activated=TRUE;}
+                if(state->accepted)state->response=-5;
+                // GtkFileSelection's button callback is the legacy API. Its
+                // dialog response may be absent when the app replaces buttons.
+            } else if(state->accepted) {
                 gpointer (*button)(gpointer,int)=lookup("gtk_dialog_get_widget_for_response");
                 void (*sensitive)(gpointer,gboolean)=lookup("gtk_widget_set_sensitive");
                 gpointer accept=button?button(widget,state->response):NULL;
@@ -273,12 +354,14 @@ static void completed(GObject *process,GAsyncResult *result,gpointer widget) {
     }
     if(error)g_error_free(error);
     g_free(output);g_object_unref(widget);
+    if(relock&&leave)leave();
 }
 static gboolean begin(gpointer widget) {
-    if(g_getenv("PORTHOLE_CHOOSER_DEBUG"))fprintf(stderr,"Porthole begin GTK%u\n",major());
+    if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole begin GTK%u\n",major());
     Selection *state=selection(widget);
     if(state&&state->running)return TRUE;
-    gchar *request=request_json(widget);if(!request)return FALSE;
+    gchar *request=request_json(widget);if(!request){if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole chooser request unsupported\n");return FALSE;}
+    if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole chooser request built bytes=%lu\n",(unsigned long)strlen(request));
     if(!state) {
         state=g_new0(Selection,1);state->files=g_ptr_array_new_with_free_func(g_free);
         g_object_set_qdata_full(widget,selection_key(),state,selection_free);
@@ -288,7 +371,7 @@ static gboolean begin(gpointer widget) {
     GError *error=NULL;
     const char *command=g_getenv("PORTHOLE_FILE_DIALOG_CLIENT");if(!command)command="/usr/local/bin/porthole-file-dialog";
     state->process=g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE|G_SUBPROCESS_FLAGS_STDOUT_PIPE|G_SUBPROCESS_FLAGS_STDERR_SILENCE,&error,"python3",command,"--json",NULL);
-    if(!state->process){if(error)g_error_free(error);g_free(request);return FALSE;}
+    if(!state->process){if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0)&&error)fprintf(stderr,"Porthole chooser spawn error domain=%u code=%d\n",error->domain,error->code);if(error)g_error_free(error);g_free(request);return FALSE;}
     state->running=TRUE;
     g_subprocess_communicate_utf8_async(state->process,request,NULL,completed,g_object_ref(widget));g_free(request);return TRUE;
 }
@@ -299,8 +382,18 @@ static void stop(gpointer widget) {
 int gtk_dialog_run(gpointer widget) {
     if(chooser(widget)&&begin(widget)) {
         Selection *state=selection(widget);
-        state->loop=g_main_loop_new(NULL,FALSE);
-        if(state->running)g_main_loop_run(state->loop);
+        state->loop=g_main_loop_new(g_main_context_get_thread_default(),FALSE);
+        if(state->running) {
+            // Match gtk_dialog_run's public legacy GDK lock contract. JavaFX
+            // enters holding this lock; a GTK event source otherwise deadlocks
+            // before the helper's asynchronous stdin can be written.
+            void (*leave)(void)=lookup("gdk_threads_leave"),(*enter)(void)=lookup("gdk_threads_enter");
+            state->released_gdk=leave&&enter;
+            if(state->released_gdk)leave();
+            g_main_loop_run(state->loop);
+            if(state->released_gdk)enter();
+            state->released_gdk=FALSE;
+        }
         g_main_loop_unref(state->loop);state->loop=NULL;return state->response;
     }
     int (*original)(gpointer)=lookup("gtk_dialog_run");return original?original(widget):-6;
@@ -314,7 +407,7 @@ void gtk_widget_show_all(gpointer widget) {
     void (*original)(gpointer)=lookup("gtk_widget_show_all");if(original)original(widget);
 }
 void gtk_window_present(gpointer widget) {
-    if(g_getenv("PORTHOLE_CHOOSER_DEBUG"))fprintf(stderr,"Porthole GTK present chooser=%d\n",chooser(widget));
+    if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole GTK present chooser=%d\n",chooser(widget));
     if(chooser(widget)&&begin(widget))return;
     void (*original)(gpointer)=lookup("gtk_window_present");if(original)original(widget);
 }
@@ -386,12 +479,43 @@ void gtk_file_chooser_remove_choice(gpointer widget,const char *id) {
     GPtrArray *choices=G_IS_OBJECT(widget)?g_object_get_qdata(widget,choices_key()):NULL;
     if(choices)for(guint i=0;i<choices->len;i++)if(g_strcmp0(((Choice *)g_ptr_array_index(choices,i))->id,id)==0){g_ptr_array_remove_index(choices,i);break;}
 }
+void gtk_file_filter_add_pattern(gpointer filter,const char *pattern) {
+    void (*original)(gpointer,const char *)=lookup("gtk_file_filter_add_pattern");if(original)original(filter,pattern);remember_rule(filter,0,pattern);
+}
+void gtk_file_filter_add_mime_type(gpointer filter,const char *mime) {
+    void (*original)(gpointer,const char *)=lookup("gtk_file_filter_add_mime_type");if(original)original(filter,mime);remember_rule(filter,1,mime);
+}
+gboolean gtk_file_chooser_set_current_folder(gpointer widget,gpointer folder,...) {
+    gboolean result=FALSE;
+    if(major()==4){va_list args;va_start(args,folder);GError **error=va_arg(args,GError **);va_end(args);gboolean (*original)(gpointer,gpointer,GError **)=lookup("gtk_file_chooser_set_current_folder");if(original)result=original(widget,folder,error);if(result&&folder){gchar *path=g_file_get_path(folder);remember_folder(widget,path);g_free(path);}}
+    else{gboolean (*original)(gpointer,const char *)=lookup("gtk_file_chooser_set_current_folder");if(original)result=original(widget,folder);if(result)remember_folder(widget,folder);}
+    return result;
+}
+gboolean gtk_file_chooser_set_current_folder_file(gpointer widget,GFile *folder,GError **error) {
+    gboolean (*original)(gpointer,GFile *,GError **)=lookup("gtk_file_chooser_set_current_folder_file");gboolean result=original?original(widget,folder,error):FALSE;
+    if(result){gchar *path=g_file_get_path(folder);remember_folder(widget,path);g_free(path);}return result;
+}
+gboolean gtk_file_chooser_set_current_folder_uri(gpointer widget,const char *uri) {
+    gboolean (*original)(gpointer,const char *)=lookup("gtk_file_chooser_set_current_folder_uri");gboolean result=original?original(widget,uri):FALSE;
+    if(result){gchar *path=g_filename_from_uri(uri,NULL,NULL);remember_folder(widget,path);g_free(path);}return result;
+}
+const gchar *gtk_file_selection_get_filename(gpointer widget) {
+    Selection *state=selection(widget);if(state&&state->accepted&&state->files->len)return g_ptr_array_index(state->files,0);
+    const gchar *(*original)(gpointer)=lookup("gtk_file_selection_get_filename");return original?original(widget):NULL;
+}
+gchar **gtk_file_selection_get_selections(gpointer widget) {
+    Selection *state=selection(widget);if(state&&state->accepted){gchar **files=g_new0(gchar *,state->files->len+1);for(guint i=0;i<state->files->len;i++)files[i]=g_strdup(g_ptr_array_index(state->files,i));return files;}
+    gchar **(*original)(gpointer)=lookup("gtk_file_selection_get_selections");return original?original(widget):NULL;
+}
 gboolean g_module_symbol(GModule *module,const gchar *name,gpointer *symbol) {
     gboolean (*original)(GModule *,const gchar *,gpointer *)=dlsym(RTLD_NEXT,"g_module_symbol");
     if(!original||!original(module,name,symbol))return FALSE;
     if(g_str_has_prefix(name,"gtk_"))gtk_module=module;
-    if(g_getenv("PORTHOLE_CHOOSER_DEBUG") && strstr(name,"present"))fprintf(stderr,"Porthole symbol %s\n",name);
+    if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0) && strstr(name,"present"))fprintf(stderr,"Porthole symbol %s\n",name);
 #define WRAP(n) if(strcmp(name,#n)==0){*symbol=(gpointer)n;return TRUE;}
+    WRAP(gtk_file_filter_add_pattern) WRAP(gtk_file_filter_add_mime_type)
+    WRAP(gtk_file_chooser_set_current_folder) WRAP(gtk_file_chooser_set_current_folder_file) WRAP(gtk_file_chooser_set_current_folder_uri)
+    WRAP(gtk_file_selection_get_filename) WRAP(gtk_file_selection_get_selections)
     WRAP(gtk_file_chooser_add_choice) WRAP(gtk_file_chooser_remove_choice)
     WRAP(gtk_dialog_run) WRAP(gtk_widget_show) WRAP(gtk_widget_show_all) WRAP(gtk_window_present)
     WRAP(gtk_widget_set_visible) WRAP(gtk_widget_hide) WRAP(gtk_widget_destroy) WRAP(gtk_window_destroy)
@@ -418,11 +542,11 @@ int Tk_Init(gpointer interpreter) {
     TkFunctions functions={dlsym(RTLD_NEXT,"Tk_Init"),dlsym(RTLD_NEXT,"Tcl_EvalFile")};
     // Python loads _tkinter/Tk locally; RTLD_NEXT alone cannot see its scope.
     if(!functions.init||!functions.eval)dl_iterate_phdr(loaded_tk,&functions);
-    if(g_getenv("PORTHOLE_CHOOSER_DEBUG"))fprintf(stderr,"Porthole Tk symbols init=%d eval=%d\n",functions.init!=NULL,functions.eval!=NULL);
+    if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole Tk symbols init=%d eval=%d\n",functions.init!=NULL,functions.eval!=NULL);
     int (*original)(gpointer)=functions.init;
     if(!original)return 1;
     int status=original(interpreter);
-    if(g_getenv("PORTHOLE_CHOOSER_DEBUG"))fprintf(stderr,"Porthole Tk initialization status=%d\n",status);
+    if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole Tk initialization status=%d\n",status);
     if(status!=0)return status;
     int (*eval_file)(gpointer,const char *)=functions.eval;
     const char *script=g_getenv("PORTHOLE_TK_FILE_DIALOGS");

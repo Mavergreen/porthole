@@ -51,6 +51,8 @@ RUN mkdir /stage \
     && gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /stage/porthole-file-dialogs.so \
          /src/file-dialog-connectors/gtk-chooser.c /src/file-dialog-connectors/qt-loader.c \
          $(pkg-config --cflags --libs gio-2.0 gmodule-2.0 json-glib-1.0) -ldl \
+    && gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /stage/porthole-gtk-symbol-audit.so \
+         /src/file-dialog-connectors/gtk-symbol-audit.c \
     && g++ -shared -fPIC -O2 -DQT_NO_VERSION_TAGGING -Wall -Wextra -Werror \
          -o /stage/porthole-qt5-chooser.so /src/file-dialog-connectors/qt-chooser.cpp \
          $(pkg-config --cflags --libs Qt5Widgets Qt5DBus) \
@@ -129,5 +131,5 @@ RUN chmod 755 /usr/local/bin/porthole-file-chooser \
 
 COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog
 COPY file-dialog-connectors/tk-choosers.tcl /usr/local/lib/porthole-tk-choosers.tcl
-COPY --from=file-dialogs /stage/porthole-file-dialogs.so /stage/porthole-qt5-chooser.so /stage/porthole-qt6-chooser.so /stage/porthole-java-choosers.jar /usr/local/lib/
+COPY --from=file-dialogs /stage/porthole-gtk-symbol-audit.so /stage/porthole-file-dialogs.so /stage/porthole-qt5-chooser.so /stage/porthole-qt6-chooser.so /stage/porthole-java-choosers.jar /usr/local/lib/
 RUN chmod 755 /usr/local/bin/porthole-file-dialog

@@ -63,7 +63,8 @@ def next_request():
                   'idea':['java','-cp','/tmp/java-probes','IdeaProbe'],
                   'idea-save':['java','-cp','/tmp/java-probes','IdeaProbe','save'],
                   'mozilla':['python3','/src/tests/base/toolkit-probes/mozilla.py']}
-        if toolkit.startswith('modes-') and not toolkit.startswith('modes-java-'):commands[toolkit]=['python3','/src/tests/base/toolkit-probes/modes.py',toolkit[6:]]
+        if os.environ.get('PORTHOLE_PROBE_COMMAND'):commands[toolkit]=json.loads(os.environ['PORTHOLE_PROBE_COMMAND'])
+        elif toolkit.startswith('modes-') and not toolkit.startswith('modes-java-'):commands[toolkit]=['python3','/src/tests/base/toolkit-probes/modes.py',toolkit[6:]]
         child[0]=subprocess.Popen(commands[toolkit],stdin=subprocess.PIPE,stdout=open('/tmp/toolkit-probe.log','w'),stderr=subprocess.STDOUT)
         if toolkit in ('cli','cli-direct'): child[0].stdin.write(json.dumps(dict(operation='OpenFile',title='Synthetic CLI Open',options={})).encode())
         child[0].stdin.close()
@@ -112,13 +113,16 @@ def read_peer(fd,condition):
             elif name=='porthole-file-dialog':
                 request=json.loads(packet[1]); requests.append(request['operation'])
                 if toolkit:
-                    mode=request['title'].split(': ',1)[1] if toolkit.startswith('modes-') else None
+                    mode=request['title'].split(': ',1)[1] if toolkit.startswith('modes-') and request['title'].startswith('Porthole probe: ') else None
                     expected='SaveFile' if mode=='save' else 'OpenFile' if mode else ('SaveFile' if toolkit in ('electron','idea-save') else 'OpenFile')
                     assert request['operation']==expected,request['operation']
                     if toolkit=='idea-save':
                         assert request['options'].get('current_folder')==fixture,request
                         assert request['options'].get('current_name')=='idea-result.txt',request
                     uri='file://'+fixture+'/'+('idea-result.txt' if toolkit=='idea-save' else 'electron-result.pdf' if toolkit=='electron' else 'host.txt')
+                    if toolkit=='modes-gtk2':
+                        assert request['options'].get('filters')==[['Text',[[0,'*.txt']]]],request
+                        assert request['options'].get('current_folder')==fixture,request
                     if mode:
                         if mode=='multiple':assert request['options'].get('multiple'),request
                         if mode=='directory':assert request['options'].get('directory'),request
@@ -140,12 +144,12 @@ def read_peer(fd,condition):
     return True
 
 GLib.io_add_watch(peer,GLib.IO_IN|GLib.IO_HUP,read_peer)
-GLib.timeout_add_seconds(20,lambda:(fail('full chooser session timeout'),False)[1])
+GLib.timeout_add_seconds(int(os.environ.get("PORTHOLE_PROBE_TIMEOUT",20)),lambda:(fail('full chooser session timeout'),False)[1])
 send(['hello',{'version':'6.5.6','client_type':'PortholeTest','username':'fixture','uuid':'chooser-test','rencodeplus':True,'compressors':[], 'encodings':['rgb'],'windows':False,'keyboard':False,'clipboard':False,'notifications':False,'porthole.file-dialogs':True}])
 loop.run(); peer.close()
 if errors or not success[0]: raise SystemExit('FAIL '+repr(errors))
 if toolkit:
-    assert len(requests)==(3 if toolkit=='modes-java-awt' else 4 if toolkit.startswith('modes-') else 1),requests
+    assert len(requests)==int(os.environ.get('PORTHOLE_PROBE_REQUESTS',3 if toolkit=='modes-java-awt' else 4 if toolkit.startswith('modes-') else 1)),requests
     print('PASS real toolkit '+toolkit+' through full native chooser transport',flush=True)
     raise SystemExit(0)
 assert requests==['OpenFile','SaveFile','SaveFiles','OpenFile'],requests

@@ -10,5 +10,6 @@ fi
 
 # Activate toolkit compatibility only for app descendants, after D-Bus services
 # start; activation services themselves keep their normal loader environment.
+export LD_AUDIT="/usr/local/lib/porthole-gtk-symbol-audit.so${LD_AUDIT:+:$LD_AUDIT}"
 export LD_PRELOAD="/usr/local/lib/porthole-file-dialogs.so${LD_PRELOAD:+:$LD_PRELOAD}"
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/usr/local/lib/porthole-java-choosers.jar"
