@@ -130,6 +130,7 @@ def read_peer(fd,condition):
                         uri='file://'+fixture+('/modes-'+toolkit[6:]+'.txt' if mode=='save' else '' if mode=='directory' else '/host.txt')
                     result={'uris':[uri]+(['file://'+fixture+'/relative-link'] if mode=='multiple' else [])}
 
+                    if toolkit.startswith('modes-fltk') and request['options'].get('filters'): result['current_filter']=request['options']['filters'][-1]
                     if request['options'].get('choices'): result['choices']=[[choice[0],'true' if not choice[2] else choice[2][-1][0]] for choice in request['options']['choices']]
                     send(['porthole-file-dialog-result',json.dumps(dict(id=request['id'],response=1 if mode=='cancel' else 0,results={} if mode=='cancel' else result))])
                 elif step[0]=='cancel': GLib.timeout_add(10,close_request)
