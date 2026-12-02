@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Small JSON client for toolkits without native portal picker support."""
+import importlib.machinery
+import importlib.util
+import json
+import base64
+import os
+from pathlib import Path
+import secrets
+import sys
+from urllib.parse import urlsplit,unquote
+
+
+def tcl_result(status,files,filter_name=''):
+    def quote(value):
+        value=str(value)
+        escaped=''.join({'\\':'\\\\','"':'\\"','\n':'\\n','\r':'\\r','\t':'\\t'}.get(char,char) for char in value)
+        return '"'+escaped+'"'
+    selected=' '.join(quote(path) for path in files)
+    return str(int(status))+' '+quote(selected)+' '+quote(filter_name)
+
+
+def base64_result(status,files,filter_name='',choices=()):
+    def encode(value): return base64.b64encode(str(value).encode('utf-8')).decode('ascii')
+    lines=[str(int(status))]+['P '+encode(path) for path in files]
+    if filter_name: lines.append('F '+encode(filter_name))
+    lines+=['C '+encode(key)+' '+encode(value) for key,value in choices]
+    return '\n'.join(lines)
+
+
+def main():
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+    DBusGMainLoop(set_as_default=True)
+    if sys.argv[1:] not in (['--json'],['--tcl'],['--base64'],['--direct-json'],['--direct-base64'],['--direct-tcl']): raise ValueError('usage')
+    direct=sys.argv[1].startswith('--direct-')
+    encoded=sys.argv[1].endswith('base64')
+    tcl=sys.argv[1].endswith('tcl')
+    raw=sys.stdin.buffer.read(262145)
+    if len(raw)>262144: raise ValueError('oversized request')
+    request=json.loads(raw)
+    loader=importlib.machinery.SourceFileLoader('porthole_chooser_options',str(Path(__file__).with_name('porthole-file-chooser')))
+    spec=importlib.util.spec_from_loader(loader.name,loader); backend=importlib.util.module_from_spec(spec); loader.exec_module(backend)
+    token=secrets.token_hex(16)
+    public_token='porthole_'+token
+    normalized=backend.chooser_request(token,request.get('operation'),request.get('parent',''),request.get('title',''),request.get('options',{}))
+    options=dbus.Dictionary({'handle_token':dbus.String(public_token)},signature='sv')
+    def typed_filter(value):
+        return dbus.Struct((value[0],dbus.Array([dbus.Struct((dbus.UInt32(kind),str(pattern)),signature='us') for kind,pattern in value[1]],signature='(us)')),signature='sa(us)')
+    for key,value in normalized['options'].items():
+        if key in ('current_folder','current_file'): options[key]=dbus.ByteArray(value.encode()+b'\0')
+        elif key=='files': options[key]=dbus.Array([dbus.ByteArray(name.encode()+b'\0') for name in value],signature='ay')
+        elif key in ('multiple','directory','modal'): options[key]=dbus.Boolean(value)
+        elif key=='filters': options[key]=dbus.Array([typed_filter(item) for item in value],signature='(sa(us))')
+        elif key=='current_filter': options[key]=typed_filter(value)
+        elif key=='choices':
+            options[key]=dbus.Array([dbus.Struct((identifier,label,dbus.Array([dbus.Struct(pair,signature='ss') for pair in values],signature='(ss)'),selected),signature='ssa(ss)s') for identifier,label,values,selected in value],signature='(ssa(ss)s)')
+        else: options[key]=dbus.String(value)
+    bus=dbus.SessionBus(); loop=GLib.MainLoop(); state={'done':False,'handle':None,'status':2}
+    frontend='org.freedesktop.portal.Desktop'; interface='org.freedesktop.portal.FileChooser'
+    path='/org/freedesktop/portal/desktop/request/'+bus.get_unique_name()[1:].replace('.','_')+'/'+public_token
+    def finish(status,results=None):
+        if state['done']: return
+        state['done']=True; state['status']=int(status)
+        if int(status)==0 and not (os.path.isdir('/Mac/Users') and os.path.isdir('/Mac/Volumes')):
+            state['status']=2; status=2; results={}
+        files=[]
+        if int(status)==0:
+            for uri in (results or {}).get('uris',[]):
+                parsed=urlsplit(str(uri)); filename=unquote(parsed.path,errors='strict')
+                if parsed.scheme!='file' or parsed.netloc or not filename.startswith('/Mac/') or '..' in filename.split('/') or '\0' in filename: raise ValueError('unmapped result')
+                files.append(filename)
+            if not files: state['status']=2
+        payload={'response':state['status'],'files':files}
+        for key in ('choices','current_filter'):
+            if key in (results or {}): payload[key]=results[key]
+        filter_name=(results or {}).get('current_filter',[''])[0]
+        print(base64_result(state['status'],files,filter_name,(results or {}).get('choices',[])) if encoded else (tcl_result(state['status'],files,filter_name) if tcl else json.dumps(payload,ensure_ascii=False)),flush=True)
+        loop.quit()
+    def failed(error): finish(2)
+    def response(status,results):
+        try: finish(status,results)
+        except (ValueError,UnicodeError,TypeError):
+            # Never leave a failed response waiting on human interaction.
+            state['done']=False; finish(2)
+    startup=[None];watch=None;owner_watch=None
+    def watch_service(name):
+        owner=str(bus.get_name_owner(name))
+        def changed(changed_name,old,new):
+            if str(old)==owner and str(new)!=owner:finish(2)
+        return bus.add_signal_receiver(changed,signal_name='NameOwnerChanged',dbus_interface='org.freedesktop.DBus',bus_name='org.freedesktop.DBus',arg0=name)
+    if direct:
+        for key in ('choose_files','choose_directories'):
+            value=request.get('options',{}).get(key)
+            if value is not None:
+                if type(value) is not bool: raise ValueError('invalid selection mode')
+                normalized['options'][key]=value
+        transport='dev.mavergreen.Porthole.FileDialogs'
+        proxy=bus.get_object(transport,'/dev/mavergreen/Porthole/FileDialogs',introspect=False)
+        owner_watch=watch_service(transport)
+        state['handle']=token
+        def received(raw):
+            try:
+                result=json.loads(str(raw))
+                if result.get('id')!=token or result.get('response') not in (0,1,2): raise ValueError('invalid result')
+                response(result['response'],result.get('results',{}))
+            except (ValueError,TypeError,AttributeError): failed(None)
+        if not (os.path.isdir('/Mac/Users') and os.path.isdir('/Mac/Volumes')):finish(2)
+        else:proxy.get_dbus_method('Request',transport)(json.dumps(normalized,ensure_ascii=False),reply_handler=received,error_handler=failed,timeout=2147483)
+    else:
+        watch=bus.add_signal_receiver(response,signal_name='Response',dbus_interface='org.freedesktop.portal.Request',bus_name=frontend,path=path)
+        startup=[None]
+        def opened(handle):
+            state['handle']=str(handle)
+            if str(handle)!=path: finish(2)
+            if startup[0] is not None: GLib.source_remove(startup[0]); startup[0]=None
+        proxy=bus.get_object(frontend,'/org/freedesktop/portal/desktop',introspect=False)
+        owner_watch=watch_service(frontend)
+        proxy.get_dbus_method(normalized['operation'],interface)(normalized['parent'],normalized['title'],options,reply_handler=opened,error_handler=failed,timeout=15)
+        def startup_expired(): startup[0]=None; finish(2); return False
+        startup[0]=GLib.timeout_add_seconds(15,startup_expired)
+    parent=os.getppid()
+    def check_parent():
+        if os.getppid()!=parent:
+            if state['handle']:
+                if direct:
+                    proxy.get_dbus_method('Cancel',transport)(token,reply_handler=lambda:finish(1),error_handler=failed)
+                else:
+                    obj=bus.get_object(frontend,state['handle'],introspect=False)
+                    obj.get_dbus_method('Close','org.freedesktop.portal.Request')(reply_handler=lambda:finish(1),error_handler=failed)
+            else: finish(1)
+            return False
+        return not state['done']
+    GLib.timeout_add(500,check_parent)
+    if not state['done']:loop.run()
+    if owner_watch:owner_watch.remove()
+    if watch: watch.remove()
+    return 1 if state['status']==2 else 0
+
+if __name__=='__main__':
+    try: raise SystemExit(main())
+    except (ValueError,TypeError,KeyError,UnicodeError):
+        print('{"response":2,"files":[]}',flush=True)
+        raise SystemExit(1)

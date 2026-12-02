@@ -22,6 +22,7 @@ if [ ! -e "$KR/default" ]; then
 fi
 eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"
 
+. /usr/local/lib/porthole-file-dialog-env.sh
 
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps

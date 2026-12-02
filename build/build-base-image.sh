@@ -46,6 +46,10 @@ cp "$ROOT/base/porthole-desktop-state" "$CTX/porthole-desktop-state"
 cp "$ROOT/base/porthole-notification-replies.py" "$CTX/porthole-notification-replies.py"
 cp "$ROOT/base/porthole-notification-broker" "$CTX/porthole-notification-broker"
 
+cp "$ROOT/base/porthole-file-dialog-transport.py" "$CTX/porthole-file-dialog-transport.py"
+cp "$ROOT/base/porthole-file-chooser" "$CTX/porthole-file-chooser"
+cp "$ROOT/base/porthole-file-dialog" "$CTX/porthole-file-dialog"
+cp -R "$ROOT/base/file-dialogs" "$CTX/file-dialogs"
 
 TAGS=""
 for t in "$@"; do TAGS="$TAGS -t $t"; done
@@ -88,6 +92,28 @@ tar -C "$ROOT" -cf - tests/base/test_notification_replies.py tests/base/test_not
       cd /tmp/porthole-reply-test
       dbus-run-session -- python3 tests/base/test_notification_replies.py -v &&
       python3 tests/base/test_notification_broker.py -v'
+
+# Exercise the installed chooser router and backend on a private bus. These
+# empty directories are a fixture, not a host share or a permission grant.
+tar -C "$ROOT" -cf - tests/base/test_file_dialog_transport.py tests/base/test_file_chooser.py tests/base/test_file_dialog_client.py tests/base/test_file_dialog_client_dbus.py |
+  docker run --rm -i "$1" sh -ec '
+    mkdir -p /tmp/porthole-chooser-test/base /Mac/Users /Mac/Volumes
+    tar -xf - -C /tmp/porthole-chooser-test
+    cp /usr/local/lib/porthole-file-dialog-transport.py /tmp/porthole-chooser-test/base/
+    cp /usr/local/bin/porthole-file-chooser /usr/local/bin/porthole-file-dialog /tmp/porthole-chooser-test/base/
+    cd /tmp/porthole-chooser-test
+    dbus-run-session -- python3 tests/base/test_file_dialog_transport.py -v
+    dbus-run-session -- python3 tests/base/test_file_chooser.py -v
+    python3 tests/base/test_file_dialog_client.py -v
+    dbus-run-session -- python3 tests/base/test_file_dialog_client_dbus.py -v'
+
+# Verify the real portal frontend, backend and generic Xpra wire together,
+# independently of notification support and without any user application.
+tar -C "$ROOT" -cf - tests/base/file_dialog_session_probe.py tests/base/file_dialog_xpra_test.sh |
+  docker run --rm -i --security-opt seccomp=unconfined --security-opt apparmor=unconfined "$1" sh -ec '
+    mkdir -p /tmp/porthole-chooser-test
+    tar -xf - -C /tmp/porthole-chooser-test
+    exec sh /tmp/porthole-chooser-test/tests/base/file_dialog_xpra_test.sh'
 
 # Prove the bridges' relay, in the image: binary bytes (a NUL, a 0xff) through a real Unix socket and
 # back, and the relay EXITING (status 0, not timeout's 124) once the far side closes -- the server

@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Porthole's asynchronous standard FileChooser portal backend."""
+import json
+import os
+import secrets
+from urllib.parse import urlsplit, unquote
+
+BUS_NAME = 'org.freedesktop.impl.portal.desktop.porthole'
+INTERFACE = 'org.freedesktop.impl.portal.FileChooser'
+REQUEST = 'org.freedesktop.impl.portal.Request'
+PATH = '/org/freedesktop/portal/desktop'
+TRANSPORT = 'dev.mavergreen.Porthole.FileDialogs'
+TRANSPORT_PATH = '/dev/mavergreen/Porthole/FileDialogs'
+MAX_BYTES = 262144
+
+
+def _text(value, maximum=65536):
+    if not isinstance(value, str) or '\0' in value or len(value.encode('utf-8')) > maximum:
+        raise ValueError('invalid text')
+    return str(value)
+
+
+def _path(value):
+    if isinstance(value, str):
+        return _text(value)
+    try:
+        raw = bytes(value)
+        if raw.endswith(b'\0'):
+            raw = raw[:-1]
+        return _text(raw.decode('utf-8'))
+    except (TypeError, UnicodeError) as error:
+        raise ValueError('invalid UTF-8 path') from error
+
+
+def _plain(value, depth=0):
+    if depth > 12:
+        raise ValueError('nested option')
+    if isinstance(value, str):
+        return _text(value)
+    if isinstance(value, (bool, int)):
+        return int(value)
+    if isinstance(value, (list, tuple)) and len(value) <= 4096:
+        return [_plain(item, depth+1) for item in value]
+    raise ValueError('unsupported option')
+
+
+def _name(value):
+    value = _text(value, 4096)
+    if not value or value in ('.', '..') or '/' in value:
+        raise ValueError('invalid filename')
+    return value
+
+
+def chooser_request(token, operation, parent, title, options):
+    if operation not in ('OpenFile', 'SaveFile', 'SaveFiles') or not hasattr(options, 'get'):
+        raise ValueError('invalid request')
+    normalized = {}
+    for key in ('current_folder', 'current_file'):
+        if key in options:
+            normalized[key] = _path(options[key])
+    for key in ('accept_label', 'current_name', 'default_extension'):
+        if key in options:
+            normalized[key] = _name(options[key]) if key in ('current_name','default_extension') else _text(options[key],4096)
+    for key in ('multiple', 'directory', 'modal'):
+        if key in options:
+            if not isinstance(options[key], (bool, int)) or options[key] not in (0,1):
+                raise ValueError('invalid boolean')
+            normalized[key] = bool(options[key])
+    for key in ('filters', 'current_filter', 'choices'):
+        if key in options:
+            normalized[key] = _plain(options[key])
+    def check_filter(item):
+        if not isinstance(item,list) or len(item)!=2 or not isinstance(item[1],list) or len(item[1])>128:
+            raise ValueError('invalid filter')
+        _text(item[0],4096)
+        for rule in item[1]:
+            if not isinstance(rule,list) or len(rule)!=2 or type(rule[0]) is not int or rule[0] not in (0,1):
+                raise ValueError('invalid filter rule')
+            _text(rule[1],4096)
+    if 'filters' in normalized:
+        if not isinstance(normalized['filters'],list) or len(normalized['filters'])>64:
+            raise ValueError('invalid filters')
+        for item in normalized['filters']: check_filter(item)
+    if 'current_filter' in normalized: check_filter(normalized['current_filter'])
+    if 'choices' in normalized:
+        choices=normalized['choices']; identifiers=set()
+        if not isinstance(choices,list) or len(choices)>32: raise ValueError('invalid choices')
+        for item in choices:
+            if not isinstance(item,list) or len(item)!=4 or not isinstance(item[2],list) or len(item[2])>128:
+                raise ValueError('invalid choice')
+            identifier=_text(item[0],256); _text(item[1],4096); selected=_text(item[3],256)
+            if not identifier or identifier in identifiers: raise ValueError('duplicate choice')
+            identifiers.add(identifier); values=set()
+            for option in item[2]:
+                if not isinstance(option,list) or len(option)!=2: raise ValueError('invalid choice option')
+                value=_text(option[0],256); _text(option[1],4096)
+                if not value or value in values: raise ValueError('duplicate choice option')
+                values.add(value)
+            if (values and selected and selected not in values) or (not values and selected not in ('true','false')):
+                raise ValueError('invalid choice value')
+    if operation == 'SaveFiles':
+        files=options.get('files')
+        if not isinstance(files,(list,tuple)) or not files or len(files)>1024: raise ValueError('invalid files')
+        normalized['files']=[_name(_path(item)) for item in files]
+    request=dict(id=token,operation=operation,parent=_text(parent,256),title=_text(title,4096),options=normalized)
+    if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>MAX_BYTES: raise ValueError('oversized request')
+    return request
+
+
+def create_backend(bus):
+    import dbus
+    import dbus.service
+    name=dbus.service.BusName(BUS_NAME,bus=bus,do_not_queue=True)
+    transport=dbus.Interface(bus.get_object(TRANSPORT,TRANSPORT_PATH,introspect=False),TRANSPORT)
+
+    class PortalRequest(dbus.service.Object):
+        def __init__(self, backend, handle, owner, token):
+            super().__init__(bus,handle)
+            self.backend,self.handle,self.owner,self.token=backend,handle,owner,token
+
+        @dbus.service.method(REQUEST,in_signature='',out_signature='',sender_keyword='sender')
+        def Close(self,sender=None):
+            if str(sender)==self.owner:
+                self.backend.finish(self.handle,1,{},self.token)
+                transport.Cancel(self.token,reply_handler=lambda:None,error_handler=lambda e:None)
+
+    class Backend(dbus.service.Object):
+        def __init__(self):
+            super().__init__(name,PATH)
+            self.pending={}
+            self.watch=bus.add_signal_receiver(self.owner_changed,signal_name='NameOwnerChanged',dbus_interface='org.freedesktop.DBus')
+
+        def owner_changed(self,owner,old,new):
+            if old and not new:
+                for handle,record in tuple(self.pending.items()):
+                    if record[0]==str(owner):
+                        self.finish(handle,1,{})
+                        transport.Cancel(record[3].token,reply_handler=lambda:None,error_handler=lambda e:None)
+
+        def finish(self,handle,response,results,token=None):
+            record=self.pending.get(handle)
+            if not record or (token is not None and record[3].token!=token): return
+            self.pending.pop(handle)
+            record[3].remove_from_connection()
+            try:
+                if response!=0:
+                    record[1](dbus.UInt32(response),dbus.Dictionary({},signature='sv')); return
+                if not isinstance(results,dict): raise ValueError('invalid results')
+                if not os.path.isdir('/Mac/Users') or not os.path.isdir('/Mac/Volumes'): raise ValueError('Mac filesystem unavailable')
+                uris=results.get('uris')
+                if not isinstance(uris,list) or not uris or len(uris)>1024: raise ValueError('invalid URIs')
+                for uri in uris:
+                    parsed=urlsplit(_text(uri)); path=unquote(parsed.path,errors='strict')
+                    if parsed.scheme!='file' or parsed.netloc or parsed.query or parsed.fragment or not path.startswith('/Mac/') or '..' in path.split('/') or '\0' in path: raise ValueError('unmapped URI')
+                typed={'uris':dbus.Array(uris,signature='s')}
+                if 'choices' in results:
+                    typed['choices']=dbus.Array([dbus.Struct((str(a),str(b)),signature='ss') for a,b in results['choices']],signature='(ss)')
+                if 'current_filter' in results:
+                    title,rules=results['current_filter']
+                    typed['current_filter']=dbus.Struct((str(title),dbus.Array([dbus.Struct((dbus.UInt32(kind),str(pattern)),signature='us') for kind,pattern in rules],signature='(us)')),signature='sa(us)')
+                if 'writable' in results: typed['writable']=dbus.Boolean(results['writable'])
+                record[1](dbus.UInt32(0),dbus.Dictionary(typed,signature='sv'))
+            except (ValueError,TypeError,UnicodeError,KeyError,AttributeError,OverflowError):
+                record[1](dbus.UInt32(2),dbus.Dictionary({},signature='sv'))
+
+        def choose(self,operation,handle,app_id,parent,title,options,sender,reply,error):
+            try:
+                if str(sender)!=str(bus.get_name_owner('org.freedesktop.portal.Desktop')):
+                    raise ValueError('not portal frontend')
+                if handle in self.pending or len(self.pending)>=32: raise ValueError('duplicate or excessive requests')
+                if not os.path.isdir('/Mac/Users') or not os.path.isdir('/Mac/Volumes'): raise ValueError('Mac filesystem unavailable')
+                token=secrets.token_hex(16)
+                request=chooser_request(token,operation,str(parent),str(title),options)
+                exported=PortalRequest(self,str(handle),str(sender),token)
+                self.pending[str(handle)]=(str(sender),reply,error,exported)
+                def received(raw):
+                    try:
+                        result=json.loads(str(raw))
+                        if result.get('id')!=token or type(result.get('response')) is not int or result['response'] not in (0,1,2): raise ValueError('invalid result')
+                        self.finish(str(handle),result['response'],result.get('results',{}),token)
+                    except (ValueError,TypeError,UnicodeError,AttributeError): self.finish(str(handle),2,{},token)
+                # D-Bus otherwise defaults to 25 seconds. The protocol maximum
+                # permits a human interaction to stay open for weeks.
+                transport.Request(json.dumps(request,ensure_ascii=False),reply_handler=received,error_handler=lambda e:self.finish(str(handle),2,{},token),timeout=2147483)
+            except (ValueError,TypeError,UnicodeError,dbus.exceptions.DBusException):
+                reply(dbus.UInt32(2),dbus.Dictionary({},signature='sv'))
+
+        @dbus.service.method(INTERFACE,in_signature='osssa{sv}',out_signature='ua{sv}',sender_keyword='sender',async_callbacks=('reply','error'))
+        def OpenFile(self,handle,app_id,parent,title,options,sender,reply,error):
+            self.choose('OpenFile',handle,app_id,parent,title,options,sender,reply,error)
+
+        @dbus.service.method(INTERFACE,in_signature='osssa{sv}',out_signature='ua{sv}',sender_keyword='sender',async_callbacks=('reply','error'))
+        def SaveFile(self,handle,app_id,parent,title,options,sender,reply,error):
+            self.choose('SaveFile',handle,app_id,parent,title,options,sender,reply,error)
+
+        @dbus.service.method(INTERFACE,in_signature='osssa{sv}',out_signature='ua{sv}',sender_keyword='sender',async_callbacks=('reply','error'))
+        def SaveFiles(self,handle,app_id,parent,title,options,sender,reply,error):
+            self.choose('SaveFiles',handle,app_id,parent,title,options,sender,reply,error)
+
+        @dbus.service.method('org.freedesktop.DBus.Properties',in_signature='ss',out_signature='v')
+        def Get(self,interface,prop):
+            if interface==INTERFACE and prop=='version': return dbus.UInt32(4)
+            raise dbus.exceptions.DBusException('Unknown property')
+
+        @dbus.service.method('org.freedesktop.DBus.Properties',in_signature='s',out_signature='a{sv}')
+        def GetAll(self,interface):
+            return {'version':dbus.UInt32(4)} if interface==INTERFACE else {}
+
+    return Backend()
+
+
+def main():
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+    DBusGMainLoop(set_as_default=True)
+    bus=dbus.SessionBus()
+    bus.get_name_owner(TRANSPORT)
+    if not os.path.isdir('/Mac/Users') or not os.path.isdir('/Mac/Volumes'):
+        raise SystemExit('Porthole Mac filesystem unavailable')
+    backend=create_backend(bus)
+    GLib.MainLoop().run()
+
+if __name__=='__main__': main()

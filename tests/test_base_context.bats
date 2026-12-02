@@ -10,7 +10,7 @@
 for context do :; done
 awk '$1 == "COPY" && $2 !~ /^--from=/ { for (i=2;i<NF;i++) print $i }' "$context/Dockerfile" |
 while IFS= read -r file; do
-  [ -f "$context/$file" ] || { echo "missing context source: $file"; exit 42; }
+  [ -e "$context/$file" ] || { echo "missing context source: $file"; exit 42; }
 done || exit 42
 echo 'context complete'
 exit 43

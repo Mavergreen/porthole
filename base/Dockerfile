@@ -46,7 +46,8 @@ ARG XPRA_VERSION
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl gnupg \
-      dbus dbus-x11 util-linux \
+      dbus dbus-x11 util-linux xdg-desktop-portal \
+      qt5-xdgdesktopportal-platformtheme qt6-xdgdesktopportal-platformtheme \
       python3-dbus python3-gi python3-lz4 \
       gnome-keyring libsecret-1-0 \
       at-spi2-core python3-pyatspi \
@@ -91,3 +92,17 @@ RUN mkdir -p /usr/local/lib/porthole-standin/mnt
 # Places, starts and stops the stand-ins; driven from the Mac by porthole-standin-bridge.
 COPY porthole-standin-ctl /usr/local/bin/porthole-standin-ctl
 RUN chmod 755 /usr/local/bin/porthole-standin-ctl
+
+# Shared native Open/Save infrastructure; independent of notification options.
+COPY porthole-file-dialog-transport.py /usr/local/lib/porthole-file-dialog-transport.py
+COPY porthole-file-chooser /usr/local/bin/porthole-file-chooser
+COPY file-dialogs/porthole.portal /usr/share/xdg-desktop-portal/portals/porthole.portal
+COPY file-dialogs/org.freedesktop.impl.portal.desktop.porthole.service /usr/share/dbus-1/services/
+COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/porthole-portals.conf
+COPY file-dialogs/environment.sh /usr/local/lib/porthole-file-dialog-env.sh
+COPY file-dialogs/ready.py /usr/local/lib/porthole-file-dialog-ready.py
+RUN chmod 755 /usr/local/bin/porthole-file-chooser \
+    && python3 /usr/local/lib/porthole-file-dialog-transport.py --install
+
+COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog
+RUN chmod 755 /usr/local/bin/porthole-file-dialog

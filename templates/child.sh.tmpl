@@ -51,6 +51,7 @@ export GTK_THEME="${OP_GTK_THEME:-Adwaita:dark}"
 mkdir -p "$HOME/.config/gtk-3.0"
 printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > "$HOME/.config/gtk-3.0/settings.ini"
 #@ENDIF
+. /usr/local/lib/porthole-file-dialog-env.sh
 
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
