@@ -80,6 +80,13 @@ exit 0
 EOF
   chmod +x "$WORK/bin/docker"
   export PATH="$WORK/bin:$PATH"
+  export PORTHOLE_MAC_FILES_HELPER="$WORK/bin/mac-files"
+  cat > "$PORTHOLE_MAC_FILES_HELPER" <<'HELPER'
+#!/bin/sh
+[ ! -e "$FAKE/mac-files-fail" ] || exit 1
+printf '%s\n' /mnt/porthole-mac
+HELPER
+  chmod +x "$PORTHOLE_MAC_FILES_HELPER"
   export PORTHOLE_CACHE_DIR="$WORK/cache"   # never this Mac's ~/Library/Caches
 }
 
@@ -545,4 +552,24 @@ up: cleaned up'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   grep -q -- '^docker run .*--security-opt seccomp=unconfined' "$STUB_LOG"
   grep -q -- '^docker run .*--security-opt apparmor=unconfined' "$STUB_LOG"
+}
+
+@test "native chooser containers receive validated live Mac mount without mount authority" {
+  fake_docker; make_spec
+  run "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -q -- '-v /mnt/porthole-mac:/Mac' "$STUB_LOG"
+  grep -qx 'PORTHOLE_MAC_FILES=1' "$FAKE/env.demo-gui"
+  ! grep -q -- 'SYS_ADMIN\|/dev/fuse' "$STUB_LOG"
+}
+@test "unavailable Mac provider cannot start a container on an empty VM path" {
+  fake_docker; make_spec; touch "$FAKE/mac-files-fail"
+  run "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -ne 0 ]
+  ! grep -q '^docker run -d' "$STUB_LOG"
+}
+@test "image-only preparation does not require Mac filesystem provider" {
+  fake_docker; make_spec; touch "$FAKE/mac-files-fail"
+  run "$REPO/bin/porthole" up --image-only "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

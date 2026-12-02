@@ -1,0 +1,47 @@
+#!/bin/sh
+# platform: macOS-only -- managed Fusion host-user filesystem share
+# stdout is a validated Docker-daemon mount path, never an unmounted directory.
+set -eu
+fail() { echo "porthole Mac files: $*" >&2; exit 1; }
+case "${1:-}" in ensure|status) mode=$1 ;; *) echo 'usage: porthole-mac-files ensure|status' >&2; exit 2 ;; esac
+[ "$#" = 1 ] || exit 2
+machine=${PORTHOLE_MACHINE:-}
+case "$machine" in *[!a-zA-Z0-9_.-]*) echo 'porthole Mac files: invalid machine name' >&2; exit 2 ;; esac
+endpoint=${DOCKER_HOST:-}
+if [ -z "$endpoint" ] || [ -n "${DOCKER_CONTEXT:-}" ]; then
+  endpoint=$(docker context inspect --format '{{.Endpoints.docker.Host}}') || fail 'cannot resolve Docker endpoint'
+fi
+if [ -n "$machine" ]; then
+  [ "$(docker-machine url "$machine" 2>/dev/null)" = "$endpoint" ] || fail 'explicit VM does not match selected Docker endpoint'
+else
+  for candidate in $(docker-machine ls --format '{{.Name}}'); do
+    case "$candidate" in *[!a-zA-Z0-9_.-]*) continue ;; esac
+    if [ "$(docker-machine url "$candidate" 2>/dev/null)" = "$endpoint" ]; then
+      [ -z "$machine" ] || fail 'ambiguous Docker machine endpoint'
+      machine=$candidate
+    fi
+  done
+fi
+[ -n "$machine" ] || fail 'selected Docker endpoint has no managed VM'
+provider=$(docker-machine inspect "$machine" --format '{{.DriverName}}') || fail 'cannot inspect VM'
+[ "$provider" = vmwarefusion ] || fail "unsupported filesystem provider: $provider"
+healthy() {
+  docker-machine ssh "$machine" "findmnt -rn -M /mnt/porthole-mac -t fuse,fuse.vmhgfs-fuse -S porthole-mac >/dev/null && test -d /mnt/porthole-mac/Users && test -d /mnt/porthole-mac/Volumes" >/dev/null 2>&1
+}
+if healthy; then printf '%s\n' /mnt/porthole-mac; exit 0; fi
+[ "$mode" = ensure ] || fail 'Mac filesystem is not mounted'
+store=$(docker-machine inspect "$machine" --format '{{.Driver.StorePath}}') || fail 'cannot locate VM storage'
+vmx="$store/machines/$machine/$machine.vmx"
+[ -f "$vmx" ] || fail 'provider VMX is missing'
+vmrun=${PORTHOLE_VMRUN:-/Applications/VMware Fusion.app/Contents/Library/vmrun}
+[ -x "$vmrun" ] || fail 'Fusion shared-folder tool is missing'
+# Fusion 8 may configure the host share successfully but return an error
+# while asking guest tools to mount it. The explicit FUSE mount below is the
+# authority; no unrelated share is removed or reconfigured.
+"$vmrun" addSharedFolder "$vmx" porthole-mac / >/dev/null 2>&1 || :
+"$vmrun" setSharedFolderState "$vmx" porthole-mac / writable >/dev/null 2>&1 || :
+"$vmrun" enableSharedFolders "$vmx" runtime >/dev/null 2>&1 || :
+# No app receives /dev/fuse or CAP_SYS_ADMIN. The trusted VM owns this mount.
+docker-machine ssh "$machine" "sudo mkdir -p /mnt/porthole-mac && sudo vmhgfs-fuse '.host:/porthole-mac' /mnt/porthole-mac -o allow_other,uid=1000,gid=1000,fsname=porthole-mac,subtype=vmhgfs-fuse,modules=subdir,subdir=/,rellinks" >/dev/null || fail 'cannot mount Mac filesystem'
+healthy || fail 'Mac filesystem mount failed validation'
+printf '%s\n' /mnt/porthole-mac
