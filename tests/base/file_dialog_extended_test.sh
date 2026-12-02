@@ -5,7 +5,7 @@ image=${1:?usage: file_dialog_extended_test.sh probe-image family Mac-fixture}
 family=${2:?probe family}
 fixture=${3:?Mac synthetic fixture path}
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
-case "$family" in gtk2|gtk2-legacy|gtk3-lifetime|gtk3-reuse|qt4|qt4-lifetime|qt4-hide-lifetime|kio5|kio6|kio5-lifetime|kio6-lifetime|kio5-child-lifetime|kio6-child-lifetime|kio5-suffix|kio6-suffix|kio5-scope|kio6-scope|kio5-mixed|kio6-mixed|fltk-native|fltk-forced|fltk-direct|javafx|swt|qml5|qml6|zenity|kdialog) ;; *) exit 2;; esac
+case "$family" in gtk2|gtk2-legacy|gtk3-lifetime|gtk3-reuse|qt4|qt4-lifetime|qt4-hide-lifetime|kio5|kio6|kio5-lifetime|kio6-lifetime|kio5-child-lifetime|kio6-child-lifetime|kio5-suffix|kio6-suffix|kio5-scope|kio6-scope|kio5-mixed|kio6-mixed|fltk-native|fltk-forced|fltk-direct|fltk-run|javafx|swt|qml5|qml6|zenity|kdialog) ;; *) exit 2;; esac
 exec docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined --shm-size 512m \
  -v "$root:/src:ro" -v "${PORTHOLE_MAC_VM_ROOT:-/mnt/porthole-mac}:/Mac" \
  -e "PORTHOLE_CHOOSER_FIXTURE=/Mac$fixture" -e "PORTHOLE_PROBE_TIMEOUT=45" \

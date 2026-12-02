@@ -156,7 +156,7 @@ int fl_wait(void){if(pending_count){wait_for_events(.01);gpointer (*first)(void)
 double fl_wait_timeout(double timeout) __asm__("_ZN2Fl4waitEd");
 double fl_wait_timeout(double timeout){return wait_for_events(pending_count?MIN(timeout,.01):timeout);}
 int fl_run(void) __asm__("_ZN2Fl3runEv");
-int fl_run(void){if(!pending_count){int (*original)(void)=symbol("_ZN2Fl3runEv");return original?original():0;}gpointer (*first)(void)=symbol("_ZN2Fl12first_windowEv");while(pending_count||(first&&first()))wait_for_events(.01);return 0;}
+int fl_run(void){gpointer (*first)(void)=symbol("_ZN2Fl12first_windowEv");while(pending_count||(first&&first()))wait_for_events(.01);return 0;}
 #define DESTROY(function,mangled) void function(gpointer object) __asm__(mangled);void function(gpointer object){destroyed(object);void (*original)(gpointer)=symbol(mangled);if(original)original(object);}
 DESTROY(native_d1,"_ZN22Fl_Native_File_ChooserD1Ev")
 DESTROY(native_d2,"_ZN22Fl_Native_File_ChooserD2Ev")
