@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""File-selection CLI adapter. Other KDialog modes execute the vendor program."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+MODES={'--getopenfilename','--getsavefilename','--getexistingdirectory','--getopenurl','--getsaveurl'}
+
+def choose(argv):
+    found=[item for item in argv if item in MODES]
+    if not found:
+        os.execv('/usr/bin/kdialog',['/usr/bin/kdialog',*argv])
+    if len(found)!=1:raise ValueError('one file selection mode is required')
+    mode=found[0];options={};title='Save' if 'save' in mode else 'Open';parent='';multiple=False;separate=False;positional=[]
+    i=0
+    while i<len(argv):
+        arg=argv[i];i+=1
+        if arg==mode:continue
+        if arg in ('--title','--attach','--icon','--caption'):
+            if i==len(argv):raise ValueError('missing option value')
+            value=argv[i];i+=1
+            if arg in ('--title','--caption'):title=value
+            elif arg=='--attach':
+                try:parent='x11:'+format(int(value,0),'x')
+                except ValueError:parent='x11:'+format(int(value,16),'x')
+            continue
+        if arg=='--multiple':multiple=True
+        elif arg=='--separate-output':separate=True
+        elif arg=='--modal':options['modal']=True
+        elif arg.startswith('--'):raise ValueError('unsupported file selection option: '+arg)
+        else:positional.append(arg)
+    save='save' in mode;directory=mode=='--getexistingdirectory'
+    if len(positional)>2 or (directory and len(positional)>1) or (multiple and (save or directory)):
+        raise ValueError('unsupported file selection arguments')
+    options.update(multiple=multiple,directory=directory)
+    if positional:
+        value=positional[0]
+        if value.startswith('file://'):
+            from urllib.parse import urlsplit,unquote
+            url=urlsplit(value)
+            if url.netloc:raise ValueError('remote locations are not supported')
+            value=unquote(url.path)
+        elif '://' in value:raise ValueError('remote locations are not supported')
+        if value and not value.startswith(':'):
+            path=Path(value).expanduser().absolute()
+            if save and not str(value).endswith('/') and not path.is_dir():
+                options['current_folder']=str(path.parent);options['current_name']=path.name
+            else:options['current_folder']=str(path if path.is_dir() else path.parent)
+    if len(positional)>1 and positional[1]:
+        filters=[]
+        for row in positional[1].split('\n'):
+            pattern,sep,label=row.partition('|')
+            rules=[[1 if '/' in item else 0,item] for item in pattern.split()]
+            if rules:filters.append([label if sep else pattern,rules])
+        if filters:options['filters']=filters;options['current_filter']=filters[0]
+    request={'operation':'SaveFile' if save else 'OpenFile','title':title,'parent':parent,'options':options}
+    client=os.environ.get('PORTHOLE_FILE_DIALOG_CLIENT','/usr/local/bin/porthole-file-dialog')
+    result=subprocess.run(['python3',client,'--direct-json'],input=json.dumps(request),text=True,capture_output=True)
+    payload=json.loads(result.stdout);status=payload.get('response',2)
+    if status==1:return 1
+    if status!=0 or result.returncode!=0:return 2
+    files=payload.get('files',[])
+    if not files or any(not isinstance(p,str) or not p.startswith('/Mac/') or '..' in p.split('/') or '\0' in p for p in files):return 2
+    if not multiple and len(files)!=1:return 2
+    if mode.endswith('url'):files=[Path(p).as_uri() for p in files]
+    if multiple and not separate:print(' '.join('"'+p.replace('\\','\\\\').replace('"','\\"')+'"' for p in files))
+    else:print('\n'.join(files))
+    return 0
+
+if __name__=='__main__':
+    try:raise SystemExit(choose(sys.argv[1:]))
+    except (ValueError,TypeError,KeyError,OSError) as error:
+        print('kdialog: '+str(error),file=sys.stderr);raise SystemExit(2)
