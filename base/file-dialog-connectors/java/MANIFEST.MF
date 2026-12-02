@@ -1,0 +1,4 @@
+Manifest-Version: 1.0
+Premain-Class: dev.mavergreen.porthole.ChooserAgent
+Can-Retransform-Classes: true
+

@@ -16,6 +16,9 @@
 # the checkout hashes to it, so no separate checksum. Configured like the Mac build (build/fetch-s6.sh):
 # libskarnet is linked in statically; glibc stays dynamic, and both stages FROM the same pinned
 # Debian, so the copied binaries always meet the glibc they were built against.
+# Optional local caches reuse verified dependencies on space-constrained VMs.
+ARG FILE_DIALOG_BUILD_IMAGE=debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG PORTHOLE_RUNTIME_BASE=debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS s6
 ARG SKALIBS_REF
 ARG S6_REF
@@ -38,7 +41,25 @@ COPY porthole-standin.c porthole-standin-at.c /src/
 RUN gcc -O2 -Wall -Werror -o /stage/bin/porthole-standin /src/porthole-standin.c \
     && gcc -O2 -Wall -Werror -o /stage/bin/porthole-standin-at /src/porthole-standin-at.c
 
-FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM ${FILE_DIALOG_BUILD_IMAGE} AS file-dialogs
+RUN if ! command -v javac >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists Qt5Widgets Qt5DBus Qt6Widgets Qt6DBus gio-2.0 json-glib-1.0; then \
+      apt-get update && apt-get install -y --no-install-recommends gcc g++ pkg-config \
+      libglib2.0-dev libjson-glib-dev qtbase5-dev qt6-base-dev openjdk-21-jdk-headless libasm-java \
+      && rm -rf /var/lib/apt/lists/*; fi
+COPY file-dialog-connectors /src/file-dialog-connectors
+RUN mkdir /stage \
+    && gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /stage/porthole-file-dialogs.so \
+         /src/file-dialog-connectors/gtk-chooser.c /src/file-dialog-connectors/qt-loader.c \
+         $(pkg-config --cflags --libs gio-2.0 gmodule-2.0 json-glib-1.0) -ldl \
+    && g++ -shared -fPIC -O2 -DQT_NO_VERSION_TAGGING -Wall -Wextra -Werror \
+         -o /stage/porthole-qt5-chooser.so /src/file-dialog-connectors/qt-chooser.cpp \
+         $(pkg-config --cflags --libs Qt5Widgets Qt5DBus) \
+    && g++ -shared -fPIC -O2 -DQT_NO_VERSION_TAGGING -Wall -Wextra -Werror \
+         -o /stage/porthole-qt6-chooser.so /src/file-dialog-connectors/qt-chooser.cpp \
+         $(pkg-config --cflags --libs Qt6Widgets Qt6DBus) \
+    && sh /src/file-dialog-connectors/java/build.sh /stage/porthole-java-choosers.jar
+
+FROM ${PORTHOLE_RUNTIME_BASE}
 
 # The xpra pin, passed from XPRA_VERSION by build/build-base-image.sh. Deliberately no default:
 # an unpinned xpra is not a base image we would ship, so the build must fail rather than float.
@@ -105,4 +126,6 @@ RUN chmod 755 /usr/local/bin/porthole-file-chooser \
     && python3 /usr/local/lib/porthole-file-dialog-transport.py --install
 
 COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog
+COPY file-dialog-connectors/tk-choosers.tcl /usr/local/lib/porthole-tk-choosers.tcl
+COPY --from=file-dialogs /stage/porthole-file-dialogs.so /stage/porthole-qt5-chooser.so /stage/porthole-qt6-chooser.so /stage/porthole-java-choosers.jar /usr/local/lib/
 RUN chmod 755 /usr/local/bin/porthole-file-dialog

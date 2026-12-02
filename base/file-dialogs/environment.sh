@@ -7,3 +7,8 @@ if ! python3 /usr/local/lib/porthole-file-dialog-ready.py; then
   echo 'porthole: native file dialogs did not become ready' >&2
   exit 1
 fi
+
+# Activate toolkit compatibility only for app descendants, after D-Bus services
+# start; activation services themselves keep their normal loader environment.
+export LD_PRELOAD="/usr/local/lib/porthole-file-dialogs.so${LD_PRELOAD:+:$LD_PRELOAD}"
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/usr/local/lib/porthole-java-choosers.jar"

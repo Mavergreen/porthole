@@ -49,6 +49,7 @@ cp "$ROOT/base/porthole-notification-broker" "$CTX/porthole-notification-broker"
 cp "$ROOT/base/porthole-file-dialog-transport.py" "$CTX/porthole-file-dialog-transport.py"
 cp "$ROOT/base/porthole-file-chooser" "$CTX/porthole-file-chooser"
 cp "$ROOT/base/porthole-file-dialog" "$CTX/porthole-file-dialog"
+cp -R "$ROOT/base/file-dialog-connectors" "$CTX/file-dialog-connectors"
 cp -R "$ROOT/base/file-dialogs" "$CTX/file-dialogs"
 
 TAGS=""
@@ -56,7 +57,12 @@ for t in "$@"; do TAGS="$TAGS -t $t"; done
 echo "base image: xpra $XPRA_VERSION, tags:$TAGS"
 # Word-splitting $TAGS is deliberate (one -t per tag); image refs contain no spaces.
 # shellcheck disable=SC2086
-docker build --build-arg "XPRA_VERSION=$XPRA_VERSION" \
+build_image() {
+  if [ -n "${PORTHOLE_FILE_DIALOG_BUILD_IMAGE:-}" ]; then set -- --build-arg "FILE_DIALOG_BUILD_IMAGE=$PORTHOLE_FILE_DIALOG_BUILD_IMAGE" "$@"; fi
+  if [ -n "${PORTHOLE_RUNTIME_BASE:-}" ]; then set -- --build-arg "PORTHOLE_RUNTIME_BASE=$PORTHOLE_RUNTIME_BASE" "$@"; fi
+  docker build "$@"
+}
+build_image --build-arg "XPRA_VERSION=$XPRA_VERSION" \
   --build-arg SKALIBS_REF="$SKALIBS_REF" --build-arg S6_REF="$S6_REF" $TAGS "$CTX"
 
 # Prove the pin took. `docker build` succeeds as long as apt resolved SOMETHING, and the failure this
