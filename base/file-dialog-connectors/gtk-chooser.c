@@ -43,10 +43,12 @@ static guint major(void) {
     if(version)return version();
     const guint *value=lookup("gtk_major_version");return value?*value:0;
 }
+typedef struct {GMainLoop *loop;guint64 generation;int response;} Run;
 typedef struct {
     GPtrArray *files;
     GSubprocess *process;
-    GMainLoop *loop;
+    Run *run;
+    guint64 generation;
     gboolean running,accepted,destroyed,released_gdk;
     int response;
 } Selection;
@@ -186,6 +188,7 @@ static gchar *request_json(gpointer widget) {
     if (action==1 && !legacy_chooser(widget)) {
         gchar *(*get_name)(gpointer)=lookup("gtk_file_chooser_get_current_name");
         if (get_name) { gchar *name=get_name(widget);if(name&&*name)member_string(builder,"current_name",name);g_free(name); }
+        else member_string(builder,"current_name",g_object_get_data(widget,"porthole-gtk-current-name"));
     }
     GVariant *(*serialize)(gpointer)=filter_variant;
     gpointer (*get_filters)(gpointer)=lookup("gtk_file_chooser_list_filters");
@@ -273,14 +276,16 @@ static gpointer stock_button(gpointer widget,const char *stock,guint depth) {
 static void observed_response(gpointer widget,int response,gpointer data) {
     (void)widget;(void)response;*(gboolean *)data=TRUE;
 }
-static void completed(GObject *process,GAsyncResult *result,gpointer widget) {
+typedef struct {gpointer widget;guint64 generation;} Completion;
+static void completed(GObject *process,GAsyncResult *result,gpointer data) {
+    Completion *completion=data;gpointer widget=completion->widget;
     Selection *state=selection(widget);gchar *output=NULL;GError *error=NULL;
     gboolean relock=state&&state->released_gdk;
     void (*enter)(void)=lookup("gdk_threads_enter"),(*leave)(void)=lookup("gdk_threads_leave");
     if(relock&&enter)enter();
     gboolean ok=g_subprocess_communicate_utf8_finish(G_SUBPROCESS(process),result,&output,NULL,&error);
     if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole complete ok=%d bytes=%lu\n",ok,(unsigned long)(output?strlen(output):0));
-    if (state && state->running) {
+    if (state && state->running && state->generation==completion->generation) {
         state->running=FALSE;state->response=-6;
         if (ok && output && strlen(output)<=262144 && !state->destroyed) {
             JsonParser *parser=json_parser_new();
@@ -313,6 +318,8 @@ static void completed(GObject *process,GAsyncResult *result,gpointer widget) {
             g_object_unref(parser);
         }
         if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0))fprintf(stderr,"Porthole response %d\n",state->response);
+        Run *run=state->run;
+        if(run&&run->generation==completion->generation){run->response=state->response;g_main_loop_quit(run->loop);}
         if (!state->destroyed) {
             gboolean activated=FALSE;
             if(legacy_chooser(widget)) {
@@ -343,17 +350,17 @@ static void completed(GObject *process,GAsyncResult *result,gpointer widget) {
                             g_signal_emit_by_name(embedded,"response-requested");activated=TRUE;
                         }
                     }
-                    if(activated && !observed)g_signal_emit_by_name(widget,"response",state->response);
-                    g_signal_handler_disconnect(widget,observer);
+                    if(activated && !observed && !state->destroyed)g_signal_emit_by_name(widget,"response",state->response);
+                    if(g_signal_handler_is_connected(widget,observer))g_signal_handler_disconnect(widget,observer);
                 }
                 if(!activated){state->accepted=FALSE;state->response=-6;}
             }
             if(!activated)g_signal_emit_by_name(widget,"response",state->response);
         }
-        if (state->loop) g_main_loop_quit(state->loop);
+        if(run&&state->generation==completion->generation)run->response=state->response;
     }
     if(error)g_error_free(error);
-    g_free(output);g_object_unref(widget);
+    g_free(output);g_object_unref(widget);g_free(completion);
     if(relock&&leave)leave();
 }
 static gboolean begin(gpointer widget) {
@@ -372,32 +379,40 @@ static gboolean begin(gpointer widget) {
     const char *command=g_getenv("PORTHOLE_FILE_DIALOG_CLIENT");if(!command)command="/usr/local/bin/porthole-file-dialog";
     state->process=g_subprocess_new(G_SUBPROCESS_FLAGS_STDIN_PIPE|G_SUBPROCESS_FLAGS_STDOUT_PIPE|G_SUBPROCESS_FLAGS_STDERR_SILENCE,&error,"python3",command,"--json",NULL);
     if(!state->process){if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0)&&error)fprintf(stderr,"Porthole chooser spawn error domain=%u code=%d\n",error->domain,error->code);if(error)g_error_free(error);g_free(request);return FALSE;}
-    state->running=TRUE;
-    g_subprocess_communicate_utf8_async(state->process,request,NULL,completed,g_object_ref(widget));g_free(request);return TRUE;
+    state->running=TRUE;state->generation++;
+    Completion *completion=g_new0(Completion,1);completion->widget=g_object_ref(widget);completion->generation=state->generation;
+    g_subprocess_communicate_utf8_async(state->process,request,NULL,completed,completion);g_free(request);return TRUE;
 }
 static void stop(gpointer widget) {
     Selection *state=selection(widget);
-    if(state&&state->running){state->destroyed=TRUE;if(state->process)g_subprocess_force_exit(state->process);}
+    if(state)state->destroyed=TRUE;
+    if(state&&state->running){
+        state->destroyed=TRUE;state->running=FALSE;state->generation++;state->accepted=FALSE;state->response=-6;g_ptr_array_set_size(state->files,0);
+        if(state->run){state->run->response=-6;g_main_loop_quit(state->run->loop);}
+        if(state->process)g_subprocess_force_exit(state->process);
+    }
 }
 int gtk_dialog_run(gpointer widget) {
-    if(chooser(widget)&&begin(widget)) {
+    Selection *existing=selection(widget);if(chooser(widget)&&existing&&existing->run)return -6;
+    if(chooser(widget))g_object_ref(widget);
+    gboolean adapted=chooser(widget)&&begin(widget);
+    if(adapted) {
         Selection *state=selection(widget);
-        state->loop=g_main_loop_new(g_main_context_get_thread_default(),FALSE);
+        Run run={g_main_loop_new(g_main_context_get_thread_default(),FALSE),state->generation,state->response};state->run=&run;
         if(state->running) {
-            // Match gtk_dialog_run's public legacy GDK lock contract. JavaFX
-            // enters holding this lock; a GTK event source otherwise deadlocks
-            // before the helper's asynchronous stdin can be written.
             void (*leave)(void)=lookup("gdk_threads_leave"),(*enter)(void)=lookup("gdk_threads_enter");
             state->released_gdk=leave&&enter;
             if(state->released_gdk)leave();
-            g_main_loop_run(state->loop);
+            g_main_loop_run(run.loop);
             if(state->released_gdk)enter();
             state->released_gdk=FALSE;
         }
-        g_main_loop_unref(state->loop);state->loop=NULL;return state->response;
+        state->run=NULL;g_main_loop_unref(run.loop);int response=run.response;g_object_unref(widget);return response;
     }
+    if(chooser(widget))g_object_unref(widget);
     int (*original)(gpointer)=lookup("gtk_dialog_run");return original?original(widget):-6;
 }
+
 void gtk_widget_show(gpointer widget) {
     if(chooser(widget)&&begin(widget))return;
     void (*original)(gpointer)=lookup("gtk_widget_show");if(original)original(widget);
@@ -485,6 +500,10 @@ void gtk_file_filter_add_pattern(gpointer filter,const char *pattern) {
 void gtk_file_filter_add_mime_type(gpointer filter,const char *mime) {
     void (*original)(gpointer,const char *)=lookup("gtk_file_filter_add_mime_type");if(original)original(filter,mime);remember_rule(filter,1,mime);
 }
+void gtk_file_chooser_set_current_name(gpointer widget,const char *name) {
+    void (*original)(gpointer,const char *)=lookup("gtk_file_chooser_set_current_name");if(original)original(widget,name);
+    if(chooser(widget))g_object_set_data_full(widget,"porthole-gtk-current-name",g_strdup(name),g_free);
+}
 gboolean gtk_file_chooser_set_current_folder(gpointer widget,gpointer folder,...) {
     gboolean result=FALSE;
     if(major()==4){va_list args;va_start(args,folder);GError **error=va_arg(args,GError **);va_end(args);gboolean (*original)(gpointer,gpointer,GError **)=lookup("gtk_file_chooser_set_current_folder");if(original)result=original(widget,folder,error);if(result&&folder){gchar *path=g_file_get_path(folder);remember_folder(widget,path);g_free(path);}}
@@ -514,7 +533,7 @@ gboolean g_module_symbol(GModule *module,const gchar *name,gpointer *symbol) {
     if((g_strcmp0(g_getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0) && strstr(name,"present"))fprintf(stderr,"Porthole symbol %s\n",name);
 #define WRAP(n) if(strcmp(name,#n)==0){*symbol=(gpointer)n;return TRUE;}
     WRAP(gtk_file_filter_add_pattern) WRAP(gtk_file_filter_add_mime_type)
-    WRAP(gtk_file_chooser_set_current_folder) WRAP(gtk_file_chooser_set_current_folder_file) WRAP(gtk_file_chooser_set_current_folder_uri)
+    WRAP(gtk_file_chooser_set_current_name) WRAP(gtk_file_chooser_set_current_folder) WRAP(gtk_file_chooser_set_current_folder_file) WRAP(gtk_file_chooser_set_current_folder_uri)
     WRAP(gtk_file_selection_get_filename) WRAP(gtk_file_selection_get_selections)
     WRAP(gtk_file_chooser_add_choice) WRAP(gtk_file_chooser_remove_choice)
     WRAP(gtk_dialog_run) WRAP(gtk_widget_show) WRAP(gtk_widget_show_all) WRAP(gtk_window_present)

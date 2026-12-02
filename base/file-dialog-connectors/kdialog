@@ -9,7 +9,11 @@ import sys
 MODES={'--getopenfilename','--getsavefilename','--getexistingdirectory','--getopenurl','--getsaveurl'}
 
 def choose(argv):
-    found=[item for item in argv if item in MODES]
+    found=[];index=0
+    while index<len(argv):
+        item=argv[index];index+=1
+        if item in ('--title','--attach','--icon','--caption'):index+=1;continue
+        if item in MODES:found.append(item)
     if not found:
         os.execv('/usr/bin/kdialog',['/usr/bin/kdialog',*argv])
     if len(found)!=1:raise ValueError('one file selection mode is required')
@@ -64,8 +68,10 @@ def choose(argv):
     files=payload.get('files',[])
     if not files or any(not isinstance(p,str) or not p.startswith('/Mac/') or '..' in p.split('/') or '\0' in p for p in files):return 2
     if not multiple and len(files)!=1:return 2
-    if mode.endswith('url'):files=[Path(p).as_uri() for p in files]
-    if multiple and not separate:print(' '.join('"'+p.replace('\\','\\\\').replace('"','\\"')+'"' for p in files))
+    if mode.endswith('url'):
+        formatter=os.environ.get('PORTHOLE_KDIALOG_FORMATTER','/usr/local/lib/porthole-kdialog-format')
+        return subprocess.run([formatter,'display' if multiple else 'url','separate' if separate else 'multiple' if multiple else 'single',*files]).returncode
+    if multiple and not separate:print(''.join(p+' ' for p in files))
     else:print('\n'.join(files))
     return 0
 

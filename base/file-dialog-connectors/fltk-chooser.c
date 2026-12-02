@@ -57,6 +57,7 @@ static gboolean filters_json(JsonBuilder *b,const char *raw,gboolean native){
         else {gchar *left=strrchr(label,'('),*right=strrchr(label,')');if(left&&right&&right>left)pattern=g_strndup(left+1,right-left-1);else pattern=g_strdup(label);}
         json_builder_begin_array(b);json_builder_add_string_value(b,*label?label:"Files");json_builder_begin_array(b);guint count=0;ok=add_patterns(b,pattern,&count,0);json_builder_end_array(b);json_builder_end_array(b);g_free(label);g_free(pattern);
     }
+    if(native){json_builder_begin_array(b);json_builder_add_string_value(b,"All Files");json_builder_begin_array(b);json_builder_begin_array(b);json_builder_add_int_value(b,0);json_builder_add_string_value(b,"*");json_builder_end_array(b);json_builder_end_array(b);json_builder_end_array(b);}
     json_builder_end_array(b);g_strfreev(rows);return ok;
 }
 static gchar *request_json(State *s){
@@ -151,7 +152,7 @@ void direct_filter(gpointer object,const char *value){State *s=get(object,FALSE)
 void direct_callback(gpointer object,void (*callback)(gpointer,gpointer),gpointer data) __asm__("_ZN15Fl_File_Chooser8callbackEPFvPS_PvES1_");
 void direct_callback(gpointer object,void (*callback)(gpointer,gpointer),gpointer data){State *s=get(object,FALSE);s->callback=callback;s->callback_data=data;void (*original)(gpointer,void (*)(gpointer,gpointer),gpointer)=symbol("_ZN15Fl_File_Chooser8callbackEPFvPS_PvES1_");if(original)original(object,callback,data);}
 int fl_wait(void) __asm__("_ZN2Fl4waitEv");
-int fl_wait(void){if(pending_count){wait_for_events(.01);return pending_count?1:0;}int (*original)(void)=symbol("_ZN2Fl4waitEv");return original?original():0;}
+int fl_wait(void){if(pending_count){wait_for_events(.01);gpointer (*first)(void)=symbol("_ZN2Fl12first_windowEv");return pending_count||(first&&first())?1:0;}int (*original)(void)=symbol("_ZN2Fl4waitEv");return original?original():0;}
 double fl_wait_timeout(double timeout) __asm__("_ZN2Fl4waitEd");
 double fl_wait_timeout(double timeout){return wait_for_events(pending_count?MIN(timeout,.01):timeout);}
 int fl_run(void) __asm__("_ZN2Fl3runEv");

@@ -13,3 +13,9 @@ fi
 export LD_AUDIT="/usr/local/lib/porthole-gtk-symbol-audit.so${LD_AUDIT:+:$LD_AUDIT}"
 export LD_PRELOAD="/usr/local/lib/porthole-file-dialogs.so${LD_PRELOAD:+:$LD_PRELOAD}"
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/usr/local/lib/porthole-java-choosers.jar"
+
+# Preserve application backend discovery when the vendor helper is absent.
+if [ -x /usr/bin/kdialog ]; then
+  PATH="/usr/local/lib/porthole-command-adapters:$PATH"
+  export PATH
+fi

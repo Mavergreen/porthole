@@ -123,11 +123,17 @@ def read_peer(fd,condition):
                     if toolkit=='modes-gtk2':
                         assert request['options'].get('filters')==[['Text',[[0,'*.txt']]]],request
                         assert request['options'].get('current_folder')==fixture,request
+                        if mode=='save':assert request['options'].get('current_name')=='draft.pdf',request
                     if mode:
                         if mode=='multiple':assert request['options'].get('multiple'),request
-                        if mode=='directory':assert request['options'].get('directory'),request
+                        if mode=='directory':
+                            if toolkit.endswith('-mixed'):assert request['options'].get('choose_files') and request['options'].get('choose_directories'),request
+                            else:assert request['options'].get('directory'),request
                         if mode=='save' and toolkit=='modes-tk':assert request['options'].get('default_extension')=='.txt',request
                         uri='file://'+fixture+('/modes-'+toolkit[6:]+'.txt' if mode=='save' else '' if mode=='directory' else '/host.txt')
+                    if toolkit.endswith('-suffix'):
+                        uri='file://'+fixture+'/'+('report.' if request['options'].get('current_name','').endswith('.') else 'report')
+                    if request['title']=='Porthole lifetime':continue
                     result={'uris':[uri]+(['file://'+fixture+'/relative-link'] if mode=='multiple' else [])}
 
                     if toolkit.startswith('modes-fltk') and request['options'].get('filters'): result['current_filter']=request['options']['filters'][-1]
@@ -138,6 +144,9 @@ def read_peer(fd,condition):
                     uri='file://'+fixture+('/host.txt' if step[0]=='OpenFile' else '/new.pdf')
                     send(['porthole-file-dialog-result',json.dumps(dict(id=request['id'],response=0,results={'uris':[uri]}))])
             elif name=='porthole-file-dialog-cancel':
+                if toolkit and toolkit.endswith('-lifetime'):
+                    assert 'OWNER_EXIT' not in open('/tmp/toolkit-probe.log').read(),'native request survived owner hide until app exit'
+                    responses.append('owner-cancel');continue
                 assert step[0]=='cancel'; responses.append('cancel'); GLib.idle_add(next_request)
             elif name=='disconnect': raise RuntimeError(str(packet))
     except Exception as error:
@@ -150,6 +159,7 @@ send(['hello',{'version':'6.5.6','client_type':'PortholeTest','username':'fixtur
 loop.run(); peer.close()
 if errors or not success[0]: raise SystemExit('FAIL '+repr(errors))
 if toolkit:
+    if toolkit.endswith('-lifetime') and toolkit.startswith(('modes-qt4','modes-kio')):assert responses==['owner-cancel'],responses
     assert len(requests)==int(os.environ.get('PORTHOLE_PROBE_REQUESTS',3 if toolkit=='modes-java-awt' else 4 if toolkit.startswith('modes-') else 1)),requests
     print('PASS real toolkit '+toolkit+' through full native chooser transport',flush=True)
     raise SystemExit(0)

@@ -9,7 +9,7 @@ int main(int argc,char **argv){
  for(int i=0;i<4;i++){
   Fl_Native_File_Chooser chooser;char title[80];snprintf(title,sizeof title,"Porthole probe: %s",modes[i]);chooser.title(title);
   chooser.type(i==0?Fl_Native_File_Chooser::BROWSE_SAVE_FILE:i==1?Fl_Native_File_Chooser::BROWSE_MULTI_FILE:i==2?Fl_Native_File_Chooser::BROWSE_DIRECTORY:Fl_Native_File_Chooser::BROWSE_FILE);
-  chooser.filter("Text\t*.txt\nAll\t*");int result=chooser.show();
+  chooser.filter("Text\t*.txt");chooser.filter_value(chooser.filters());int result=chooser.show();
   if(i==3){if(result!=1)return 1;}
   else{
    if(result!=0)return 2;if(chooser.filter_value()!=1)return 7;if(chooser.count()!=(i==1?2:1))return 3;

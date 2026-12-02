@@ -21,7 +21,7 @@ static struct Binding bindings[]={
  {"gtk_file_chooser_get_filename",0},{"gtk_file_chooser_get_filenames",0},
  {"gtk_file_chooser_get_uri",0},{"gtk_file_chooser_get_uris",0},
  {"gtk_file_chooser_get_file",0},{"gtk_file_chooser_get_files",0},
- {"gtk_file_chooser_set_current_folder",0},{"gtk_file_chooser_set_current_folder_file",0},
+ {"gtk_file_chooser_set_current_name",0},{"gtk_file_chooser_set_current_folder",0},{"gtk_file_chooser_set_current_folder_file",0},
  {"gtk_file_chooser_set_current_folder_uri",0},
  {"gtk_file_filter_add_pattern",0},{"gtk_file_filter_add_mime_type",0},
  {"gtk_file_chooser_add_choice",0},{"gtk_file_chooser_remove_choice",0},

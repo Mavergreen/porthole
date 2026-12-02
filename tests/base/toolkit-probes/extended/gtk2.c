@@ -10,6 +10,7 @@ int main(int argc,char **argv){
   gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog),g_getenv("PORTHOLE_CHOOSER_FIXTURE"));
   gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dialog),i==1);
   GtkFileFilter *filter=gtk_file_filter_new();gtk_file_filter_set_name(filter,"Text");gtk_file_filter_add_pattern(filter,"*.txt");gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog),filter);
+  if(i==0)gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog),"draft.pdf");
   int response=gtk_dialog_run(GTK_DIALOG(dialog));
   if(i==3){if(response!=GTK_RESPONSE_CANCEL)return 1;}
   else{
