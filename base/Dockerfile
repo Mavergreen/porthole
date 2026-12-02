@@ -120,6 +120,8 @@ COPY porthole-file-chooser /usr/local/bin/porthole-file-chooser
 COPY file-dialogs/porthole.portal /usr/share/xdg-desktop-portal/portals/porthole.portal
 COPY file-dialogs/org.freedesktop.impl.portal.desktop.porthole.service /usr/share/dbus-1/services/
 COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/porthole-portals.conf
+# Xpra may activate portals before the application exports its desktop policy.
+COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/xpra-portals.conf
 COPY file-dialogs/environment.sh /usr/local/lib/porthole-file-dialog-env.sh
 COPY file-dialogs/ready.py /usr/local/lib/porthole-file-dialog-ready.py
 RUN chmod 755 /usr/local/bin/porthole-file-chooser \
