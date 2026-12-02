@@ -77,6 +77,9 @@ typedef struct rds_callbacks {
      * IDs are scoped to this session and match those passed to notify. */
     void (*notify_close)(void *ctx, uint32_t nid);
 
+    /* Validated JSON native chooser request and explicit cancellation. */
+    void (*file_dialog)(void *ctx, const char *request_json);
+    void (*file_dialog_cancel)(void *ctx, const char *request_id);
 
     /* The remote app wants a file opened locally (a download/attachment). The
      * backend has already assembled the whole file; (data,len) is its content,
@@ -171,5 +174,6 @@ void rds_notification_reply(rds_session *s, uint32_t nid, const char *token, con
 /* Navigate an opaque persisted target; no notification ID or reply authority. */
 void rds_notification_navigate(rds_session *s, const char *request, const char *target);
 
+void rds_file_dialog_result(rds_session *s, const char *response_json);
 
 #endif /* REMOTE_DISPLAY_H */

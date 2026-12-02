@@ -1,5 +1,6 @@
 #import "PortholeWindowTitles.h"
 #import "PortholeClient.h"
+#import "PortholeFileDialogRequest.h"
 #import "PortholeProtocol.h"
 #import "PortholeNotificationReply.h"
 #import "PortholeNotificationNavigation.h"
@@ -32,6 +33,7 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
     NSMutableSet *_navigationRequests;
     BOOL _notificationNavigation;
     BOOL _notificationReplies;
+    BOOL _fileDialogs;
     BOOL _disconnected;              // transport failure already reported to the shell (fire-once)
 }
 // operations invoked by the remote_display C functions at the bottom of the file
@@ -170,6 +172,7 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
     NSDictionary *caps = @{
         @"version": @"6.5.1",
         @"client_type": @"Porthole",
+        @"porthole.file-dialogs": @(_cb.file_dialog != NULL),
         @"uuid": _uuid ?: @"",       // required before the server enables printer forwarding
         // `username` (or user/name) is what triggers the server's ClientInfoMixin,
         // which initializes source.hostname -- the printer subsystem dereferences it.
@@ -346,6 +349,8 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         _notificationReplies = [replyCap isKindOfClass:[NSNumber class]] && [replyCap isEqual:@YES];
         id navCap = [self wireDict:caps get:@"porthole.notification-navigation"];
         _notificationNavigation = [navCap isKindOfClass:[NSNumber class]] && [navCap isEqual:@YES];
+        id chooserCap = [self wireDict:caps get:@"porthole.file-dialogs"];
+        _fileDialogs = [chooserCap isKindOfClass:[NSNumber class]] && [chooserCap isEqual:@YES];
         NSLog(@"server hello ok");
         // The server defaults XPRA_DELAY_KEYBOARD_DATA=True, so a keymap sent in
         // `hello` is parsed but NEVER applied -- set_keymap only runs on a
@@ -496,6 +501,29 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         NSString *url = [self stringFromWire:p[1]];
         NSLog(@"[OPEN-URL] %@", url);
         if (url.length && _cb.open_url) _cb.open_url(_cb.ctx, [url UTF8String]);
+    }
+    else if ([type isEqualToString:@"porthole-file-dialog"]) {
+        if (!_fileDialogs || p.count!=2 || !_cb.file_dialog) return;
+        NSString *json=[self stringFromWire:p[1]];
+        NSData *data=[json dataUsingEncoding:NSUTF8StringEncoding];
+        if (!data || data.length>262144) return;
+        id request=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if (!PortholeValidateFileDialogRequest(request)) {
+            NSString *token=[request isKindOfClass:[NSDictionary class]] ? request[@"id"] : nil;
+            if([token isKindOfClass:[NSString class]] && token.length==32 && [token rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location==NSNotFound) {
+                NSData *failure=[NSJSONSerialization dataWithJSONObject:@{@"id":token,@"response":@2,@"results":@{}} options:0 error:NULL];
+                NSString *response=[[[NSString alloc] initWithData:failure encoding:NSUTF8StringEncoding] autorelease];
+                [self sendPacket:@[@"porthole-file-dialog-result",response]];
+            }
+            return;
+        }
+        _cb.file_dialog(_cb.ctx,json.UTF8String);
+    }
+    else if ([type isEqualToString:@"porthole-file-dialog-cancel"]) {
+        if (!_fileDialogs || p.count!=2 || !_cb.file_dialog_cancel) return;
+        NSString *token=[self stringFromWire:p[1]];
+        if (token.length!=32 || [token rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location!=NSNotFound) return;
+        _cb.file_dialog_cancel(_cb.ctx,token.UTF8String);
     }
     // ---- notification: app posted a desktop notification -> show it locally ----
     else if ([type isEqualToString:@"notify_show"] || [type isEqualToString:@"notification-show"]) {
@@ -802,4 +830,11 @@ void rds_notification_navigate(rds_session *s, const char *request, const char *
     if (!s || !request || !target) return;
     [(PortholeClient *)s navigateRequest:[NSString stringWithUTF8String:request]
                                 target:[NSString stringWithUTF8String:target]];
+}
+
+void rds_file_dialog_result(rds_session *s, const char *response_json) {
+    if (!s || !response_json) return;
+    NSString *json=[NSString stringWithUTF8String:response_json];
+    if (!json || [json lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>262144) return;
+    [(PortholeClient *)s sendPacket:@[@"porthole-file-dialog-result",json]];
 }

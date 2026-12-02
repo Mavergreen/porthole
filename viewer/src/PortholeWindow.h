@@ -2,6 +2,7 @@
 #import "remote_display.h"
 
 @interface PortholeWindow : NSObject
+@property(readonly,nonatomic) NSWindow *nativeWindow;
 // frame.origin = the window's server-side (root) position; frame.size = its size.
 // override-redirect windows (menus/popovers) are shown borderless, never take key
 // focus, and are positioned at their server position relative to `parentTopLeft`.

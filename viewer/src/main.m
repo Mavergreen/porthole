@@ -21,6 +21,8 @@
 #import "PortholeNotifications.h"
 #import "PortholeReplyRecovery.h"
 #import "PortholeBadgeMonitor.h"
+#import "PortholeFileDialogs.h"
+#import "PortholeFileDialogPanel.h"
 
 static NSString *PortholeAppSlug(void) {
     NSString *last = [[[[NSBundle mainBundle] bundleIdentifier] componentsSeparatedByString:@"."] lastObject];
@@ -37,7 +39,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 // remote_display C interface and renders/handles input via NSWindow/NSEvent/
 // NSPasteboard. It knows nothing about Xpra beyond asking for that backend.
 @interface PortholeAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate, PortholeMenuStaticInvoker,
-                                           PortholeLaunchSessionDelegate, PortholeLaunchFeedbackSink, PortholeNotificationsDelegate, PortholeBadgeMonitorDelegate, PortholeReplyRecoveryDelegate, PortholeNotificationNavigationDelegate>
+                                           PortholeLaunchSessionDelegate, PortholeLaunchFeedbackSink, PortholeNotificationsDelegate, PortholeBadgeMonitorDelegate, PortholeReplyRecoveryDelegate, PortholeNotificationNavigationDelegate, PortholeFileDialogsDelegate>
 - (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title;
 - (void)windowWid:(long)wid retitled:(NSString *)title;
 - (void)windowWid:(long)wid resizedTo:(NSSize)size;
@@ -52,6 +54,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 - (PortholeNotifications *)notificationBridge;
 - (PortholeNotificationNavigation *)navigationBridge;
 - (NSArray *)restartCommand;
+- (PortholeFileDialogs *)fileDialogs;
 - (void)openFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
 - (void)printFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
 - (void)setCursorWidth:(int)w height:(int)h xhot:(int)xhot yhot:(int)yhot bgra:(NSData *)bgra;
@@ -69,6 +72,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     rds_session *_session;
     PortholeNotifications *_notifications;
     PortholeNotificationNavigation *_notificationNavigation;
+    PortholeFileDialogs *_fileDialogs;
     PortholeBadgeMonitor *_badgeMonitor;
     NSNumber *_badgeCount;
     NSMutableDictionary *_windows;
@@ -148,6 +152,14 @@ static void cb_notification_navigation_result(void *ctx, const char *request, co
     [[(PortholeAppDelegate *)ctx navigationBridge]
         resultRequest:request ? [NSString stringWithUTF8String:request] : nil
                status:status ? [NSString stringWithUTF8String:status] : nil];
+}
+static void cb_file_dialog(void *ctx, const char *json) {
+    NSData *data=[[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *request=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    [[(PortholeAppDelegate *)ctx fileDialogs] enqueue:request];
+}
+static void cb_file_dialog_cancel(void *ctx, const char *token) {
+    [[(PortholeAppDelegate *)ctx fileDialogs] cancel:[NSString stringWithUTF8String:token]];
 }
 static void cb_notify_close(void *ctx, uint32_t nid) {
     [(PortholeAppDelegate *)ctx closeNotificationID:nid];
@@ -365,6 +377,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.notify_reply_result = cb_notify_reply_result;
     cb.notification_navigation_available = cb_notification_navigation_available;
     cb.notification_navigation_result = cb_notification_navigation_result;
+    cb.file_dialog = cb_file_dialog;
+    cb.file_dialog_cancel = cb_file_dialog_cancel;
     cb.open_file = cb_open_file;
     cb.print_file = cb_print_file;
     cb.set_cursor = cb_set_cursor;
@@ -539,7 +553,27 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     for (NSNumber *wid in [_trayArt allKeys]) [self drawTray:[wid longValue]];
 }
 
+- (PortholeFileDialogs *)fileDialogs {
+    if (!_fileDialogs) {
+        PortholeFileDialogPanel *panel=[[[PortholeFileDialogPanel alloc] init] autorelease];
+        _fileDialogs=[[PortholeFileDialogs alloc] initWithPresenter:panel]; _fileDialogs.delegate=self;
+    }
+    return _fileDialogs;
+}
+- (NSWindow *)fileDialogs:(PortholeFileDialogs *)dialogs parentForRequest:(NSDictionary *)request {
+    long wid=[request[@"parent_wid"] longValue];
+    PortholeWindow *window=_windows[@(wid)] ?: _windows[@(_mainWid)];
+    return window.nativeWindow;
+}
+- (void)fileDialogs:(PortholeFileDialogs *)dialogs completed:(NSDictionary *)result {
+    if (_sessionEnded || !_session) return;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
+    if(data.length>262144) data=[NSJSONSerialization dataWithJSONObject:@{@"id":result[@"id"],@"response":@2,@"results":@{}} options:0 error:NULL];
+    NSString *json=[[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
+    if (json) rds_file_dialog_result(_session,json.UTF8String);
+}
 - (void)lostWid:(long)wid {
+    [_fileDialogs cancelParentWid:wid];
     if (wid == _mainWid) _mainWid = 0;
     NSStatusItem *tray = _trays[@(wid)];
     if (tray) {
@@ -1122,6 +1156,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)sessionDisconnected {
     if (_sessionEnded) return;
     _sessionEnded = YES;
+    [_fileDialogs stop];
     [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop];
     NSLog(@"Porthole: session disconnected; terminating");
     // Signal the launcher's watcher that this exit is a lost backend, not a user Quit.
@@ -1141,9 +1176,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     return _replyRecoveryWindows.count ? NSTerminateCancel : NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
+    (void)notification; [_fileDialogs stop]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
 }
 - (void)dealloc {
+    _fileDialogs.delegate=nil; [_fileDialogs stop]; [_fileDialogs release];
     [_hostScreenState stop]; [_hostScreenState release];
     [_notifications stop];
     [[NSNotificationCenter defaultCenter] removeObserver:self];

@@ -3,6 +3,7 @@
 # setup, and enable_testing()). Configure/build from the repo root.
 
 find_library(COCOA_LIBRARY Cocoa REQUIRED)
+find_library(CORESERVICES_LIBRARY CoreServices REQUIRED)
 find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
 find_library(IOKIT_LIBRARY IOKit REQUIRED)
 find_library(APPLICATIONSERVICES_LIBRARY ApplicationServices REQUIRED)
@@ -17,6 +18,7 @@ find_library(IOSURFACE_LIBRARY IOSurface REQUIRED)
 # Xpra backend + protocol core, shared by the app, the headless probe, and any
 # tool that speaks the remote_display interface.
 set(RDS_XPRA_SOURCES
+  src/PortholeFileDialogRequest.m
   src/PortholeProtocol.m
   src/PortholeTransport.m
   src/PortholeClient.m
@@ -51,6 +53,8 @@ endif()
 # --- app bundle (the native Cocoa shell) ---
 set(PORTHOLE_SCREEN_STATE_SOURCES src/PortholeHostScreenState.m src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
 set(PORTHOLE_VIEWER_SOURCES
+  src/PortholeFileDialogs.m
+  src/PortholeFileDialogPanel.m
   src/PortholeReplyRecovery.m
   src/PortholeNotificationNavigation.m
   src/PortholeNotifications.m
@@ -73,7 +77,7 @@ set(PORTHOLE_VIEWER_SOURCES
   ${PORTHOLE_SCREEN_STATE_SOURCES})
 add_executable(Porthole MACOSX_BUNDLE src/main.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(Porthole PRIVATE src)
-target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
 # Per-app menu manifest (apps/<slug>.menu.json) -> Resources/menu.json; Porthole reads it at
 # launch and inserts the app's menus. Absent = the default App/Edit/Window only.
@@ -140,7 +144,7 @@ add_test(NAME notification_navigation COMMAND test_notification_navigation)
 
 add_executable(test_notifications tests/test_notifications.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_notifications PRIVATE src)
-target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
 add_test(NAME notifications COMMAND test_notifications)
 
@@ -150,7 +154,7 @@ target_link_libraries(test_host_screen_state PRIVATE ${COCOA_LIBRARY} ${IOKIT_LI
 add_test(NAME host_screen_state COMMAND test_host_screen_state)
 add_executable(test_host_screen_integration tests/test_host_screen_integration.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_host_screen_integration PRIVATE src)
-target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
 add_test(NAME host_screen_integration COMMAND test_host_screen_integration)
 add_executable(test_host_screen_regressions tests/test_host_screen_regressions.m
@@ -275,3 +279,22 @@ add_executable(test_bg_sample tests/test_bg_sample.m src/PortholeBgSample.m)
 target_include_directories(test_bg_sample PRIVATE src)
 target_link_libraries(test_bg_sample PRIVATE ${FOUNDATION_LIBRARY})
 add_test(NAME bg_sample COMMAND test_bg_sample)
+
+# Pure native chooser contract and Mac/Linux path mapping.
+add_executable(test_file_dialog_request tests/test_file_dialog_request.m src/PortholeFileDialogRequest.m)
+target_include_directories(test_file_dialog_request PRIVATE src)
+target_link_libraries(test_file_dialog_request PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME file_dialog_request COMMAND test_file_dialog_request)
+
+add_executable(test_file_dialogs tests/test_file_dialogs.m src/PortholeFileDialogs.m src/PortholeFileDialogRequest.m)
+target_include_directories(test_file_dialogs PRIVATE src)
+target_link_libraries(test_file_dialogs PRIVATE ${COCOA_LIBRARY})
+add_test(NAME file_dialogs COMMAND test_file_dialogs)
+add_executable(test_file_dialog_panel tests/test_file_dialog_panel.m src/PortholeFileDialogPanel.m src/PortholeFileDialogRequest.m)
+target_include_directories(test_file_dialog_panel PRIVATE src)
+target_link_libraries(test_file_dialog_panel PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY})
+add_test(NAME file_dialog_panel COMMAND test_file_dialog_panel)
+add_executable(test_file_dialog_wire tests/test_file_dialog_wire.m ${RDS_XPRA_SOURCES})
+target_include_directories(test_file_dialog_wire PRIVATE src)
+target_link_libraries(test_file_dialog_wire PRIVATE ${COCOA_LIBRARY})
+add_test(NAME file_dialog_wire COMMAND test_file_dialog_wire)

@@ -1,0 +1,36 @@
+#import <Foundation/Foundation.h>
+#import "PortholeClient.h"
+#import "PortholeProtocol.h"
+#include <assert.h>
+@interface ChooserClient : PortholeClient
+@property(retain) NSMutableArray *packets;
+@end
+@implementation ChooserClient
+- (void)sendPacket:(NSArray *)packet { [self.packets addObject:packet]; }
+- (void)dealloc { [_packets release]; [super dealloc]; }
+@end
+static NSUInteger requests,cancels;
+static void request(void *ctx,const char *json) { requests++; }
+static void cancel(void *ctx,const char *token) { cancels++; }
+static void receive(ChooserClient *c,NSArray *p) { [c transport:nil didReceivePayload:[PortholeProtocol encodeValue:p] rawChunks:@{}]; }
+int main(void) { @autoreleasepool {
+ rds_callbacks cb={0}; cb.file_dialog=request; cb.file_dialog_cancel=cancel;
+ ChooserClient *client=[[[ChooserClient alloc] initWithSocketPath:@"/unused" callbacks:&cb] autorelease]; client.packets=[NSMutableArray array];
+ NSString *token=@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+ NSDictionary *r=@{@"id":token,@"operation":@"SaveFile",@"parent":@"",@"title":@"Save",@"options":@{}};
+ NSString *json=[[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:r options:0 error:NULL] encoding:NSUTF8StringEncoding] autorelease];
+ receive(client,@[@"porthole-file-dialog",json]); assert(requests==0);
+ receive(client,@[@"hello",@{@"porthole.file-dialogs":@YES}]); [client.packets removeAllObjects];
+ receive(client,@[@"porthole-file-dialog",@"{}"]); assert(requests==0);
+ NSMutableDictionary *malformed=[[r mutableCopy] autorelease];malformed[@"title"]=@7;
+ NSString *bad=[[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:malformed options:0 error:NULL] encoding:NSUTF8StringEncoding] autorelease];
+ receive(client,@[@"porthole-file-dialog",bad]); assert(requests==0 && client.packets.count==1);
+ NSDictionary *error=[NSJSONSerialization JSONObjectWithData:[client.packets[0][1] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];assert([error[@"response"] isEqual:@2]);[client.packets removeAllObjects];
+ receive(client,@[@"porthole-file-dialog",json]); assert(requests==1);
+ receive(client,@[@"porthole-file-dialog-cancel",token]); assert(cancels==1);
+ NSDictionary *response=@{@"id":token,@"response":@1,@"results":@{}};
+ NSString *encoded=[[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:response options:0 error:NULL] encoding:NSUTF8StringEncoding] autorelease];
+ rds_file_dialog_result((rds_session *)client,encoded.UTF8String); assert(client.packets.count==1);
+ assert([client.packets[0][0] isEqual:@"porthole-file-dialog-result"]);
+ puts("file-dialog wire tests passed");
+} return 0; }
