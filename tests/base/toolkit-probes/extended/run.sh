@@ -5,6 +5,12 @@ src=/src/tests/base/toolkit-probes/extended
 mkdir -p /tmp/extended-probes
 expected=4
 case "$family" in
+gtk3|qt5|qt6) command='["python3","/src/tests/base/toolkit-probes/modes.py","'"$family"'"]';;
+gtk4) expected=1; command='["python3","/src/tests/base/toolkit-probes/gtk4-direct.py"]';;
+java-swing|java-awt)
+ javac -d /tmp/extended-probes /src/tests/base/toolkit-probes/JavaModes.java
+ kind=${family#java-}; [ "$kind" != awt ] || expected=3
+ command='["java","-cp","/tmp/extended-probes","JavaModes","'"$kind"'"]';;
 gtk3-lifetime|gtk3-reuse)
  gcc "$src/gtk-lifetime.c" -o /tmp/extended-probes/probe $(pkg-config --cflags --libs gtk+-3.0)
  expected=1

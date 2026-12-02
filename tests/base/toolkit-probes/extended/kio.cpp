@@ -1,4 +1,5 @@
 #include <QApplication>
+#include "owner-ack.h"
 #include <QDialog>
 #include <QVBoxLayout>
 #include <QPushButton>
@@ -54,12 +55,12 @@ int main(int argc,char **argv){
  }
  if(argc>1&&std::strcmp(argv[1],"child-lifetime")==0){
   QDialog dialog;dialog.setWindowTitle("Porthole lifetime");QVBoxLayout layout(&dialog);auto widget=new KFileWidget(QUrl(),&dialog);layout.addWidget(widget);
-  app.setQuitOnLastWindowClosed(false);int nested=-1;QTimer::singleShot(250,&dialog,[&]{nested=dialog.exec();});QTimer::singleShot(1000,widget,&QObject::deleteLater);QTimer::singleShot(1800,&app,&QApplication::quit);int outer=dialog.exec();app.exec();
-  puts("OWNER_EXIT");std::fflush(stdout);if(dialog.isVisible()||nested!=QDialog::Rejected||outer!=QDialog::Rejected)return 34;puts("PASS KIO child destruction and recursive exec");return 0;
+  app.setQuitOnLastWindowClosed(false);QCoreApplication::setQuitLockEnabled(false);int nested=12345;OwnerAck ack([&]{nested=dialog.exec();widget->deleteLater();});int outer=dialog.exec();if(!ack.received)app.exec();
+  puts("OWNER_EXIT");std::fflush(stdout);if(!ack.received||dialog.isVisible()||nested>QDialog::Rejected||outer!=QDialog::Rejected)return 34;puts("PASS KIO child destruction and recursive exec");return 0;
  }
  if(argc>1&&std::strcmp(argv[1],"lifetime")==0){
   QDialog dialog;dialog.setWindowTitle("Porthole lifetime");QVBoxLayout layout(&dialog);KFileWidget widget(QUrl::fromLocalFile(QString::fromUtf8(qgetenv("PORTHOLE_CHOOSER_FIXTURE"))),&dialog);layout.addWidget(&widget);
-  dialog.show();QTimer::singleShot(1000,&dialog,&QDialog::reject);QTimer::singleShot(1800,&app,&QApplication::quit);app.exec();puts("OWNER_EXIT");std::fflush(stdout);puts("PASS KIO hidden-owner lifetime");return 0;
+  app.setQuitOnLastWindowClosed(false);QCoreApplication::setQuitLockEnabled(false);OwnerAck ack([&]{dialog.reject();});dialog.show();app.exec();if(!ack.received)return 37;puts("OWNER_EXIT");std::fflush(stdout);puts("PASS KIO hidden-owner lifetime");return 0;
  }
  const char *modes[]={"save","multiple","directory","cancel"};
  for(int i=0;i<4;i++){

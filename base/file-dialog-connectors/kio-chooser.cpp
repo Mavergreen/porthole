@@ -93,7 +93,18 @@ public:
 };
 Request *start(QDialog *dialog,KFileWidget *widget){if(dialog->property(active).toBool())return dynamic_cast<Request *>(dialog->findChild<QObject *>("porthole-kio-request"));return new Request(dialog,widget);}
 }
-extern "C" bool porthole_kio_exec(void *object,int *result){auto dialog=static_cast<QDialog *>(object);auto widget=chooser(dialog);if(!widget)return false;if(dialog->property("_porthole_kio_executing").toBool()){*result=QDialog::Rejected;return true;}dialog->setProperty("_porthole_kio_executing",true);QPointer<QDialog> guard(dialog);QEventLoop loop;auto pending=start(dialog,widget);if(!pending){*result=QDialog::Rejected;return true;}pending->wait(&loop);loop.exec();*result=guard?dialog->result():int(QDialog::Rejected);if(guard)dialog->setProperty("_porthole_kio_executing",false);return true;}
+extern "C" bool porthole_kio_dialog_exec(void *object,int *result,int (*original)(void *)){
+ auto dialog=static_cast<QDialog *>(object);auto widget=chooser(dialog);if(!widget)return false;
+ if(dialog->property("_porthole_kio_dialog_executing").toBool()){*result=QDialog::Rejected;return true;}
+ dialog->setProperty("_porthole_kio_dialog_executing",true);QPointer<QDialog> guard(dialog);
+ auto pending=start(dialog,widget);
+ // Qt owns the modal loop and its recursion guard, including locally bound
+ // virtual exec() calls that do not pass through the ELF interposer.
+ *result=pending?original(object):int(QDialog::Rejected);
+ if(guard)dialog->setProperty("_porthole_kio_dialog_executing",false);
+ return true;
+}
+
 extern "C" bool porthole_kio_show(void *object){auto dialog=qobject_cast<QDialog *>(static_cast<QWidget *>(object));if(!dialog)return false;auto widget=chooser(dialog);if(!widget)return false;start(dialog,widget);return true;}
 extern "C" void porthole_kio_accessory(void *object,bool value){static_cast<KFileWidget *>(object)->setProperty("_porthole_kio_accessory",value);}
 extern "C" bool porthole_kio_accept(void *object){

@@ -18,6 +18,36 @@ peer.connect('/tmp/chooser-xpra'); peer.setblocking(False)
 buffer=bytearray(); errors=[]; requests=[]; responses=[]; step=[None]; handle=[None]
 toolkit=sys.argv[1] if len(sys.argv)>1 else None
 fixture=os.environ['PORTHOLE_CHOOSER_FIXTURE']
+# Qt5's portal plugin subscribes to Response only after the method reply.
+# Observe its public D-Bus subscription before our synthetic Mac answers;
+# let the toolkit finish portal setup before emulating acceptance of a panel.
+portal_paths={};portal_matches={};portal_observer=None
+if toolkit in ('modes-qml5','modes-qt5'):
+    portal_observer=dbus.SessionBus(private=True)
+    def observe_portal(connection,message):
+        interface=message.get_interface();member=message.get_member()
+        if interface=='org.freedesktop.portal.FileChooser' and member in ('OpenFile','SaveFile'):
+            body=message.get_args_list()
+            token=str(body[2].get('handle_token',''))
+            if token:portal_paths[str(body[1])]='/org/freedesktop/portal/desktop/request/'+str(message.get_sender())[1:].replace('.','_')+'/'+token
+        elif interface=='org.freedesktop.DBus' and member=='AddMatch':
+            rule=str(message.get_args_list()[0])
+            if 'org.freedesktop.portal.Request' in rule and 'Response' in rule:
+                portal_matches.setdefault(str(message.get_sender()),[]).append(rule)
+    portal_observer.add_message_filter(observe_portal)
+    portal_observer.add_match_string("type='method_call',interface='org.freedesktop.portal.FileChooser',eavesdrop='true'")
+    portal_observer.add_match_string("type='method_call',interface='org.freedesktop.DBus',member='AddMatch',eavesdrop='true'")
+
+def toolkit_result(request,result):
+    packet=['porthole-file-dialog-result',json.dumps(result)]
+    if portal_observer is None:send(packet);return
+    def subscribed():
+        path=portal_paths.get(request['title'])
+        rules=[rule for values in portal_matches.values() for rule in values]
+        if path and any("path='"+path+"'" in rule for rule in rules):send(packet);return False
+        return True
+    GLib.timeout_add(5,subscribed)
+
 child=[None]
 operations=['OpenFile','SaveFile','SaveFiles','cancel']; success=[False]
 
@@ -67,7 +97,7 @@ def next_request():
         elif toolkit.startswith('modes-') and not toolkit.startswith('modes-java-'):commands[toolkit]=['python3','/src/tests/base/toolkit-probes/modes.py',toolkit[6:]]
         child[0]=subprocess.Popen(commands[toolkit],stdin=subprocess.PIPE,stdout=open('/tmp/toolkit-probe.log','w'),stderr=subprocess.STDOUT)
         if toolkit in ('cli','cli-direct'): child[0].stdin.write(json.dumps(dict(operation='OpenFile',title='Synthetic CLI Open',options={})).encode())
-        child[0].stdin.close()
+        if not (toolkit.endswith('-lifetime') and toolkit.startswith(('modes-qt4','modes-kio'))):child[0].stdin.close()
         def check_child():
             if child[0].poll() is None: return True
             print(open('/tmp/toolkit-probe.log').read(),flush=True)
@@ -133,12 +163,13 @@ def read_peer(fd,condition):
                         uri='file://'+fixture+('/modes-'+toolkit[6:]+'.txt' if mode=='save' else '' if mode=='directory' else '/host.txt')
                     if toolkit.endswith('-suffix'):
                         uri='file://'+fixture+'/'+('report.' if request['options'].get('current_name','').endswith('.') else 'report')
-                    if request['title']=='Porthole lifetime':continue
+                    if request['title']=='Porthole lifetime':
+                        child[0].stdin.write(b'S');child[0].stdin.flush();continue
                     result={'uris':[uri]+(['file://'+fixture+'/relative-link'] if mode=='multiple' else [])}
 
                     if toolkit.startswith('modes-fltk') and request['options'].get('filters'): result['current_filter']=request['options']['filters'][-1]
                     if request['options'].get('choices'): result['choices']=[[choice[0],'true' if not choice[2] else choice[2][-1][0]] for choice in request['options']['choices']]
-                    send(['porthole-file-dialog-result',json.dumps(dict(id=request['id'],response=1 if mode=='cancel' else 0,results={} if mode=='cancel' else result))])
+                    toolkit_result(request,dict(id=request['id'],response=1 if mode=='cancel' else 0,results={} if mode=='cancel' else result))
                 elif step[0]=='cancel': GLib.timeout_add(10,close_request)
                 else:
                     uri='file://'+fixture+('/host.txt' if step[0]=='OpenFile' else '/new.pdf')
@@ -146,7 +177,7 @@ def read_peer(fd,condition):
             elif name=='porthole-file-dialog-cancel':
                 if toolkit and toolkit.endswith('-lifetime'):
                     assert 'OWNER_EXIT' not in open('/tmp/toolkit-probe.log').read(),'native request survived owner hide until app exit'
-                    responses.append('owner-cancel');continue
+                    responses.append('owner-cancel');child[0].stdin.write(b'C');child[0].stdin.flush();continue
                 assert step[0]=='cancel'; responses.append('cancel'); GLib.idle_add(next_request)
             elif name=='disconnect': raise RuntimeError(str(packet))
     except Exception as error:

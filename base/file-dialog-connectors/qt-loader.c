@@ -45,7 +45,7 @@ int qt_exec(void *object) __asm__("_ZN7QDialog4execEv");
 int qt_exec(void *object) {
     QtSymbol symbol={"_ZN7QDialog4execEv",NULL,0};resolve_qt(&symbol);
     if(!symbol.original)return 0;
-    bool (*kio)(void *,int *)=kio_helper(symbol.major,"porthole_kio_exec");int result=0;if(kio&&kio(object,&result))return result;
+    bool (*kio)(void *,int *,int (*)(void *))=kio_helper(symbol.major,"porthole_kio_dialog_exec");int result=0;if(kio&&kio(object,&result,symbol.original))return result;
     int (*adapter)(void *,int (*)(void *))=helper(symbol.major,"porthole_qt_dialog_exec");
     return adapter?adapter(object,symbol.original):((int (*)(void *))symbol.original)(object);
 }

@@ -1,4 +1,5 @@
 #include <QApplication>
+#include "owner-ack.h"
 #include <QFileDialog>
 #include <QDialog>
 #include <QTimer>
@@ -9,14 +10,18 @@
 #include <cstring>
 int main(int argc,char **argv){
  QApplication app(argc,argv);QDialog ordinary;QTimer::singleShot(0,&ordinary,SLOT(accept()));if(ordinary.exec()!=QDialog::Accepted)return 9;
- if(argc>1&&std::strcmp(argv[1],"hide-reuse")==0){
-  QFileDialog dialog(0,QString::fromLatin1("Porthole probe: save"));dialog.setAcceptMode(QFileDialog::AcceptSave);
+ if(argc>1&&std::strcmp(argv[1],"hide-reuse")==0){app.setQuitOnLastWindowClosed(false);
+  QFileDialog dialog(0,QString::fromLatin1("Porthole probe: save"));OwnerAck ack([&]{dialog.hide();});dialog.setAcceptMode(QFileDialog::AcceptSave);
   if(dialog.exec()!=QDialog::Accepted)return 40;
-  dialog.setWindowTitle(QString::fromLatin1("Porthole lifetime"));dialog.setAcceptMode(QFileDialog::AcceptOpen);QTimer::singleShot(1000,&dialog,SLOT(hide()));
+  dialog.setWindowTitle(QString::fromLatin1("Porthole lifetime"));dialog.setAcceptMode(QFileDialog::AcceptOpen);
   if(dialog.exec()!=QDialog::Rejected||!dialog.selectedFiles().isEmpty())return 41;
-  puts("PASS Qt4 hide after accepted reuse resets result and selections");return 0;
+  if(!ack.received)app.exec();if(!ack.received)return 42;puts("PASS Qt4 hide after accepted reuse resets result and selections");return 0;
  }
- if(argc>1&&std::strcmp(argv[1],"lifetime")==0){QFileDialog *dialog=new QFileDialog(0,QString::fromLatin1("Porthole lifetime"));QPointer<QFileDialog> guard(dialog);dialog->show();QTimer::singleShot(1000,dialog,SLOT(deleteLater()));QTimer::singleShot(1800,&app,SLOT(quit()));app.exec();if(guard)return 10;puts("PASS Qt4 destroyed-owner lifetime");return 0;}
+ if(argc>1&&std::strcmp(argv[1],"lifetime")==0){
+  app.setQuitOnLastWindowClosed(false);QFileDialog *dialog=new QFileDialog(0,QString::fromLatin1("Porthole lifetime"));QPointer<QFileDialog> guard(dialog);
+  OwnerAck ack([&]{if(guard)dialog->deleteLater();});dialog->show();app.exec();if(guard||!ack.received)return 10;puts("PASS Qt4 destroyed-owner lifetime");return 0;
+ }
+
  const char *modes[]={"save","multiple","directory","cancel"};
  QFileDialog dialog;
  for(int i=0;i<4;i++){
