@@ -1,0 +1,4 @@
+# Debian buster Qt4.8.7 public build headers and link libraries; no Qt4 runtime is shipped.
+libqt4-dev	8025072635c02e53c828cae95be31603fe154bc4734e11fb54f7a5dcba88b9e2	https://archive.debian.org/debian/pool/main/q/qt4-x11/libqt4-dev_4.8.7+dfsg-18+deb10u1_amd64.deb
+libqtcore4	c9570058592d51ae7a58a13377a00ddd4a9745d2d65fca7a1f311879096648b4	https://archive.debian.org/debian/pool/main/q/qt4-x11/libqtcore4_4.8.7+dfsg-18+deb10u1_amd64.deb
+libqtgui4	0faa04d17c991f70b168a24f8310cb2ece0cec283ff82a01f885e862ce3d7b43	https://archive.debian.org/debian/pool/main/q/qt4-x11/libqtgui4_4.8.7+dfsg-18+deb10u1_amd64.deb
