@@ -47,6 +47,46 @@ deduplicated and a newer click supersedes an older pending lookup. Targets carry
 message text or reusable reply authorization. Alerts created before this feature
 was installed cannot gain a target retroactively.
 
+## Open and Save dialogs
+
+Standard Linux file choosers open Mavericks Open and Save panels. Selected files
+use their live Mac paths, including mounted volumes; apps read and write the
+selected files directly. Porthole uses the logged-in Mac user's filesystem access.
+Saving applies the chosen name before the Mac confirms replacement of an existing
+file. Closing the Linux chooser cancels its pending Mac panel.
+
+The shared adapters cover these public APIs:
+
+| API or toolkit | Verified paths |
+| --- | --- |
+| XDG FileChooser portal v4 | Open, Save, SaveFiles, cancellation; Electron/Signal and Firefox |
+| GTK 2.24 | FileChooserDialog, folder and filter settings, suggested save name |
+| Legacy GTK FileSelection | Open, multiple, explicit Save/directory intent, button callbacks |
+| GTK 3 and 4, wxGTK | Native and direct FileChooserDialog APIs |
+| Qt 4.8, 5 and 6 | QFileDialog, including forced widget dialogs and reuse |
+| Qt Quick/QML 5.15 and 6.8 | File and folder dialogs |
+| KDE Frameworks 5 and 6 | Dialogs consisting of KFileWidget and standard buttons |
+| Java | Swing JFileChooser, AWT FileDialog, JavaFX 11, SWT 4.29 |
+| Tk | Standard file and directory chooser commands |
+| FLTK 1.3 | Native and traditional choosers, including forced non-GTK mode |
+| Zenity and KDialog | File selectors; other command modes retain vendor behavior |
+
+The probes exercise Save, multiple selection, directories and cancellation where
+supported, with synthetic files. GTK, Qt and KDE lifecycle probes also cover
+callback destruction, cancellation and reuse. They are reproducible with
+`tests/base/file_dialog_extended_test.sh` and its disposable probe image.
+
+GtkFileSelection predates an Open/Save action property. Its default is Open; apps
+can supply GObject data `porthole-file-selection-action` as `open`, `save` or
+`directory`. A preset can instead set `PORTHOLE_GTK_FILE_SELECTION_ACTION` when
+one intent applies to all its legacy dialogs. No dialog title is used to infer it.
+
+Embedded file browsers and application-drawn pickers keep their own UI. KDE
+dialogs with custom controls or remote-only schemes also retain their original UI.
+KDE native results preserve exactly the Mac-approved destination; its Linux
+recent-document history is not populated by this path. The Mac panel retains its
+normal recent locations.
+
 ## Screen lock and sleep
 
 Running viewers forward the Mac's screen lock, screensaver, and system sleep to the
