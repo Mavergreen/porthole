@@ -22,9 +22,10 @@ int main(void) {
         assert(PortholeLockItemEnabled(@[@"All Items — 1Password"]));
         assert(PortholeLockItemEnabled(@[]));                                      // unknown -> offered
         assert(PortholeLockItemEnabled(@[@""]));
-        assert(PortholeWantsDockIcon(YES, 1));
-        assert(!PortholeWantsDockIcon(NO, 1));                                     // tray only: menu bar
-        assert(PortholeWantsDockIcon(NO, 0));                                      // nothing left: the Dock
+        assert(PortholeWantsDockIcon(YES, 1, NO));
+        assert(!PortholeWantsDockIcon(NO, 1, NO));                                     // tray only: menu bar
+        assert(PortholeWantsDockIcon(NO, 0, NO));                                      // nothing left: the Dock
+        assert(PortholeWantsDockIcon(NO, 1, YES)); // unread keeps the badge visible
         assert(!PortholeQuitsWhenWindowsClose(NO, 0));   // still starting: the launch window closing isn't the end
         assert(PortholeQuitsWhenWindowsClose(YES, 0));   // the app's windows are gone and nothing else holds it
         assert(!PortholeQuitsWhenWindowsClose(YES, 1));  // a menu-bar extra keeps it resident

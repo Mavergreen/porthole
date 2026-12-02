@@ -41,6 +41,9 @@ RUN usermod -aG lpadmin @USER@
 # a single-purpose container).
 RUN sed -i 's|-u allow:[^ ]*|-u allow:all|' /etc/xpra/conf.d/16_printing.conf
 #@ENDIF
+#@IF PRESET_ASSETS
+COPY preset-assets/ /usr/local/share/porthole/preset-assets/
+#@ENDIF
 #@IF EXTRA_SETUP
 @EXTRA_SETUP@
 #@ENDIF

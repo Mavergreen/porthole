@@ -3,7 +3,8 @@
 # platform: host-agnostic
 # xpra --start-child: set up a passwordless gnome-keyring (Signal stores its DB
 # encryption key via libsecret/safeStorage, same pattern as 1Password's 2FA token)
-# BEFORE launching Signal. Must run inside dbus-run-session (the entrypoint does that).
+# BEFORE launching Signal. Inherit Xpra's session bus from the entrypoint so the app
+# can reach both org.freedesktop.Notifications and org.freedesktop.secrets.
 set -u
 : "${HOME:=/home/helium}"
 export HOME
@@ -20,6 +21,7 @@ if [ ! -e "$KR/default" ]; then
   printf login > "$KR/default"
 fi
 eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"
+
 
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps

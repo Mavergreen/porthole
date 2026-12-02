@@ -254,3 +254,15 @@ about_conf() {
   ! /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$APPS/Linux Thunderbird.app/Contents/Info.plist" 2>/dev/null || false
   [ ! -e "$APPS/lsreg" ]
 }
+
+@test "badge opt-in reaches the native-first viewer through bundle metadata" {
+  cp "$ENGINE/examples/thunderbird.conf" "$APPS/badge.conf"
+  printf '\nBADGES=yes\n' >> "$APPS/badge.conf"
+  "$ENGINE/bin/porthole" materialize "$APPS/badge.conf" --apps-dir "$APPS" >/dev/null
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :PortholeBadges' "$APPS/Linux Thunderbird.app/Contents/Info.plist")" = true ]
+}
+
+@test "badge opt-in stays disabled for presets that do not request it" {
+  "$ENGINE/bin/porthole" materialize "$ENGINE/examples/thunderbird.conf" --apps-dir "$APPS" >/dev/null
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :PortholeBadges' "$APPS/Linux Thunderbird.app/Contents/Info.plist")" = false ]
+}

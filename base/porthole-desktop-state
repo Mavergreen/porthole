@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Preserve the application's standard Linux launcher badge for late viewers.
+
+No notification heuristics: the only input is LauncherEntry.Update. The service
+must run on the application's session bus before the GUI app is started.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import sys
+import tempfile
+import time
+
+BUS_NAME = 'dev.mavergreen.Porthole.DesktopState'
+OBJECT_PATH = '/dev/mavergreen/Porthole/DesktopState'
+LAUNCHER_INTERFACE = 'com.canonical.Unity.LauncherEntry'
+
+
+class BadgeState:
+    def __init__(self):
+        self.count = None
+        self.visible = None
+        self.sender = None
+        self.uri = None
+
+    def snapshot(self):
+        known = self.visible is False or self.count is not None
+        visible = known and self.visible is not False
+        return {'known': known, 'count': self.count if visible else 0,
+                'visible': visible}
+
+    def release_sender(self, sender):
+        if sender == self.sender:
+            self.sender = None
+
+    def update(self, uri, properties, sender):
+        if not isinstance(uri, str) or not re.fullmatch(r'application://[^/\s]+\.desktop', uri):
+            return False
+        if not isinstance(sender, str) or not sender.startswith(':'):
+            return False
+        if self.uri is not None and uri != self.uri:
+            return False
+        if self.sender is not None and sender != self.sender:
+            return False
+        if not isinstance(properties, dict) or not any(k in properties for k in ('count', 'count-visible')):
+            return False
+        if 'count' in properties and (type(properties['count']) is not int or not 0 <= properties['count'] <= 2**63-1):
+            return False
+        if 'count-visible' in properties and type(properties['count-visible']) is not bool:
+            return False
+        before = self.snapshot()
+        self.uri, self.sender = uri, sender
+        if 'count' in properties:
+            self.count = properties['count']
+        if 'count-visible' in properties:
+            self.visible = properties['count-visible']
+        return before != self.snapshot()
+
+
+def ready_path():
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '/tmp/runtime-' + str(os.getuid()))
+    return Path(runtime) / 'porthole-desktop-state.bus'
+
+
+def publish_address(path, address):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix='.porthole-desktop-state-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(address + '\n')
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def serve(dbus, GLib):
+    import dbus.service
+    address = os.environ.get('DBUS_SESSION_BUS_ADDRESS')
+    if not address:
+        raise RuntimeError('serve requires DBUS_SESSION_BUS_ADDRESS from the application session')
+    bus = dbus.bus.BusConnection(address)
+    name = dbus.service.BusName(BUS_NAME, bus=bus, do_not_queue=True,
+                                allow_replacement=False, replace_existing=False)
+    state = BadgeState()
+
+    class Service(dbus.service.Object):
+        @dbus.service.method(BUS_NAME, in_signature='', out_signature='s')
+        def GetBadgeState(self):
+            return json.dumps(state.snapshot(), separators=(',', ':'))
+
+        @dbus.service.signal(BUS_NAME, signature='s')
+        def BadgeChanged(self, payload):
+            pass
+
+    service = Service(name, OBJECT_PATH)
+
+    def update(uri, properties, sender=None):
+        # Require the actual standard variant types, not coercible strings or
+        # another integer width. Convert only after validating the whole event.
+        if not isinstance(uri, dbus.String) or not isinstance(properties, dbus.Dictionary):
+            return
+        if 'count' in properties and not isinstance(properties['count'], dbus.Int64):
+            return
+        if 'count-visible' in properties and not isinstance(properties['count-visible'], dbus.Boolean):
+            return
+        values = {}
+        if 'count' in properties:
+            values['count'] = int(properties['count'])
+        if 'count-visible' in properties:
+            values['count-visible'] = bool(properties['count-visible'])
+        if state.update(str(uri), values, sender):
+            service.BadgeChanged(service.GetBadgeState())
+
+    def owner_changed(changed_name, old_owner, new_owner):
+        if str(changed_name).startswith(':') and old_owner and not new_owner:
+            state.release_sender(str(changed_name))
+
+    bus.add_signal_receiver(update, signal_name='Update', dbus_interface=LAUNCHER_INTERFACE,
+                            sender_keyword='sender')
+    bus.add_signal_receiver(owner_changed, signal_name='NameOwnerChanged',
+                            dbus_interface='org.freedesktop.DBus', bus_name='org.freedesktop.DBus')
+    # Synchronous call flushes AddMatch before advertising readiness.
+    bus.get_unique_name()
+    bus.list_names()
+    path = ready_path()
+    publish_address(path, address)
+    own_identity = path.stat().st_ino
+    loop = GLib.MainLoop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (loop.quit(), False)[1])
+    try:
+        loop.run()
+    finally:
+        try:
+            if path.stat().st_ino == own_identity:
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        service.remove_from_connection()
+        bus.close()
+    return 0
+
+
+def discover_bus(dbus, timeout):
+    deadline = time.monotonic() + timeout
+    explicit = os.environ.get('DBUS_SESSION_BUS_ADDRESS')
+    while True:
+        try:
+            if explicit:
+                address = explicit
+            else:
+                path = ready_path()
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+                    raise RuntimeError('desktop state bus file must be an owned regular file with mode 0600')
+                address = path.read_text().strip()
+            if not address:
+                raise RuntimeError('desktop state bus address is empty')
+            bus = dbus.bus.BusConnection(address)
+            if bus.name_has_owner(BUS_NAME):
+                return bus
+            bus.close()
+        except (OSError, RuntimeError, dbus.DBusException):
+            if time.monotonic() >= deadline:
+                raise RuntimeError('desktop state service unavailable before timeout')
+        if time.monotonic() >= deadline:
+            raise RuntimeError('desktop state service unavailable before timeout')
+        time.sleep(0.05)
+
+
+def watch(dbus, GLib, timeout):
+    bus = discover_bus(dbus, timeout)
+    loop = GLib.MainLoop()
+    last = None
+
+    def output(payload):
+        nonlocal last
+        payload = str(payload)
+        if payload != last:
+            print(payload, flush=True)
+            last = payload
+
+    proxy = bus.get_object(BUS_NAME, OBJECT_PATH)
+    interface = dbus.Interface(proxy, BUS_NAME)
+    match = interface.connect_to_signal('BadgeChanged', output)
+    # An asynchronous query keeps signals and the initial reply in service wire
+    # order. A blocking query can print a new snapshot before older queued signals.
+    def query_failed(error):
+        print('porthole-desktop-state: ' + str(error), file=sys.stderr)
+        loop.quit()
+
+    interface.GetBadgeState(reply_handler=output, error_handler=query_failed)
+
+    def stdin_ready(fd, condition):
+        if condition & (GLib.IO_HUP | GLib.IO_ERR | GLib.IO_NVAL):
+            loop.quit()
+            return False
+        if not os.read(fd, 4096):
+            loop.quit()
+            return False
+        return True
+
+    def owner_changed(changed_name, old_owner, new_owner):
+        if str(changed_name) == BUS_NAME and not new_owner:
+            loop.quit()
+
+    bus.add_signal_receiver(owner_changed, signal_name='NameOwnerChanged',
+                            dbus_interface='org.freedesktop.DBus', bus_name='org.freedesktop.DBus')
+    GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR | GLib.IO_NVAL, stdin_ready)
+    bus.call_on_disconnection(lambda unused: loop.quit())
+    try:
+        loop.run()
+    finally:
+        match.remove()
+        bus.close()
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', choices=('serve', 'watch'))
+    parser.add_argument('--timeout', type=float, default=5.0, help='watch startup deadline in seconds')
+    args = parser.parse_args()
+    if not 0 <= args.timeout <= 60:
+        parser.error('--timeout must be between 0 and 60 seconds')
+    try:
+        import dbus
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+        DBusGMainLoop(set_as_default=True)
+        return serve(dbus, GLib) if args.command == 'serve' else watch(dbus, GLib, args.timeout)
+    except (ImportError, RuntimeError, OSError) as error:
+        print('porthole-desktop-state: ' + str(error), file=sys.stderr)
+        return 1
+    except Exception as error:
+        # Includes dbus.DBusException without requiring dbus for pure imports.
+        print('porthole-desktop-state: ' + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

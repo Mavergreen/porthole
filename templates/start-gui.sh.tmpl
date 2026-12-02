@@ -38,6 +38,8 @@ mkdir -p /run/cups
 _i=0
 while [ "$_i" -lt 20 ] && ! lpstat -r >/dev/null 2>&1; do sleep 0.3; _i=$((_i + 1)); done
 #@ENDIF
+# Let the child inherit Xpra's session bus: starting a second bus around the app
+# hides Xpra's org.freedesktop.Notifications service from it.
 # --encodings matches the Porthole client (rgb is alpha-preserving; no jpeg black
 # margins). open-url + file-transfer are generic bridges (links, attachments).
 #@IF PTRACE
@@ -65,5 +67,5 @@ exec env HOME=@HOME@ XDG_RUNTIME_DIR=/run/user/1000 XCURSOR_SIZE=24 @EXTRA_ENV@\
 #@IF NOAUDIO
        --notifications=yes --pulseaudio=no --mdns=no \
 #@ENDIF
-       --start-child="dbus-run-session -- /usr/local/bin/@CHILD@" \
+       --start-child="/usr/local/bin/@CHILD@" \
        --exit-with-children=yes

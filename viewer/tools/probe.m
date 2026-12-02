@@ -30,8 +30,11 @@ static void on_draw(void *ctx, long wid, int x, int y, int w, int h,
 }
 static void on_lost_window(void *ctx, long wid) { (void)ctx; NSLog(@"[probe] LOST-WINDOW wid=%ld", wid); }
 static void on_open_url(void *ctx, const char *url) { (void)ctx; NSLog(@"[probe] OPEN-URL %s", url ? url : "(null)"); }
-static void on_notify(void *ctx, const char *summary, const char *body) {
-    (void)ctx; NSLog(@"[probe] NOTIFY summary=%s body=%s", summary ?: "", body ?: "");
+static void on_notify(void *ctx, uint32_t nid, uint32_t replaces, int hasDefault, const char *summary, const char *body, const char *token, const char *target) {
+    (void)ctx; (void)summary; (void)body; (void)token; (void)target; NSLog(@"[probe] NOTIFY id=%u replaces=%u default-action=%d", nid, replaces, hasDefault);
+}
+static void on_notify_close(void *ctx, uint32_t nid) {
+    (void)ctx; NSLog(@"[probe] NOTIFY-CLOSE id=%u", nid);
 }
 static void on_open_file(void *ctx, const char *filename, const char *mimetype, const void *data, size_t len) {
     (void)ctx; (void)data;
@@ -64,6 +67,7 @@ int main(void) {
         cb.lost_window = on_lost_window;
         cb.open_url = on_open_url;
         cb.notify = on_notify;
+        cb.notify_close = on_notify_close;
         cb.open_file = on_open_file;
         cb.print_file = on_print_file;
         cb.set_cursor = on_set_cursor;

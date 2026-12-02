@@ -28,6 +28,8 @@ mkdir -p /home/clion/.config/JetBrains /run/user/1000
 chown -R clion:clion /home/clion/.config /run/user/1000
 chmod 700 /run/user/1000
 
+# Let the child inherit Xpra's session bus: starting a second bus around the app
+# hides Xpra's org.freedesktop.Notifications service from it.
 # --encodings matches the Porthole client (rgb is alpha-preserving; no jpeg black
 # margins). open-url + file-transfer are generic bridges (links, attachments).
 # XCURSOR_SIZE: xpra's virtual screen is 8192x4096 with no DPI, so libXcursor would default to its
@@ -39,5 +41,5 @@ exec env HOME=/home/clion XDG_RUNTIME_DIR=/run/user/1000 XCURSOR_SIZE=24 \
        --encodings=rgb \
        --open-url=yes --file-transfer=yes \
        --notifications=yes --pulseaudio=no --mdns=no \
-       --start-child="dbus-run-session -- /usr/local/bin/clion-child.sh" \
+       --start-child="/usr/local/bin/clion-child.sh" \
        --exit-with-children=yes

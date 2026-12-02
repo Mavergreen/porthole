@@ -18,7 +18,7 @@ NSString *PortholeTrackedTitle(BOOL overrideRedirect, NSString *title) {
     return overrideRedirect ? nil : (title ?: @"");
 }
 BOOL PortholeLockItemEnabled(NSArray *titles) { return PortholeOnePasswordLockState(titles) != 1; }
-BOOL PortholeWantsDockIcon(BOOL visibleAppWindow, NSUInteger trayCount) { return visibleAppWindow || trayCount == 0; }
+BOOL PortholeWantsDockIcon(BOOL visibleAppWindow, NSUInteger trayCount, BOOL unread) { return visibleAppWindow || trayCount == 0 || unread; }
 // Closing a window on the Mac closes it in the app, as a Linux window manager would; only the main
 // window closes to the menu bar, and popups are the app's to dismiss.
 BOOL PortholeCloseTellsApp(BOOL isMainWindow, BOOL overrideRedirect) { return !isMainWindow && !overrideRedirect; }

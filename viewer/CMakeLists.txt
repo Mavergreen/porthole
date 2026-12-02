@@ -51,7 +51,11 @@ endif()
 # --- app bundle (the native Cocoa shell) ---
 set(PORTHOLE_SCREEN_STATE_SOURCES src/PortholeHostScreenState.m src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
 set(PORTHOLE_VIEWER_SOURCES
+  src/PortholeReplyRecovery.m
+  src/PortholeNotificationNavigation.m
+  src/PortholeNotifications.m
   src/PortholeWindow.m
+  src/PortholeBadgeMonitor.m
   src/PortholeAudioPlayer.m
   src/PortholeBlit.m
   src/PortholeLayerPresenter.m
@@ -119,6 +123,27 @@ add_executable(iosurface-probe tools/iosurface-probe.m)
 target_link_libraries(iosurface-probe PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 
 # --- off-device codec test (registers with the top-level ctest) ---
+add_executable(test_badge_monitor tests/test_badge_monitor.m src/PortholeBadgeMonitor.m)
+target_include_directories(test_badge_monitor PRIVATE src)
+target_link_libraries(test_badge_monitor PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME badge_monitor COMMAND test_badge_monitor)
+
+add_executable(test_audio_player tests/test_audio_player.m src/PortholeAudioPlayer.m)
+target_include_directories(test_audio_player PRIVATE src)
+target_link_libraries(test_audio_player PRIVATE ${FOUNDATION_LIBRARY} ${AUDIOTOOLBOX_LIBRARY})
+add_test(NAME audio_player COMMAND test_audio_player "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/short-tone.mp3")
+
+add_executable(test_notification_navigation tests/test_notification_navigation.m src/PortholeNotificationNavigation.m)
+target_include_directories(test_notification_navigation PRIVATE src)
+target_link_libraries(test_notification_navigation PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME notification_navigation COMMAND test_notification_navigation)
+
+add_executable(test_notifications tests/test_notifications.m ${PORTHOLE_VIEWER_SOURCES})
+target_include_directories(test_notifications PRIVATE src)
+target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+add_test(NAME notifications COMMAND test_notifications)
+
 add_executable(test_host_screen_state tests/test_host_screen_state.m ${PORTHOLE_SCREEN_STATE_SOURCES})
 target_include_directories(test_host_screen_state PRIVATE src)
 target_link_libraries(test_host_screen_state PRIVATE ${COCOA_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})

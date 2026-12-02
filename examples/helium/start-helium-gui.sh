@@ -28,6 +28,8 @@ mkdir -p /home/helium/.config/net.imput.helium /run/user/1000
 chown -R helium:helium /home/helium/.config /run/user/1000
 chmod 700 /run/user/1000
 
+# Let the child inherit Xpra's session bus: starting a second bus around the app
+# hides Xpra's org.freedesktop.Notifications service from it.
 # --encodings matches the Porthole client (rgb is alpha-preserving; no jpeg black
 # margins). open-url + file-transfer are generic bridges (links, attachments).
 # XCURSOR_SIZE: xpra's virtual screen is 8192x4096 with no DPI, so libXcursor would default to its
@@ -39,5 +41,5 @@ exec env HOME=/home/helium XDG_RUNTIME_DIR=/run/user/1000 XCURSOR_SIZE=24 \
        --encodings=rgb \
        --open-url=yes --file-transfer=yes \
        --notifications=yes --pulseaudio=yes --speaker=on --mdns=no \
-       --start-child="dbus-run-session -- /usr/local/bin/helium-child.sh" \
+       --start-child="/usr/local/bin/helium-child.sh" \
        --exit-with-children=yes

@@ -501,7 +501,7 @@ CONF=$(cd "$(dirname "$CONF_ARG")" && pwd)/$(basename "$CONF_ARG")
 [ -f "$CONF" ] || { echo "porthole materialize: no such conf: $CONF" >&2; exit 1; }
 
 # Load the conf for NAME + ICON_GLOB, using the same defaults the generator applies.
-APP= NAME= ICON_GLOB= ICON_URL= ABOUT_CMD= URL_SCHEMES=
+APP= NAME= ICON_GLOB= ICON_URL= ABOUT_CMD= URL_SCHEMES= BADGES=
 # shellcheck disable=SC1090
 . "$CONF"
 # The conf's basename is authoritative for the slug -- a manifest SLUG= is ignored, exactly as
@@ -620,6 +620,8 @@ fi
 [ -n "$_ucopy" ] && rm -f "$_ucopy" "$_ucopy.width"
 
 # 4) Info.plist. The preset's URL_SCHEMES make the app their handler (the viewer takes the GetURL).
+BADGES_PLIST=false
+[ "$BADGES" != yes ] || BADGES_PLIST=true
 URL_TYPES=
 if [ -n "$URL_SCHEMES" ]; then
   URL_TYPES="
@@ -642,6 +644,7 @@ cat > "$BUNDLE/Contents/Info.plist" <<EOF
 	<key>CFBundleIconFile</key><string>$ICON_FILE</string>
 	<key>CFBundlePackageType</key><string>APPL</string>${ABOUT_CMD:+
 	<key>PortholeHasAbout</key><true/>}$URL_TYPES
+	<key>PortholeBadges</key><$BADGES_PLIST/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>LSMinimumSystemVersion</key><string>10.9</string>
 </dict>

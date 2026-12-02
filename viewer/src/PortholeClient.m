@@ -1,6 +1,17 @@
 #import "PortholeWindowTitles.h"
 #import "PortholeClient.h"
 #import "PortholeProtocol.h"
+#import "PortholeNotificationReply.h"
+#import "PortholeNotificationNavigation.h"
+
+// Notification IDs are D-Bus uint32 values, not window IDs or arbitrary wire objects.
+static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
+    if (![value isKindOfClass:[NSNumber class]]) return NO;
+    unsigned long long n = [value unsignedLongLongValue];
+    if (n > UINT32_MAX || (!n && !allowZero) || [value doubleValue] != (double)n) return NO;
+    *nid = (uint32_t)n;
+    return YES;
+}
 
 // Private backend surface. The C operations in remote_display.h are implemented
 // at the bottom of this file and forward to these methods.
@@ -17,6 +28,10 @@
     double _keyIntervalMs;      // min gap between consecutive key-actions
     NSDictionary *_keysymToKeycode;  // X keysym name -> X keycode (from our keymap)
     NSString *_uuid;                 // this client's id (the server routes printer jobs by it)
+    NSMutableSet *_submittedReplyTokens;
+    NSMutableSet *_navigationRequests;
+    BOOL _notificationNavigation;
+    BOOL _notificationReplies;
     BOOL _disconnected;              // transport failure already reported to the shell (fire-once)
 }
 // operations invoked by the remote_display C functions at the bottom of the file
@@ -31,6 +46,8 @@
 - (void)configureWid:(long)wid w:(int)w h:(int)h;
 - (void)clipboardChanged;
 - (void)provideClipboardText:(NSData *)utf8;
+- (void)replyID:(uint32_t)nid token:(NSString *)token text:(NSString *)text;
+- (void)navigateRequest:(NSString *)request target:(NSString *)target;
 @end
 
 @implementation PortholeClient
@@ -43,6 +60,8 @@
         _cb = *cb;
         _orWids = [[NSMutableSet alloc] init];
         _keyQueue = [[NSMutableArray alloc] init];
+        _submittedReplyTokens = [[NSMutableSet alloc] init];
+        _navigationRequests = [[NSMutableSet alloc] init];
         // The server has no client keymap, so it synthesizes a keycode per keysym
         // and injects press+release on the fly; bursts overrun it and it silently
         // drops keys. Pace key-actions so each is fully applied before the next.
@@ -64,6 +83,8 @@
     [_t release];
     [_orWids release];
     [_keyQueue release];
+    [_submittedReplyTokens release];
+    [_navigationRequests release];
     [_keysymToKeycode release];
     [_uuid release];
     [_pendingClipReqId release];
@@ -265,6 +286,18 @@
     return nil;
 }
 
+- (BOOL)hasNotificationAction:(NSString *)action in:(id)value {
+    if (![value isKindOfClass:[NSArray class]] || [value count] % 2) return NO;
+    BOOL found = NO;
+    for (NSUInteger i = 0; i < [value count]; i += 2) {
+        NSString *key = [self stringFromWire:value[i]];
+        NSString *label = [self stringFromWire:value[i+1]];
+        if (!key || !label) return NO;
+        if ([key isEqualToString:action]) found = YES;
+    }
+    return found;
+}
+
 // Look up a string key in a decoded wire dict, whose keys may be NSString or
 // NSData depending on how the peer encoded them.
 - (id)wireDict:(NSDictionary *)d get:(NSString *)key {
@@ -308,6 +341,11 @@
 
     long rWid; int rW, rH;   // a resize the app made (PortholeAppResize)
     if ([type isEqualToString:@"hello"]) {
+        NSDictionary *caps = p.count > 1 && [p[1] isKindOfClass:[NSDictionary class]] ? p[1] : nil;
+        id replyCap = [self wireDict:caps get:@"porthole.notification-replies"];
+        _notificationReplies = [replyCap isKindOfClass:[NSNumber class]] && [replyCap isEqual:@YES];
+        id navCap = [self wireDict:caps get:@"porthole.notification-navigation"];
+        _notificationNavigation = [navCap isKindOfClass:[NSNumber class]] && [navCap isEqual:@YES];
         NSLog(@"server hello ok");
         // The server defaults XPRA_DELAY_KEYBOARD_DATA=True, so a keymap sent in
         // `hello` is parsed but NEVER applied -- set_keymap only runs on a
@@ -333,6 +371,8 @@
         // legacy alias -> "audio-control", and with the server's BACKWARDS_COMPATIBLE
         // default the audio arrives back as "sound-data" (which we handle below).
         [self sendPacket:@[@"sound-control", @"start", @"mp3"]];
+        if (_cb.notification_navigation_available)
+            _cb.notification_navigation_available(_cb.ctx, _notificationNavigation);
     }
     else if ([type isEqualToString:@"new-window"] || [type isEqualToString:@"new-override-redirect"]) {
         if (p.count < 6) return;
@@ -460,12 +500,46 @@
     // ---- notification: app posted a desktop notification -> show it locally ----
     else if ([type isEqualToString:@"notify_show"] || [type isEqualToString:@"notification-show"]) {
         // [type, dbus_id, nid, app_name, replaces_nid, app_icon, summary, body,
-        //  expire_timeout, icon, actions, hints]; we surface summary + body.
-        if (p.count < 8) return;
+        //  expire_timeout, icon, actions, hints]
+        uint32_t nid, replaces;
+        if (p.count < 8 || !notificationID(p[2], &nid, NO) || !notificationID(p[4], &replaces, YES)) return;
         NSString *summary = [self stringFromWire:p[6]] ?: @"";
         NSString *body = [self stringFromWire:p[7]] ?: @"";
-        NSLog(@"[NOTIFY] %@ / %@", summary, body);
-        if (_cb.notify) _cb.notify(_cb.ctx, [summary UTF8String], [body UTF8String]);
+        BOOL hasDefault = p.count > 10 && [self hasNotificationAction:@"default" in:p[10]];
+        NSLog(@"[NOTIFY] id=%u default-action=%d", nid, hasDefault);
+        NSString *token = nil;
+        if (_notificationReplies && p.count > 11 && [p[11] isKindOfClass:[NSDictionary class]] &&
+            [self hasNotificationAction:@"inline-reply" in:p[10]]) {
+            NSString *candidate = [self stringFromWire:[self wireDict:p[11] get:@"x-porthole-reply-token"]];
+            if (PortholeReplyTokenValid(candidate)) token = candidate;
+        }
+        NSString *target = nil;
+        if (p.count > 11 && [p[11] isKindOfClass:[NSDictionary class]]) {
+            NSString *candidate = [self stringFromWire:[self wireDict:p[11] get:@"x-porthole-navigation-target"]];
+            if (PortholeNavigationTargetValid(candidate)) target = candidate;
+        }
+        if (_cb.notify) _cb.notify(_cb.ctx, nid, replaces, hasDefault, [summary UTF8String], [body UTF8String], [token UTF8String], [target UTF8String]);
+    }
+    else if ([type isEqualToString:@"notification-navigation-result"]) {
+        if (p.count != 3) return;
+        NSString *request = [self stringFromWire:p[1]], *status = [self stringFromWire:p[2]];
+        if (!PortholeReplyTokenValid(request) || !PortholeNavigationStatusValid(status)) return;
+        if (_cb.notification_navigation_result)
+            _cb.notification_navigation_result(_cb.ctx, [request UTF8String], [status UTF8String]);
+    }
+    else if ([type isEqualToString:@"notification-reply-result"]) {
+        uint32_t nid;
+        if (p.count != 4 || !notificationID(p[1], &nid, NO)) return;
+        NSString *token = [self stringFromWire:p[2]], *status = [self stringFromWire:p[3]];
+        if (!PortholeReplyTokenValid(token) ||
+            ![@[@"accepted", @"rejected", @"unknown", @"unsupported"] containsObject:status]) return;
+        if (_cb.notify_reply_result) _cb.notify_reply_result(_cb.ctx, nid, [token UTF8String], [status UTF8String]);
+    }
+    else if ([type isEqualToString:@"notify_close"] || [type isEqualToString:@"notification-close"]) {
+        uint32_t nid;
+        if (p.count < 2 || !notificationID(p[1], &nid, NO)) return;
+        NSLog(@"[NOTIFY-CLOSE] id=%u", nid);
+        if (_cb.notify_close) _cb.notify_close(_cb.ctx, nid);
     }
     // ---- send-file: the app wants a file opened (or printed) locally ----
     else if ([type isEqualToString:@"send-file"]) {
@@ -554,6 +628,30 @@
 // origin + (rx,ry)". We send the relative coords in BOTH slots so the server adds
 // them to the window's LIVE position -- correct wherever the window sits on the
 // virtual display (a 2-element form only worked while the window was at 0,0).
+- (void)navigateRequest:(NSString *)request target:(NSString *)target {
+    if (!PortholeReplyTokenValid(request) || !PortholeNavigationTargetValid(target) ||
+        [_navigationRequests containsObject:request]) return;
+    [_navigationRequests addObject:request];
+    if (!_notificationNavigation || _disconnected) {
+        if (_cb.notification_navigation_result)
+            _cb.notification_navigation_result(_cb.ctx, [request UTF8String], _disconnected ? "unavailable" : "unsupported");
+        return;
+    }
+    [self sendPacket:@[@"notification-navigate", request, target]];
+}
+
+- (void)replyID:(uint32_t)nid token:(NSString *)token text:(NSString *)text {
+    if (!nid || !PortholeReplyTokenValid(token) || !PortholeReplyTextValid(text) ||
+        [_submittedReplyTokens containsObject:token]) return;
+    [_submittedReplyTokens addObject:token];
+    if (!_notificationReplies || _disconnected) {
+        if (_cb.notify_reply_result) _cb.notify_reply_result(_cb.ctx, nid, [token UTF8String],
+            _disconnected ? "unknown" : "unsupported");
+        return;
+    }
+    [self sendPacket:@[@"notification-reply", @(nid), token, text]];
+}
+
 - (void)pointerMoveWid:(long)wid x:(int)x y:(int)y {
     [self sendPacket:@[@"pointer-position", @(wid), @[@(x), @(y), @(x), @(y)], @[], @{}]];
 }
@@ -681,4 +779,27 @@ void rds_clipboard_changed(rds_session *s) { [(PortholeClient *)s clipboardChang
 void rds_provide_clipboard_text(rds_session *s, const char *utf8, size_t len) {
     NSData *d = (utf8 && len) ? [NSData dataWithBytes:utf8 length:len] : nil;
     [(PortholeClient *)s provideClipboardText:d];
+}
+
+void rds_notification_action(rds_session *s, uint32_t nid, const char *action) {
+    if (!nid || !action || !*action) return;
+    NSLog(@"[NOTIFY-ACTION] id=%u", nid);
+    [(PortholeClient *)s sendPacket:@[@"notification-action", @(nid), [NSString stringWithUTF8String:action]]];
+}
+
+void rds_notification_close(rds_session *s, uint32_t nid, uint32_t reason) {
+    if (!nid || reason < 1 || reason > 4) return;
+    [(PortholeClient *)s sendPacket:@[@"notification-close", @(nid), @(reason), @"dismissed"]];
+}
+
+void rds_notification_reply(rds_session *s, uint32_t nid, const char *token, const char *text) {
+    if (!s || !token || !text) return;
+    [(PortholeClient *)s replyID:nid token:[NSString stringWithUTF8String:token]
+                           text:[NSString stringWithUTF8String:text]];
+}
+
+void rds_notification_navigate(rds_session *s, const char *request, const char *target) {
+    if (!s || !request || !target) return;
+    [(PortholeClient *)s navigateRequest:[NSString stringWithUTF8String:request]
+                                target:[NSString stringWithUTF8String:target]];
 }

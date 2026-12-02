@@ -1,14 +1,18 @@
 #!/usr/bin/env bats
 # platform: host-agnostic
-# The generator must reproduce the committed generated files with no diff.
-@test "generate-viewer thunderbird is idempotent (no git diff)" {
-  cd "${BATS_TEST_DIRNAME}/.."          # porthole/ (the engine root)
+# The generator must reproduce the checked-in examples, including uncommitted updates.
+@test "generate-viewer thunderbird reproduces the example without drift" {
+  cd "${BATS_TEST_DIRNAME}/.."
   [ -x bin/generate-viewer ] || skip "generator not built yet"
-  # Examples embed the base ref as :latest (version-independent illustrations). Pin it, else CI --
-  # where the build step has written a dated VERSION -- would render FROM …base:<version> and diff.
-  PORTHOLE_BASE_REF=ghcr.io/mavergreen/porthole-base:latest ./bin/generate-viewer examples/thunderbird.conf >/dev/null
-  run git diff --exit-code -- examples/thunderbird/ examples/bin/thunderbird examples/thunderbird.container
-  [ "$status" -eq 0 ]
+  local d
+  d=$(mktemp -d "${TMPDIR:-/tmp}/phgen.XXXXXX")
+  # Examples use :latest independently of the locally installed engine version.
+  PORTHOLE_BASE_REF=ghcr.io/mavergreen/porthole-base:latest ./bin/generate-viewer examples/thunderbird.conf --out "$d" >/dev/null
+  run sh -c 'diff -ru examples/thunderbird "$1/thunderbird" &&
+    cmp examples/bin/thunderbird "$1/bin/thunderbird" &&
+    cmp examples/thunderbird.container "$1/thunderbird.container"' _ "$d"
+  rm -rf "$d"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
 
 @test "generate-viewer emits a resolved container spec (name/container/image/build-context)" {

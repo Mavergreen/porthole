@@ -47,7 +47,7 @@ ARG XPRA_VERSION
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl gnupg \
       dbus dbus-x11 util-linux \
-      python3-dbus python3-lz4 \
+      python3-dbus python3-gi python3-lz4 \
       gnome-keyring libsecret-1-0 \
       at-spi2-core python3-pyatspi \
     # xpra (the display server the Porthole client speaks to) is not in Debian; pull from xpra.org
@@ -77,6 +77,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY porthole-menu-daemon.py /usr/local/bin/porthole-menu-daemon.py
 RUN chmod 755 /usr/local/bin/porthole-menu-daemon.py
 COPY mac-fonts.conf /etc/fonts/conf.d/09-mac-fonts.conf
+COPY porthole-notification-replies.py /usr/local/lib/porthole-notification-replies.py
+COPY porthole-notification-broker /usr/local/bin/porthole-notification-broker
+RUN chmod 755 /usr/local/bin/porthole-notification-broker \
+    && python3 /usr/local/lib/porthole-notification-replies.py --install
+COPY porthole-desktop-state /usr/local/bin/porthole-desktop-state
+RUN chmod 755 /usr/local/bin/porthole-desktop-state
 COPY porthole-x-screen-state /usr/local/bin/porthole-x-screen-state
 RUN chmod 755 /usr/local/bin/porthole-x-screen-state
 COPY --from=s6 /stage/bin/s6-ipcclient /stage/bin/s6-ioconnect /stage/bin/porthole-standin /stage/bin/porthole-standin-at /usr/local/bin/

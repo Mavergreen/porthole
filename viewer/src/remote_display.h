@@ -61,8 +61,22 @@ typedef struct rds_callbacks {
 
     /* The remote app posted a desktop notification; show it locally. `summary`
      * is the title, `body` the message (either may be empty, never NULL). Icons
-     * and actions are intentionally not surfaced yet. */
-    void (*notify)(void *ctx, const char *summary, const char *body);
+     * are not surfaced yet; has_default_action allows activating the default action. */
+    void (*notify)(void *ctx, uint32_t nid, uint32_t replaces_nid, int has_default_action,
+                   const char *summary, const char *body, const char *reply_token, const char *navigation_target);
+
+    /* A reply result matches both the notification ID and single-use token.
+     * status is accepted/rejected/unknown/unsupported; accepted means queued. */
+    void (*notify_reply_result)(void *ctx, uint32_t nid, const char *token, const char *status);
+
+    /* Called after server hello, including false when navigation is unsupported. */
+    void (*notification_navigation_available)(void *ctx, int available);
+    void (*notification_navigation_result)(void *ctx, const char *request, const char *status);
+
+    /* The app closed a notification (for example, its message was read).
+     * IDs are scoped to this session and match those passed to notify. */
+    void (*notify_close)(void *ctx, uint32_t nid);
+
 
     /* The remote app wants a file opened locally (a download/attachment). The
      * backend has already assembled the whole file; (data,len) is its content,
@@ -144,5 +158,18 @@ void rds_provide_clipboard_text(rds_session *s, const char *utf8, size_t len);
 /* socket_path is an AF_UNIX socket the backend connects to (the local end of the
  * launcher's bridge to the container's xpra Unix socket). */
 rds_session *rds_xpra_create(const char *socket_path, const rds_callbacks *cb);
+
+/* Activate a remote notification action, preserving the server's notification ID. */
+void rds_notification_action(rds_session *s, uint32_t nid, const char *action);
+
+/* A user dismissed an alert; reason is the Freedesktop close reason (2 = dismissed). */
+void rds_notification_close(rds_session *s, uint32_t nid, uint32_t reason);
+
+/* Submit once; no default action, focus change or automatic retry. */
+void rds_notification_reply(rds_session *s, uint32_t nid, const char *token, const char *text);
+
+/* Navigate an opaque persisted target; no notification ID or reply authority. */
+void rds_notification_navigate(rds_session *s, const char *request, const char *target);
+
 
 #endif /* REMOTE_DISPLAY_H */

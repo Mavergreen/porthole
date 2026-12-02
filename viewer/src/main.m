@@ -18,6 +18,9 @@
 #import "PortholeLaunchFeedback.h"
 #import "PortholeUpdateItem.h"
 #import "PortholeHostScreenState.h"
+#import "PortholeNotifications.h"
+#import "PortholeReplyRecovery.h"
+#import "PortholeBadgeMonitor.h"
 
 static NSString *PortholeAppSlug(void) {
     NSString *last = [[[[NSBundle mainBundle] bundleIdentifier] componentsSeparatedByString:@"."] lastObject];
@@ -34,7 +37,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 // remote_display C interface and renders/handles input via NSWindow/NSEvent/
 // NSPasteboard. It knows nothing about Xpra beyond asking for that backend.
 @interface PortholeAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate, PortholeMenuStaticInvoker,
-                                           PortholeLaunchSessionDelegate, PortholeLaunchFeedbackSink>
+                                           PortholeLaunchSessionDelegate, PortholeLaunchFeedbackSink, PortholeNotificationsDelegate, PortholeBadgeMonitorDelegate, PortholeReplyRecoveryDelegate, PortholeNotificationNavigationDelegate>
 - (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title;
 - (void)windowWid:(long)wid retitled:(NSString *)title;
 - (void)windowWid:(long)wid resizedTo:(NSSize)size;
@@ -44,7 +47,11 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 - (void)clipboardSetText:(NSData *)utf8;
 - (void)clipboardWantsText;
 - (void)openURL:(NSString *)urlString;
-- (void)notifySummary:(NSString *)summary body:(NSString *)body;
+- (void)notifyID:(uint32_t)nid replaces:(uint32_t)replaces summary:(NSString *)summary body:(NSString *)body defaultAction:(BOOL)hasDefault replyToken:(NSString *)token navigationTarget:(NSString *)target;
+- (void)closeNotificationID:(uint32_t)nid;
+- (PortholeNotifications *)notificationBridge;
+- (PortholeNotificationNavigation *)navigationBridge;
+- (NSArray *)restartCommand;
 - (void)openFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
 - (void)printFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
 - (void)setCursorWidth:(int)w height:(int)h xhot:(int)xhot yhot:(int)yhot bgra:(NSData *)bgra;
@@ -60,6 +67,10 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 
 @implementation PortholeAppDelegate {
     rds_session *_session;
+    PortholeNotifications *_notifications;
+    PortholeNotificationNavigation *_notificationNavigation;
+    PortholeBadgeMonitor *_badgeMonitor;
+    NSNumber *_badgeCount;
     NSMutableDictionary *_windows;
     NSMutableDictionary *_trays;   // wid -> NSStatusItem (forwarded system-tray icons)
     NSMutableDictionary *_trayArt; // wid -> its last frame, to redraw when the menu bar's appearance changes
@@ -88,6 +99,8 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     PortholeURLQueue *_urls;              // links to the app, held until it is up
     BOOL _launchedAtLogin;                // a Login Item launch: stay put until the user activates it
     PortholeHostScreenState *_hostScreenState;
+    NSMutableSet *_replyRecoveryWindows;
+    BOOL _sessionEnded;
 }
 
 - (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held
@@ -116,9 +129,28 @@ static void cb_clipboard_wants_text(void *ctx) { [(PortholeAppDelegate *)ctx cli
 static void cb_open_url(void *ctx, const char *url) {
     if (url) [(PortholeAppDelegate *)ctx openURL:[NSString stringWithUTF8String:url]];
 }
-static void cb_notify(void *ctx, const char *summary, const char *body) {
-    [(PortholeAppDelegate *)ctx notifySummary:(summary ? [NSString stringWithUTF8String:summary] : @"")
-                                  body:(body ? [NSString stringWithUTF8String:body] : @"")];
+static void cb_notify(void *ctx, uint32_t nid, uint32_t replaces, int hasDefault, const char *summary, const char *body, const char *token, const char *target) {
+    [(PortholeAppDelegate *)ctx notifyID:nid replaces:replaces
+                               summary:(summary ? [NSString stringWithUTF8String:summary] : @"")
+                                  body:(body ? [NSString stringWithUTF8String:body] : @"") defaultAction:hasDefault
+                            replyToken:token ? [NSString stringWithUTF8String:token] : nil
+                      navigationTarget:target ? [NSString stringWithUTF8String:target] : nil];
+}
+static void cb_notify_reply_result(void *ctx, uint32_t nid, const char *token, const char *status) {
+    [[(PortholeAppDelegate *)ctx notificationBridge] replyResultID:nid
+        token:token ? [NSString stringWithUTF8String:token] : nil
+        status:status ? [NSString stringWithUTF8String:status] : nil];
+}
+static void cb_notification_navigation_available(void *ctx, int available) {
+    [[(PortholeAppDelegate *)ctx navigationBridge] serverAvailable:available];
+}
+static void cb_notification_navigation_result(void *ctx, const char *request, const char *status) {
+    [[(PortholeAppDelegate *)ctx navigationBridge]
+        resultRequest:request ? [NSString stringWithUTF8String:request] : nil
+               status:status ? [NSString stringWithUTF8String:status] : nil];
+}
+static void cb_notify_close(void *ctx, uint32_t nid) {
+    [(PortholeAppDelegate *)ctx closeNotificationID:nid];
 }
 static void cb_open_file(void *ctx, const char *filename, const char *mimetype,
                          const void *data, size_t len) {
@@ -186,6 +218,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
+    PortholeLaunchArgs *la = PortholeParseLaunchArgs([[NSProcessInfo processInfo] arguments]);
+    _preparing = la.prepare;
     // A Login Item launch doesn't come forward on its own (PortholeNewWindowFor).
     _launchedAtLogin = PortholeLaunchedAsLoginItem([[NSAppleEventManager sharedAppleEventManager] currentAppleEvent]);
     _windows = [[NSMutableDictionary alloc] init];
@@ -194,12 +228,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [[NSDistributedNotificationCenter defaultCenter] addObserver:self
         selector:@selector(menuBarAppearanceChanged:) name:@"AppleInterfaceThemeChangedNotification" object:nil];
     _titles = [[NSMutableDictionary alloc] init];
+    PortholeNotifications *bridge = [self notificationBridge];
+    if (la.navigationTarget) [self notifications:bridge resumeTarget:la.navigationTarget request:la.navigationRequest];
+    id launchNote = n.userInfo[NSApplicationLaunchUserNotificationKey];
+    if ([launchNote isKindOfClass:[NSUserNotification class]]) [bridge handleLaunchNotification:launchNote];
     [NSApp setMainMenu:[self buildMainMenu]];   // real App/Edit/Window menus
     [self setUpMenuBridge];
     // Started with --launch: run the app's launcher until it says which socket to connect. Its window
     // shows for real work, a question or an error; a routine launch shows nothing (main() held it while the Dock bounced).
     // Otherwise connect straight away: a socket path argument > PORTHOLE_SOCKET > a temp default.
-    PortholeLaunchArgs *la = PortholeParseLaunchArgs([[NSProcessInfo processInfo] arguments]);
     if (la.launcherPath) {
         // main() already ran and held a routine launch (the Dock bounced meanwhile); a prepare starts here.
         if (!_launch) _launch = [[PortholeLaunchSession alloc] initWithLauncher:la.launcherPath arguments:la.launcherArgs];
@@ -281,7 +318,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // -- as its own process, once this one has quit: the install that runs this one waits for it.
 - (void)launchSessionPrepared:(PortholeLaunchSession *)s {
     (void)s;
-    if (_openAfterPrepare) PortholeRunDetached(PortholeRestartCommand(getpid(), [[NSBundle mainBundle] bundlePath]));
+    if (_openAfterPrepare) PortholeRunDetached([self restartCommand]);
     [_launchWindow close];
     [NSApp terminate:nil];
 }
@@ -324,6 +361,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.clipboard_wants_text = cb_clipboard_wants_text;
     cb.open_url = cb_open_url;
     cb.notify = cb_notify;
+    cb.notify_close = cb_notify_close;
+    cb.notify_reply_result = cb_notify_reply_result;
+    cb.notification_navigation_available = cb_notification_navigation_available;
+    cb.notification_navigation_result = cb_notification_navigation_result;
     cb.open_file = cb_open_file;
     cb.print_file = cb_print_file;
     cb.set_cursor = cb_set_cursor;
@@ -336,6 +377,18 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     _audio = [[PortholeAudioPlayer alloc] init];
     _session = rds_xpra_create([socketPath UTF8String], &cb);
     rds_start(_session);
+
+    NSDictionary *badgeEnv = [[NSProcessInfo processInfo] environment];
+    NSString *badgeOverride = badgeEnv[@"PORTHOLE_BADGES"];
+    BOOL badges = badgeOverride ? [badgeOverride boolValue] :
+        [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"PortholeBadges"] boolValue];
+    if (badges) {
+        NSString *command = badgeEnv[@"PORTHOLE_BADGE_COMMAND"] ?:
+            @"/Applications/Porthole.app/Contents/Resources/engine/bin/porthole-badge-watch";
+        _badgeMonitor = [[PortholeBadgeMonitor alloc] initWithCommand:command arguments:@[PortholeAppSlug()]];
+        _badgeMonitor.delegate = self;
+        [_badgeMonitor start];
+    }
 
     // The shell owns the local clipboard; poll it so a user copy on this machine
     // propagates to the remote (rds_clipboard_changed).
@@ -538,11 +591,99 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 }
 
 // ---- notification (remote app notification -> Notification Center) ----
-- (void)notifySummary:(NSString *)summary body:(NSString *)body {
-    NSUserNotification *n = [[[NSUserNotification alloc] init] autorelease];
-    n.title = summary.length ? summary : [[NSProcessInfo processInfo] processName];
-    n.informativeText = body;
-    [[NSUserNotificationCenter defaultUserNotificationCenter] deliverNotification:n];
+- (PortholeNotifications *)notificationBridge {
+    if (!_notifications) {
+        _notifications = [[PortholeNotifications alloc] initWithCenter:[NSUserNotificationCenter defaultUserNotificationCenter]];
+        _notifications.delegate = self;
+    }
+    return _notifications;
+}
+- (NSArray *)restartCommand {
+    NSArray *navigation = PortholeNavigationRestartCommand(getpid(), [[NSBundle mainBundle] bundlePath],
+        _notificationNavigation.request, _notificationNavigation.target);
+    return navigation ?: PortholeRestartCommand(getpid(), [[NSBundle mainBundle] bundlePath]);
+}
+- (PortholeNotificationNavigation *)navigationBridge {
+    if (!_notificationNavigation) {
+        _notificationNavigation = [[PortholeNotificationNavigation alloc] init];
+        _notificationNavigation.delegate = self;
+    }
+    return _notificationNavigation;
+}
+- (void)notifications:(PortholeNotifications *)notes resumeTarget:(NSString *)target request:(NSString *)request {
+    (void)notes;
+    if (_preparing) _openAfterPrepare = YES;
+    [[self navigationBridge] resumeTarget:target request:request];
+}
+- (void)notificationNavigation:(PortholeNotificationNavigation *)navigation sendRequest:(NSString *)request target:(NSString *)target {
+    if (_session && !_sessionEnded) rds_notification_navigate(_session, [request UTF8String], [target UTF8String]);
+    else [navigation resultRequest:request status:@"unavailable"];
+}
+- (void)notificationNavigationDidOpen:(PortholeNotificationNavigation *)navigation {
+    (void)navigation;
+    _launchedAtLogin = NO;
+    [NSApp activateIgnoringOtherApps:YES];
+    // Signal resolved and opened the saved target. A client-side hidden main
+    // window still needs to be exposed; a tray toggle could hide it again.
+    if (_mainWid && _windows[@(_mainWid)]) [_windows[@(_mainWid)] showFront];
+}
+- (void)notificationNavigationOpenApp:(PortholeNotificationNavigation *)navigation {
+    (void)navigation;
+    [self notifications:_notifications activatedID:0 hasDefaultAction:NO];
+}
+- (void)notifyID:(uint32_t)nid replaces:(uint32_t)replaces summary:(NSString *)summary body:(NSString *)body defaultAction:(BOOL)hasDefault replyToken:(NSString *)token navigationTarget:(NSString *)target {
+    [[self notificationBridge] showID:nid replaces:replaces summary:summary body:body defaultAction:hasDefault replyToken:token navigationTarget:target];
+}
+- (void)closeNotificationID:(uint32_t)nid { [_notifications closeID:nid]; }
+
+- (void)notifications:(PortholeNotifications *)notes activatedID:(uint32_t)nid hasDefaultAction:(BOOL)hasDefault {
+    (void)notes;
+    if (!hasDefault) {
+        if (_preparing) { _openAfterPrepare = YES; return; }
+        _launchedAtLogin = NO;
+        if (_session && _appShownSomething) [self menuOpenMain:nil];
+        else [NSApp activateIgnoringOtherApps:YES]; // ordinary startup will show its first window
+        return;
+    }
+    // Focus can make the app close this notification. Send its action first.
+    rds_notification_action(_session, nid, "default");
+    [NSApp activateIgnoringOtherApps:YES];
+    if (_mainWid && _windows[@(_mainWid)]) [_windows[@(_mainWid)] showFront];
+    // The action itself reopens a hidden remote window; a tray toggle could hide it again.
+}
+
+- (void)notifications:(PortholeNotifications *)notes repliedID:(uint32_t)nid token:(NSString *)token text:(NSString *)text {
+    if (_session) rds_notification_reply(_session, nid, [token UTF8String], [text UTF8String]);
+    else [notes replyResultID:nid token:token status:@"unknown"];
+}
+
+- (void)notifications:(PortholeNotifications *)notes recoverReplyText:(NSString *)text status:(NSString *)status {
+    (void)notes;
+    if (!_replyRecoveryWindows) _replyRecoveryWindows = [[NSMutableSet alloc] init];
+    PortholeReplyRecovery *recovery = [[[PortholeReplyRecovery alloc] initWithText:text status:status] autorelease];
+    recovery.delegate = self;
+    [_replyRecoveryWindows addObject:recovery];
+    [recovery showWindow:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+}
+- (void)replyRecoveryOpenApp:(PortholeReplyRecovery *)recovery {
+    (void)recovery;
+    if (_sessionEnded) {
+        // The old connection and numeric IDs are unusable. A user-requested new
+        // instance runs this bundle's normal launcher and establishes a session.
+        [[NSWorkspace sharedWorkspace] launchApplicationAtURL:[[NSBundle mainBundle] bundleURL]
+            options:NSWorkspaceLaunchNewInstance configuration:@{} error:NULL];
+    } else [self notifications:_notifications activatedID:0 hasDefaultAction:NO];
+}
+- (void)replyRecoveryClosed:(PortholeReplyRecovery *)recovery {
+    recovery.delegate = nil;
+    [_replyRecoveryWindows removeObject:recovery];
+    if (_sessionEnded && !_replyRecoveryWindows.count) [NSApp terminate:nil];
+}
+
+- (void)notifications:(PortholeNotifications *)notes dismissedID:(uint32_t)nid {
+    (void)notes;
+    if (_session) rds_notification_close(_session, nid, 2);
 }
 
 // ---- open-file (remote download/attachment -> local open) ----
@@ -716,7 +857,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // the newer image the install built.
 - (void)menuRestartToUpdate:(id)s {
     (void)s;
-    PortholeRunDetached(PortholeRestartCommand(getpid(), [[NSBundle mainBundle] bundlePath]));
+    PortholeRunDetached([self restartCommand]);
     [NSApp terminate:nil];
 }
 
@@ -951,14 +1092,20 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 }
 // Dock icon while a window is shown; none while we sit menu-bar-only (a tray is keeping us
 // alive with no window). Regaining Regular needs a re-activate for the icon to attach.
+- (void)badgeMonitor:(PortholeBadgeMonitor *)monitor countChanged:(NSNumber *)count {
+    (void)monitor;
+    [count retain]; [_badgeCount release]; _badgeCount = count;
+    [[NSApp dockTile] setBadgeLabel:PortholeDockBadgeLabel(count)];
+    [self syncDockPresence];
+}
 - (void)syncDockPresence {
     NSApplicationActivationPolicy want =
-        PortholeWantsDockIcon([self hasVisibleAppWindow], _trays.count)
+        PortholeWantsDockIcon([self hasVisibleAppWindow], _trays.count, [_badgeCount longLongValue] > 0)
             ? NSApplicationActivationPolicyRegular
             : NSApplicationActivationPolicyAccessory;
     if ([NSApp activationPolicy] == want) return;
     [NSApp setActivationPolicy:want];
-    if (want == NSApplicationActivationPolicyRegular) [NSApp activateIgnoringOtherApps:YES];
+    if (want == NSApplicationActivationPolicyRegular && [self hasVisibleAppWindow]) [NSApp activateIgnoringOtherApps:YES];
 }
 // Window notifications fire mid-transition (a closing window still reports visible), so
 // re-evaluate on the next runloop turn.
@@ -973,23 +1120,42 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // socket bridge dropped). There's no reconnect, so terminate cleanly rather than
 // linger as a menu-bar zombie around a dead session -- a fresh `op gui` reconnects.
 - (void)sessionDisconnected {
-    [_hostScreenState stop];
+    if (_sessionEnded) return;
+    _sessionEnded = YES;
+    [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop];
     NSLog(@"Porthole: session disconnected; terminating");
     // Signal the launcher's watcher that this exit is a lost backend, not a user Quit.
-    if (_lostMarker)
-        [[NSData data] writeToFile:_lostMarker atomically:YES];
-    [NSApp terminate:nil];
+    if (_notificationNavigation.target) {
+        // A consumed alert's target must survive the fresh process. Suppress the
+        // plain watcher relaunch so exactly one restart carries the latest intent.
+        PortholeRunDetached([self restartCommand]);
+    } else if (_lostMarker) [[NSData data] writeToFile:_lostMarker atomically:YES];
+    [_notificationNavigation stop];
+    if (!_replyRecoveryWindows.count) [NSApp terminate:nil];
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application {
+    (void)application;
+    [_notifications recoverPendingReplies];
+    // Closing a recovery window is the user's explicit decision to release its
+    // copyable text. Quit must not bypass that while a reply is unconfirmed.
+    return _replyRecoveryWindows.count ? NSTerminateCancel : NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification; [_hostScreenState stop];
+    (void)notification; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
 }
 - (void)dealloc {
     [_hostScreenState stop]; [_hostScreenState release];
+    [_notifications stop];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     [_trayArt release];
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [_audio release];
+    for (PortholeReplyRecovery *recovery in _replyRecoveryWindows) recovery.delegate = nil;
+    [_replyRecoveryWindows release];
+    [_notifications release];
+    [_notificationNavigation stop]; [_notificationNavigation release];
+    [_badgeMonitor stop]; [_badgeMonitor release]; [_badgeCount release];
     if (_hotKeyRef) UnregisterEventHotKey(_hotKeyRef);
     if (_lockHotKeyRef) UnregisterEventHotKey(_lockHotKeyRef);
     [_pbTimer invalidate];

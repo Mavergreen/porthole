@@ -42,6 +42,10 @@ cp "$ROOT/base/porthole-standin.c"  "$CTX/porthole-standin.c"
 cp "$ROOT/base/porthole-standin-at.c" "$CTX/porthole-standin-at.c"
 cp "$ROOT/base/porthole-standin-ctl" "$CTX/porthole-standin-ctl"
 cp "$ROOT/base/porthole-x-screen-state" "$CTX/porthole-x-screen-state"
+cp "$ROOT/base/porthole-desktop-state" "$CTX/porthole-desktop-state"
+cp "$ROOT/base/porthole-notification-replies.py" "$CTX/porthole-notification-replies.py"
+cp "$ROOT/base/porthole-notification-broker" "$CTX/porthole-notification-broker"
+
 
 TAGS=""
 for t in "$@"; do TAGS="$TAGS -t $t"; done
@@ -64,6 +68,26 @@ tar -C "$ROOT" -cf - tests/base/test_screen_state.py tests/base/screen_state_xvf
     mkdir -p /tmp/porthole-screen-test
     tar -xf - -C /tmp/porthole-screen-test
     exec sh /tmp/porthole-screen-test/tests/base/screen_state_xvfb_test.sh'
+
+# The badge service runs on an isolated session bus; prove startup snapshots,
+# live updates and watcher EOF against the installed helper in the built image.
+tar -C "$ROOT" -cf - tests/base/test_desktop_state.py |
+  docker run --rm -i -e PORTHOLE_DESKTOP_STATE_HELPER=/usr/local/bin/porthole-desktop-state \
+    -e PORTHOLE_TEST_DBUS=1 "$1" sh -c '
+      mkdir -p /tmp/porthole-desktop-test
+      tar -xf - -C /tmp/porthole-desktop-test
+      exec dbus-run-session -- python3 /tmp/porthole-desktop-test/tests/base/test_desktop_state.py'
+
+# Exercise the installed reply extension and app broker against real Xpra/D-Bus.
+tar -C "$ROOT" -cf - tests/base/test_notification_replies.py tests/base/test_notification_broker.py |
+  docker run --rm -i -e PORTHOLE_REPLY_MODULE=/usr/local/lib/porthole-notification-replies.py \
+    -e PORTHOLE_REPLY_BROKER=/usr/local/bin/porthole-notification-broker \
+    -e PORTHOLE_TEST_REPLY_DBUS=1 "$1" sh -c '
+      mkdir -p /tmp/porthole-reply-test
+      tar -xf - -C /tmp/porthole-reply-test
+      cd /tmp/porthole-reply-test
+      dbus-run-session -- python3 tests/base/test_notification_replies.py -v &&
+      python3 tests/base/test_notification_broker.py -v'
 
 # Prove the bridges' relay, in the image: binary bytes (a NUL, a 0xff) through a real Unix socket and
 # back, and the relay EXITING (status 0, not timeout's 124) once the far side closes -- the server

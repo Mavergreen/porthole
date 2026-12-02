@@ -5,7 +5,7 @@ NSString *PortholeTitleFromMetadata(id metadata);
 int PortholeOnePasswordLockState(NSArray *titles);   // 1 locked, 0 unlocked, -1 unknown
 NSString *PortholeTrackedTitle(BOOL overrideRedirect, NSString *title);   // nil: not a window we track
 BOOL PortholeLockItemEnabled(NSArray *titles);                            // Lock grays out while locked
-BOOL PortholeWantsDockIcon(BOOL visibleAppWindow, NSUInteger trayCount);  // no tray to click -> keep the Dock
+BOOL PortholeWantsDockIcon(BOOL visibleAppWindow, NSUInteger trayCount, BOOL unread);  // no tray to click -> keep the Dock
 BOOL PortholeCloseTellsApp(BOOL isMainWindow, BOOL overrideRedirect);       // a Mac close closes it in the app
 BOOL PortholeQuitsWhenWindowsClose(BOOL appHasShownSomething, NSUInteger trayCount);  // not while still starting
 // What the viewer does when the app maps a window. A Mac app comes forward when the user launches

@@ -4,8 +4,8 @@
 
 // Streaming MP3 player: AudioFileStream parses the incoming MP3 bytes into audio
 // packets; we pack those into a small pool of AudioQueue buffers and enqueue them for
-// playback. A mutex/condition recycles buffers between the feeding thread (playChunk)
-// and the AudioQueue's callback thread. Standard AudioFileStream+AudioQueue pattern.
+// playback. A mutex recycles buffers between the main-thread feed (playChunk)
+// and AudioQueue callbacks. A full pool drops incoming packets; it never waits on UI.
 #define NUM_BUFFERS 12
 #define BUFFER_SIZE 16384
 #define MAX_PACKET_DESCS 512
@@ -28,13 +28,13 @@ static inline BOOL PortholeAudioVerbose(void) { static int v = -1; if (v < 0) v 
     BOOL _started;
     BOOL _tornDown;
     pthread_mutex_t _mx;
-    pthread_cond_t _cond;
+    BOOL _poolFull;
 }
 
 - (instancetype)init {
     if ((self = [super init])) {
         pthread_mutex_init(&_mx, NULL);
-        pthread_cond_init(&_cond, NULL);
+        _fill = -1;
         [self openStream];
     }
     return self;
@@ -87,7 +87,7 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
 - (void)recycle:(AudioQueueBufferRef)buf {
     pthread_mutex_lock(&_mx);
     for (int i = 0; i < NUM_BUFFERS; i++) {
-        if (_buffers[i] == buf) { _inuse[i] = NO; pthread_cond_signal(&_cond); break; }
+        if (_buffers[i] == buf) { _inuse[i] = NO; break; }
     }
     pthread_mutex_unlock(&_mx);
 }
@@ -97,6 +97,24 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
 - (void)playChunk:(NSData *)mp3 {
     if (!_stream || _tornDown || mp3.length == 0) return;
     AudioFileStreamParseBytes(_stream, (UInt32)mp3.length, mp3.bytes, 0);
+    // A short sound may never fill a 16KB buffer, and a live stream may go
+    // quiet without sending another chunk. Submit every complete parsed packet
+    // now; AudioFileStream retains any incomplete encoded frame for next time.
+    [self enqueueFillBuffer];
+}
+
+// Main-thread producer only; the callback merely returns buffers to this pool.
+- (BOOL)acquireFillBuffer {
+    if (_fill >= 0) return YES;
+    pthread_mutex_lock(&_mx);
+    for (int i = 0; i < NUM_BUFFERS; i++) {
+        if (!_inuse[i]) { _fill = i; break; }
+    }
+    pthread_mutex_unlock(&_mx);
+    if (_fill >= 0) { _poolFull = NO; return YES; }
+    if (!_poolFull) NSLog(@"[AUDIO] playback queue full; dropping audio to keep the app responsive");
+    _poolFull = YES;
+    return NO;
 }
 
 - (void)gotPackets:(UInt32)npackets bytes:(UInt32)nbytes data:(const void *)data
@@ -105,11 +123,14 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     for (UInt32 i = 0; i < npackets; i++) {
         SInt64 off = descs[i].mStartOffset;
         UInt32 plen = descs[i].mDataByteSize;
+        if (plen > BUFFER_SIZE) continue;
+        if (![self acquireFillBuffer]) return;
         // If this packet won't fit in the current fill buffer (or the desc table is
         // full), ship the current buffer and grab a fresh one.
-        if (_bytesFilled + plen > BUFFER_SIZE || _packetsFilled >= MAX_PACKET_DESCS)
+        if (_bytesFilled + plen > BUFFER_SIZE || _packetsFilled >= MAX_PACKET_DESCS) {
             [self enqueueFillBuffer];
-        if (plen > BUFFER_SIZE) continue;   // a single packet bigger than a buffer: skip
+            if (![self acquireFillBuffer]) return;
+        }
         AudioQueueBufferRef b = _buffers[_fill];
         memcpy((uint8_t *)b->mAudioData + _bytesFilled, (const uint8_t *)data + off, plen);
         _descs[_packetsFilled] = descs[i];
@@ -120,23 +141,28 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
 }
 
 - (void)enqueueFillBuffer {
-    if (!_queue || _bytesFilled == 0) return;
-    AudioQueueBufferRef b = _buffers[_fill];
+    if (!_queue || _fill < 0 || _bytesFilled == 0) return;
+    int submittedIndex = _fill;
+    AudioQueueBufferRef b = _buffers[submittedIndex];
     b->mAudioDataByteSize = (UInt32)_bytesFilled;
-    PortholeAudioErr(AudioQueueEnqueueBuffer(_queue, b, _packetsFilled, _descs), "EnqueueBuffer");
-
-    if (!_started) {
-        PortholeAudioErr(AudioQueueStart(_queue, NULL), "AudioQueueStart");
-        _started = YES;
-        if (PortholeAudioVerbose()) NSLog(@"[AUDIO] playback started");
-    }
-    // Advance to the next free buffer, waiting if all are in flight.
+    // Mark BEFORE enqueue/start: Core Audio can complete a buffer before either
+    // call returns. Marking afterward loses that completion and strands the slot.
     pthread_mutex_lock(&_mx);
-    _inuse[_fill] = YES;
-    int next = (_fill + 1) % NUM_BUFFERS;
-    while (_inuse[next] && !_tornDown) pthread_cond_wait(&_cond, &_mx);
-    _fill = next;
+    _inuse[submittedIndex] = YES;
     pthread_mutex_unlock(&_mx);
+    OSStatus status = AudioQueueEnqueueBuffer(_queue, b, _packetsFilled, _descs);
+    PortholeAudioErr(status, "EnqueueBuffer");
+    if (status != noErr) {
+        pthread_mutex_lock(&_mx);
+        _inuse[submittedIndex] = NO;
+        pthread_mutex_unlock(&_mx);
+    } else if (!_started) {
+        status = AudioQueueStart(_queue, NULL);
+        PortholeAudioErr(status, "AudioQueueStart");
+        _started = status == noErr;
+        if (_started && PortholeAudioVerbose()) NSLog(@"[AUDIO] playback started");
+    }
+    _fill = -1;
     _bytesFilled = 0;
     _packetsFilled = 0;
 }
@@ -145,12 +171,11 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     // Stop playback and re-open a fresh parser so the next stream starts clean.
     pthread_mutex_lock(&_mx);
     _tornDown = YES;
-    pthread_cond_broadcast(&_cond);   // wake any wait in enqueueFillBuffer
     pthread_mutex_unlock(&_mx);
     if (_queue) { AudioQueueStop(_queue, true); AudioQueueDispose(_queue, true); _queue = NULL; }
     if (_stream) { AudioFileStreamClose(_stream); _stream = NULL; }
     for (int i = 0; i < NUM_BUFFERS; i++) { _buffers[i] = NULL; _inuse[i] = NO; }
-    _fill = 0; _bytesFilled = 0; _packetsFilled = 0; _started = NO; _tornDown = NO;
+    _fill = -1; _poolFull = NO; _bytesFilled = 0; _packetsFilled = 0; _started = NO; _tornDown = NO;
     [self openStream];
 }
 
@@ -158,7 +183,6 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     if (_queue) AudioQueueDispose(_queue, true);
     if (_stream) AudioFileStreamClose(_stream);
     pthread_mutex_destroy(&_mx);
-    pthread_cond_destroy(&_cond);
     [super dealloc];
 }
 @end

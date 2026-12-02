@@ -2,7 +2,8 @@
 # platform: host-agnostic
 # xpra --start-child: set up a passwordless gnome-keyring (Signal stores its DB
 # encryption key via libsecret/safeStorage, same pattern as 1Password's 2FA token)
-# BEFORE launching Signal. Must run inside dbus-run-session (the entrypoint does that).
+# BEFORE launching Signal. Inherit Xpra's session bus from the entrypoint so the app
+# can reach both org.freedesktop.Notifications and org.freedesktop.secrets.
 set -u
 : "${HOME:=@HOME@}"
 export HOME
@@ -20,6 +21,26 @@ if [ ! -e "$KR/default" ]; then
 fi
 eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"
 
+#@IF BADGES
+# Capture LauncherEntry updates on the app's inherited session bus before the
+# app can publish its first badge. The private bus file also lets a late viewer
+# find this same service without starting a new D-Bus session.
+_badge_ready="${XDG_RUNTIME_DIR:-/run/user/1000}/porthole-desktop-state.bus"
+rm -f "$_badge_ready"
+python3 /usr/local/bin/porthole-desktop-state serve >/tmp/porthole-desktop-state.log 2>&1 &
+_badge_pid=$!
+_badge_tries=0
+while [ ! -s "$_badge_ready" ] && kill -0 "$_badge_pid" 2>/dev/null && [ "$_badge_tries" -lt 100 ]; do
+  sleep 0.05
+  _badge_tries=$((_badge_tries + 1))
+done
+if [ ! -s "$_badge_ready" ] || ! kill -0 "$_badge_pid" 2>/dev/null; then
+  echo 'porthole: badge service did not become ready; update Porthole and rebuild the app image' >&2
+  cat /tmp/porthole-desktop-state.log >&2
+  kill "$_badge_pid" 2>/dev/null || true
+  exit 1
+fi
+#@ENDIF
 #@IF DARK_THEME
 # Dark UI. App popups -- native GTK context menus AND Chromium dropdowns (via
 # Electron's nativeTheme, which on Linux follows the GTK dark preference) -- do NOT
@@ -30,6 +51,7 @@ export GTK_THEME="${OP_GTK_THEME:-Adwaita:dark}"
 mkdir -p "$HOME/.config/gtk-3.0"
 printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > "$HOME/.config/gtk-3.0/settings.ini"
 #@ENDIF
+
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
 # usually need none. Set them per-app via APP_FLAGS.)

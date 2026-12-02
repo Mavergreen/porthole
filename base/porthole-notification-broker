@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Generic app-side notification/reply bridge: newline JSON on stdin/stdout.
+
+The exported reply object uses the very same unique D-Bus connection as Notify.
+No application send logic lives here. An accepted result comes only from the app.
+"""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import sys
+import time
+
+
+def _load_contract():
+    path = Path(__file__).with_name('porthole-notification-replies.py')
+    if not path.is_file():
+        path = Path('/usr/local/lib/porthole-notification-replies.py')
+    spec = importlib.util.spec_from_file_location('porthole_notification_reply_contract', path)
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+contract = _load_contract()
+CAPABILITY = contract.CAPABILITY
+CAPNAV = contract.CAPNAV
+NOTIFICATIONS = 'org.freedesktop.Notifications'
+NOTIFICATION_PATH = '/org/freedesktop/Notifications'
+MAX_LINE_BYTES = 1024 * 1024
+
+
+class Broker:
+    def __init__(self, emit, notify, close, schedule, cancel, navigation_schedule=None, clock=time.time):
+        self.emit, self.notify, self.close = emit, notify, close
+        self.schedule, self.cancel = schedule, cancel
+        self.notes = {}
+        self.used = set()
+        self.pending = {}
+        self.stopped = False
+        self.navigation = {}
+        self.navigation_schedule = navigation_schedule or (lambda milliseconds, callback: schedule(callback))
+        self.clock = clock
+
+    def error(self, code, token=None):
+        message = {'op': 'error', 'code': code}
+        if contract.valid_token(token):
+            message['token'] = token
+        self.emit(message)
+
+    def command(self, message):
+        if self.stopped or not isinstance(message, dict):
+            return
+        operation = message.get('op')
+        token = message.get('token')
+        if operation == 'navigation-result':
+            request = message.get('request')
+            if isinstance(request, str):
+                status = message.get('status')
+                self.finish_navigation(request, status if status in contract.NAVIGATION_STATUSES or status == 'not-ready' else 'unknown')
+        elif operation == 'result':
+            request = message.get('request')
+            if isinstance(request, str) and request in self.pending:
+                status = message.get('status')
+                self.finish(request, status if status in ('accepted', 'rejected', 'unknown') else 'unknown')
+        elif operation == 'show':
+            title, body, reply = message.get('title'), message.get('body'), message.get('reply')
+            target = message.get('navigationTarget')
+            if 'navigationTarget' in message and not contract.valid_target(target):
+                self.error('invalid-show', token)
+                return
+            if not contract.valid_token(token) or token in self.used or not isinstance(title, str) or not isinstance(body, str) or type(reply) is not bool:
+                self.error('invalid-show', token)
+                return
+            try:
+                if '\0' in title or '\0' in body or len(title.encode('utf-8')) + len(body.encode('utf-8')) > 262144:
+                    raise ValueError()
+            except (UnicodeError, ValueError):
+                self.error('invalid-show', token)
+                return
+            self.used.add(token)
+            record = {'id': None, 'eligible': reply, 'closing': False}
+            self.notes[token] = record
+            actions = ['default', 'Open'] + (['inline-reply', 'Reply'] if reply else [])
+            hints = {contract.TOKEN_HINT: token} if reply else {}
+            if target is not None:
+                hints[contract.NAVIGATION_HINT] = target
+
+            def shown(nid):
+                record['id'] = int(nid)
+                if self.stopped or record['closing']:
+                    self.close(int(nid))
+                if not self.stopped:
+                    self.emit({'op': 'shown', 'token': token, 'id': int(nid)})
+
+            def failed(unused):
+                self.notes.pop(token, None)
+                self.error('notification-failed', token)
+
+            try:
+                self.notify(title, body, actions, hints, shown, failed)
+            except Exception:
+                failed(None)
+        elif operation == 'close' and contract.valid_token(token):
+            record = self.notes.get(token)
+            if record and not record['closing']:
+                record['eligible'], record['closing'] = False, True
+                if record['id'] is not None:
+                    self.close(record['id'])
+
+    def submit(self, token, text, callback):
+        record = self.notes.get(token) if contract.valid_token(token) else None
+        if self.stopped or not record or not record['eligible'] or record['closing'] or record['id'] is None or not contract.valid_text(text):
+            callback('rejected')
+            return
+        record['eligible'] = False  # consume before any app callback or I/O
+        request = secrets.token_hex(16)
+        self.pending[request] = {'callback': callback, 'timer': None}
+        self.pending[request]['timer'] = self.schedule(lambda: self.finish(request, 'unknown', timed_out=True))
+        self.emit({'op': 'reply', 'token': token, 'text': text, 'request': request})
+
+    def finish(self, request, status, timed_out=False):
+        pending = self.pending.pop(request, None)
+        if pending:
+            if pending['timer'] is not None and not timed_out:
+                self.cancel(pending['timer'])
+            pending['callback'](status)
+        return False
+
+    def action(self, nid, action):
+        if action != 'default':
+            return
+        for token, record in self.notes.items():
+            if record['id'] == int(nid) and not record['closing']:
+                record['eligible'], record['closing'] = False, True
+                self.emit({'op': 'action', 'token': token})
+                break
+
+    def notification_closed(self, nid):
+        for token, record in tuple(self.notes.items()):
+            if record['id'] == int(nid):
+                self.notes.pop(token)
+                self.emit({'op': 'closed', 'token': token})
+                break
+
+    def navigate(self, request, target, deadline_ms, callback):
+        if self.stopped:
+            callback('unavailable')
+            return
+        if not contract.valid_token(request) or not contract.valid_target(target) or type(deadline_ms) is not int or not 0 <= deadline_ms <= 2**63-1:
+            callback('unsupported')
+            return
+        record = self.navigation.get(request)
+        if record:
+            if record['target'] != target:
+                callback('unsupported')
+                return
+            if record['status'] is not None:
+                callback(record['status'])
+                return
+            if record['pending']:
+                record['callbacks'].append(callback)
+                return
+        else:
+            record = dict(target=target, status=None, pending=False, callbacks=[], timer=None, deadline=min(deadline_ms, int(self.clock() * 1000) + 30000))
+            self.navigation[request] = record
+        record['deadline'] = min(record['deadline'], deadline_ms)
+        remaining = record['deadline'] - int(self.clock() * 1000)
+        if remaining <= 0:
+            record['status'] = 'unavailable'
+            callback('unavailable')
+            return
+        record['pending'] = True
+        record['callbacks'].append(callback)
+        record['timer'] = self.navigation_schedule(remaining, lambda: self.finish_navigation(request, 'unavailable', timed_out=True))
+        self.emit({'op': 'navigate', 'request': request, 'target': target, 'deadline': record['deadline']})
+
+    def finish_navigation(self, request, status, timed_out=False):
+        record = self.navigation.get(request)
+        if not record or not record['pending']:
+            return False
+        record['pending'] = False
+        if int(self.clock() * 1000) >= record['deadline']:
+            status = 'unavailable'
+        if record['timer'] is not None and not timed_out:
+            self.cancel(record['timer'])
+        record['timer'] = None
+        record['status'] = None if status == 'not-ready' else status
+        callbacks, record['callbacks'] = record['callbacks'], []
+        for callback in callbacks:
+            callback(status)
+        return False
+
+    def shutdown(self):
+        if self.stopped:
+            return
+        self.stopped = True
+        for request in tuple(self.navigation):
+            self.finish_navigation(request, 'unavailable')
+        for request in tuple(self.pending):
+            self.finish(request, 'unknown')
+        for record in self.notes.values():
+            record['eligible'] = False
+            if record['id'] is not None:
+                self.close(record['id'])
+
+
+def run(probe=False):
+    import dbus
+    import dbus.service
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus(private=True)
+    proxy = bus.get_object(NOTIFICATIONS, NOTIFICATION_PATH)
+    notifications = dbus.Interface(proxy, NOTIFICATIONS)
+    caps = notifications.GetCapabilities(timeout=5)
+    if CAPABILITY not in caps:
+        raise RuntimeError('notification server does not support quick reply')
+    if probe:
+        print(json.dumps({'op': 'ready', 'capabilities': [CAPABILITY, CAPNAV]}, separators=(',', ':')), flush=True)
+        bus.close()
+        return 0
+    server_owner = str(bus.get_name_owner(NOTIFICATIONS))
+    loop = GLib.MainLoop()
+
+    def emit(message):
+        print(json.dumps(message, ensure_ascii=True, separators=(',', ':')), flush=True)
+
+    def notify(title, body, actions, hints, shown, failed):
+        notifications.Notify('Porthole', dbus.UInt32(0), '', title, body, actions, hints,
+                             dbus.Int32(-1), reply_handler=shown, error_handler=failed, timeout=5)
+
+    def close(nid):
+        notifications.CloseNotification(dbus.UInt32(nid), reply_handler=lambda: None,
+            error_handler=lambda unused: None, timeout=5)
+
+    broker = Broker(emit, notify, close,
+        lambda callback: GLib.timeout_add_seconds(120, callback), GLib.source_remove,
+        lambda milliseconds, callback: GLib.timeout_add(milliseconds, callback))
+
+    class ReplyService(dbus.service.Object):
+        @dbus.service.method(contract.REPLY_INTERFACE, in_signature='ss', out_signature='s',
+                             async_callbacks=('return_callback', 'error_callback'), sender_keyword='sender')
+        def SubmitReply(self, token, text, return_callback, error_callback, sender=None):
+            if str(sender) != server_owner:
+                return_callback('rejected')
+                return
+            broker.submit(str(token), str(text), return_callback)
+
+        @dbus.service.method(contract.REPLY_INTERFACE, in_signature='', out_signature='as')
+        def GetCapabilities(self):
+            return [CAPABILITY]
+
+    class NavigationService(dbus.service.Object):
+        @dbus.service.method(contract.NAVIGATION_INTERFACE, in_signature='ssx', out_signature='s',
+                             async_callbacks=('return_callback', 'error_callback'), sender_keyword='sender')
+        def OpenTarget(self, request, target, deadline_ms, return_callback, error_callback, sender=None):
+            if str(sender) != server_owner:
+                return_callback('unsupported')
+                return
+            broker.navigate(str(request), str(target), int(deadline_ms), return_callback)
+
+        @dbus.service.method(contract.NAVIGATION_INTERFACE, in_signature='', out_signature='as')
+        def GetCapabilities(self):
+            return [CAPNAV]
+
+    navigation_owner = bus.request_name(contract.NAVIGATION_INTERFACE, dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
+    if navigation_owner not in (dbus.bus.REQUEST_NAME_REPLY_PRIMARY_OWNER, dbus.bus.REQUEST_NAME_REPLY_ALREADY_OWNER):
+        raise RuntimeError('navigation broker already registered')
+    navigation_service = NavigationService(bus, contract.NAVIGATION_PATH)
+    service = ReplyService(bus, contract.REPLY_PATH)
+    matches = [bus.add_signal_receiver(broker.action, signal_name='ActionInvoked',
+               dbus_interface=NOTIFICATIONS, bus_name=NOTIFICATIONS),
+               bus.add_signal_receiver(lambda nid, reason: broker.notification_closed(nid),
+               signal_name='NotificationClosed', dbus_interface=NOTIFICATIONS, bus_name=NOTIFICATIONS)]
+
+    def owner_changed(name, old, new):
+        if str(name) == NOTIFICATIONS and str(new) != server_owner:
+            loop.quit()
+
+    matches.append(bus.add_signal_receiver(owner_changed, signal_name='NameOwnerChanged',
+        dbus_interface='org.freedesktop.DBus', bus_name='org.freedesktop.DBus'))
+    pending_line = bytearray()
+    discarding = False
+
+    def stdin_ready(fd, condition):
+        nonlocal discarding
+        if condition & (GLib.IO_ERR | GLib.IO_NVAL):
+            loop.quit()
+            return False
+        data = os.read(fd, 8192)
+        if not data:
+            loop.quit()
+            return False
+        for byte in data:
+            if byte == 10:
+                if not discarding:
+                    try:
+                        broker.command(json.loads(pending_line.decode('utf-8')))
+                    except (UnicodeError, ValueError):
+                        broker.error('invalid-json')
+                pending_line.clear()
+                discarding = False
+            elif not discarding:
+                if len(pending_line) >= MAX_LINE_BYTES:
+                    pending_line.clear()
+                    discarding = True
+                    broker.error('oversized-command')
+                else:
+                    pending_line.append(byte)
+        return True
+
+    stdin_source = GLib.io_add_watch(sys.stdin.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR | GLib.IO_NVAL, stdin_ready)
+    signal_sources = [GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (loop.quit(), False)[1])
+                      for sig in (signal.SIGINT, signal.SIGTERM)]
+    bus.call_on_disconnection(lambda unused: loop.quit())
+    # AddMatch has reached the daemon before the app can replace its old notifier.
+    bus.list_names()
+    emit({'op': 'ready', 'capabilities': [CAPABILITY, CAPNAV]})
+    try:
+        loop.run()
+    finally:
+        broker.shutdown()
+        service.remove_from_connection()
+        navigation_service.remove_from_connection()
+        bus.release_name(contract.NAVIGATION_INTERFACE)
+        for match in matches:
+            match.remove()
+        # Sources may already have removed themselves after EOF or a signal.
+        for source in [stdin_source] + signal_sources:
+            if GLib.MainContext.default().find_source_by_id(source):
+                GLib.source_remove(source)
+        bus.flush()
+        bus.close()
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--probe', action='store_true')
+    args = parser.parse_args()
+    try:
+        return run(args.probe)
+    except Exception:
+        # No exception details: a D-Bus failure may embed app-supplied content.
+        print('porthole-notification-broker: quick reply unavailable', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

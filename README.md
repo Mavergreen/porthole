@@ -10,6 +10,43 @@ So wrap it up in a little purpose-specific Mac app that makes it feel as native 
 
 Porthole makes those Mac apps for you.
 
+## Notifications and unread badges
+
+Linux app notifications appear in the Mac's Notification Center. Clicking an alert
+invokes the app's default action when available. Reading a message clears its alert
+when the app withdraws it; dismissing an alert does not mark the message read.
+Alerts carrying an app navigation target can reopen their conversation after a restart.
+Alerts created without a target safely open the app. Preview text and notification
+sounds follow the app's settings; Porthole adds no second notification sound.
+
+Presets can enable `BADGES=yes` to forward standard Linux LauncherEntry unread
+counts to the Mac Dock. The service starts before the app and retains the latest
+count for a viewer that connects later. A positive visible count keeps the Dock
+icon available even when the app's windows are closed; clearing it restores the
+usual menu-bar behavior. Counts above 999 display as `999+`. This requires an
+updated viewer and app image built from the matching shared base.
+
+Quick reply is offered only for alerts whose app adapter supports acknowledged
+text replies. Signal's adapter checks the installed app's notification, verification,
+and draft-preserving send features instead of requiring a particular version.
+Compatible updates keep working; incompatible updates retain ordinary notifications.
+Replies use Signal's normal checks and queue, preserving existing drafts. An accepted
+reply means queued, not delivered. Unconfirmed or failed submissions keep copyable
+text in a recovery window; check Signal before retrying an unconfirmed reply.
+
+Preset-owned files in `<slug>.assets/` are copied into the image at
+`/usr/local/share/porthole/preset-assets/`. The Signal preset uses these assets for
+its local adapter. Porthole owns the native UI, reply transport and Linux broker.
+
+Navigation targets are opaque app metadata stored with the Mac notification. Signal
+binds its saved conversation/message IDs to the original local profile. After a
+restart, Porthole waits for the current adapter; Signal validates the profile and
+conversation before navigating. A missing message opens its conversation; an unknown
+conversation or changed profile falls back to opening the app. Repeated clicks are
+deduplicated and a newer click supersedes an older pending lookup. Targets carry no
+message text or reusable reply authorization. Alerts created before this feature
+was installed cannot gain a target retroactively.
+
 ## Screen lock and sleep
 
 Running viewers forward the Mac's screen lock, screensaver, and system sleep to the
