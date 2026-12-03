@@ -64,6 +64,7 @@ set(PORTHOLE_VIEWER_SOURCES
   src/PortholeBadgeMonitor.m
   src/PortholeAudioPlayer.m
   src/PortholeDeviceInventory.m
+  src/PortholePCMStream.m
   src/PortholeBlit.m
   src/PortholeLayerPresenter.m
   src/PortholeBgSample.m
@@ -144,6 +145,11 @@ add_executable(test_audio_player tests/test_audio_player.m src/PortholeAudioPlay
 target_include_directories(test_audio_player PRIVATE src)
 target_link_libraries(test_audio_player PRIVATE ${FOUNDATION_LIBRARY} ${AUDIOTOOLBOX_LIBRARY})
 add_test(NAME audio_player COMMAND test_audio_player "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/short-tone.mp3")
+
+add_executable(test_pcm_stream tests/test_pcm_stream.m src/PortholePCMStream.m)
+target_include_directories(test_pcm_stream PRIVATE src)
+target_link_libraries(test_pcm_stream PRIVATE ${FOUNDATION_LIBRARY} ${AUDIOTOOLBOX_LIBRARY})
+add_test(NAME pcm_stream COMMAND test_pcm_stream)
 
 add_executable(test_notification_navigation tests/test_notification_navigation.m src/PortholeNotificationNavigation.m)
 target_include_directories(test_notification_navigation PRIVATE src)
