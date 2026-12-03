@@ -47,6 +47,29 @@ deduplicated and a newer click supersedes an older pending lookup. Targets carry
 message text or reusable reply authorization. Alerts created before this feature
 was installed cannot gain a target retroactively.
 
+Extra app-provided actions appear under **Notifications** in the app menu and
+tray menu. Mavericks keeps inline Reply as its single alert button. Signal offers
+**Mark as Read**, **Archive**, and **Mute for 1 Hour / 8 Hours / 1 Day** when its
+current source and runtime support them. Mark as Read applies through the alerted
+message; dismissing remains separate. Closed, replaced, dismissed, or previous-session
+alerts cannot authorize these actions. Mute uses Signal's conversation mute setting;
+it does not promise to redeliver an alert later.
+
+Queued Signal quick replies are monitored for later send failures. Failure alerts
+open the matching outgoing message; partial failures tell you to review recipients
+before retrying. The adapter never retries a message. Its atomic journal contains
+only opaque message/profile/conversation IDs and timestamps, retains at most 128
+replies for seven days, and checks pending IDs every 30 seconds while Signal runs.
+An alert accepted just before a process crash may appear again after restart;
+that can repeat an alert, never the message.
+
+Porthole can show bounded app-approved PNG avatars or image previews. Signal forwards
+only the avatar already included in its privacy-filtered notification; its current
+notification API supplies no attachment preview. Hidden-sender notifications gain no
+avatar. Rasterization happens in Signal, is limited to local app image sources, and
+adds at most half a second before text-only fallback. Linux paths, decryption keys,
+and image URLs are not sent to macOS.
+
 ## Open and Save dialogs
 
 Standard Linux file choosers open Mavericks Open and Save panels. Selected files

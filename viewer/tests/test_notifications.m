@@ -674,6 +674,13 @@ int main(void) {
             [notifications setActions:bad imageData:nil forID:202];
             assert([notifications actionsMenu].numberOfItems == 0);
         }
+        [notifications showID:203 replaces:0 summary:@"Dismissed while menu open" body:@"" defaultAction:YES];
+        [notifications setActions:@[@"read",@"Mark as Read"] imageData:nil forID:203];
+        NSMenuItem *dismissedItem=[[[[notifications actionsMenu] itemAtIndex:0] submenu] itemAtIndex:0];
+        [center removeDeliveredNotification:center.delivered.lastObject];
+        [notifications invokeAction:dismissedItem];
+        assert(activation.customCount==1); // no timer/reconciliation tick between dismiss and selection
+
         // Decode real wire bytes before delivery; replacement without media clears it.
         NotificationCenter *imageCenter=[[[NotificationCenter alloc] init] autorelease];
         PortholeNotifications *imageNotes=[[[PortholeNotifications alloc] initWithCenter:(id)imageCenter] autorelease];

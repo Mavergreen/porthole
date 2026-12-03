@@ -138,6 +138,7 @@
     return menu;
 }
 - (void)invokeAction:(NSMenuItem *)item {
+    [self reconcileDeliveredNotifications];
     NSDictionary *snapshot=item.representedObject;
     if (_stopped || ![snapshot isKindOfClass:[NSDictionary class]]) return;
     NSNumber *key=snapshot[@"id"]; NSString *action=snapshot[@"action"];

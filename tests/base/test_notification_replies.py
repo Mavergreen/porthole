@@ -30,6 +30,18 @@ class Replies(unittest.TestCase):
     def setUp(self):
         self.m = module()
 
+    def test_image_hint_rejects_types_and_sizes_before_conversion(self):
+        class AllocationTrap:
+            def __bytes__(self):
+                raise AssertionError('untrusted conversion allocated before type validation')
+        self.assertIsNone(self.m.valid_image(AllocationTrap()))
+        self.assertIsNone(self.m.valid_image(2**63))
+        self.assertIsNone(self.m.valid_image(memoryview(bytearray(262145))))
+        import base64
+        png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=')
+        self.assertEqual(self.m.valid_image(list(png)), png, 'D-Bus ay may arrive as a bounded Byte array')
+        self.assertIsNone(self.m.valid_image([999]*33))
+
     def test_reply_requires_exact_token_and_nonblank_bounded_utf8_text(self):
         self.assertTrue(self.m.valid_token('ab' * 16))
         for token in ['', 'A' * 32, 'a' * 31, b'a' * 32, 'a' * 32 + '\n']:
@@ -199,6 +211,7 @@ class CurrentXpraDBus(unittest.TestCase):
                 self.hello_sent = 1
                 self.suspended = False
                 self.packets = []
+            def emit(self, *event): pass
             def send_async(self, *packet): self.packets.append(packet)
             def send_more(self, *packet): self.packets.append(packet)
             def send(self, *packet): self.packets.append(packet)
@@ -340,6 +353,23 @@ class CurrentXpraDBus(unittest.TestCase):
             self.assertEqual(reply_results()[-1][-1], 'rejected')
             command(op='close', token=token)
             self.assertEqual(event(), {'op': 'closed', 'token': token})
+
+            # Real D-Bus variants and Xpra packet packing preserve bounded media/actions.
+            import base64
+            png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=')
+            action_token = '11' * 16
+            command(op='show', token=action_token, title='Synthetic action', body='Filtered', reply=False,
+                    actions=['mark-read', 'Mark as Read'], image=base64.b64encode(png).decode())
+            action_nid = event()['id']
+            wait_for(lambda: any(p[0] in ('notify_show', 'notification-show') and p[2] == action_nid for p in server.source.packets))
+            action_packet = next(p for p in server.source.packets if p[0] in ('notify_show', 'notification-show') and p[2] == action_nid)
+            self.assertEqual(bytes(action_packet[-1]['x-porthole-image']), png)
+            self.assertEqual(action_packet[-2], ('default', 'Open', 'mark-read', 'Mark as Read'))
+            from xpra.net.common import Packet
+            server._process_notification_action(server.proto, Packet('notification-action', action_nid, 'mark-read'))
+            self.assertEqual(event(), dict(op='action', token=action_token, action='mark-read'))
+            command(op='action-result', token=action_token, status='accepted')
+            self.assertEqual(event(), dict(op='closed', token=action_token))
 
             token4 = '12' * 16
             server.source.suspended = True

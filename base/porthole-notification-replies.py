@@ -27,6 +27,13 @@ IMAGE_HINT = 'x-porthole-image'
 
 
 def valid_image(value):
+    if not isinstance(value, (bytes, bytearray, memoryview, list, tuple)):
+        return None
+    size = value.nbytes if isinstance(value, memoryview) else len(value)
+    if not 33 <= size <= 262144:
+        return None
+    if isinstance(value, (list, tuple)) and not all(isinstance(byte, int) and not isinstance(byte, bool) and 0 <= byte <= 255 for byte in value):
+        return None
     try:
         data = bytes(value)
         if not 33 <= len(data) <= 262144 or data[:8] != b'\x89PNG\r\n\x1a\n' or data[8:16] != b'\0\0\0\rIHDR':
