@@ -5,6 +5,8 @@ The exported reply object uses the very same unique D-Bus connection as Notify.
 No application send logic lives here. An accepted result comes only from the app.
 """
 import argparse
+import base64
+import binascii
 import importlib.util
 import json
 import os
@@ -44,6 +46,7 @@ class Broker:
         self.navigation = {}
         self.navigation_schedule = navigation_schedule or (lambda milliseconds, callback: schedule(callback))
         self.clock = clock
+        self.action_pending = {}
 
     def error(self, code, token=None):
         message = {'op': 'error', 'code': code}
@@ -66,6 +69,8 @@ class Broker:
             if isinstance(request, str) and request in self.pending:
                 status = message.get('status')
                 self.finish(request, status if status in ('accepted', 'rejected', 'unknown') else 'unknown')
+        elif operation == 'action-result' and contract.valid_token(token):
+            self.finish_action(token, message.get('status'))
         elif operation == 'show':
             title, body, reply = message.get('title'), message.get('body'), message.get('reply')
             target = message.get('navigationTarget')
@@ -84,10 +89,15 @@ class Broker:
             self.used.add(token)
             record = {'id': None, 'eligible': reply, 'closing': False}
             self.notes[token] = record
-            actions = ['default', 'Open'] + (['inline-reply', 'Reply'] if reply else [])
+            actions = ['default', 'Open'] + (['inline-reply', 'Reply'] if reply else []) + contract.custom_actions(message.get('actions', []))
             hints = {contract.TOKEN_HINT: token} if reply else {}
             if target is not None:
                 hints[contract.NAVIGATION_HINT] = target
+
+            image = self.decode_image(message.get('image'))
+            if image is not None:
+                hints[contract.IMAGE_HINT] = image
+            record.update(title=title, body=body, actions=actions, hints=hints)
 
             def shown(nid):
                 record['id'] = int(nid)
@@ -130,14 +140,41 @@ class Broker:
             pending['callback'](status)
         return False
 
+    @staticmethod
+    def decode_image(value):
+        if not isinstance(value, str) or len(value) > 349528:
+            return None
+        try:
+            return contract.valid_image(base64.b64decode(value, validate=True))
+        except (ValueError, binascii.Error):
+            return None
+
+    def finish_action(self, token, status, timed_out=False):
+        record = self.action_pending.pop(token, None)
+        if not record:
+            return False
+        if not timed_out:
+            self.cancel(record['timer'])
+        self.close(record['id'])
+        if status != 'accepted':
+            hints = {contract.NAVIGATION_HINT: record['hints'][contract.NAVIGATION_HINT]} if contract.NAVIGATION_HINT in record['hints'] else {}
+            self.notify('Notification action', 'The requested action could not be confirmed. Open the app to review it.', ['default', 'Open'], hints, lambda nid: None, lambda error: None)
+        return False
+
     def action(self, nid, action):
-        if action != 'default':
-            return
-        for token, record in self.notes.items():
-            if record['id'] == int(nid) and not record['closing']:
-                record['eligible'], record['closing'] = False, True
-                self.emit({'op': 'action', 'token': token})
-                break
+        for token, record in tuple(self.notes.items()):
+            if record['id'] != int(nid) or record['closing']:
+                continue
+            if action not in record['actions'][::2] or action == 'inline-reply':
+                return
+            record['eligible'], record['closing'] = False, True
+            event = {'op': 'action', 'token': token}
+            if action != 'default':
+                event['action'] = str(action)
+                self.action_pending[token] = record
+                record['timer'] = self.schedule(lambda: self.finish_action(token, 'unknown', timed_out=True))
+            self.emit(event)
+            break
 
     def notification_closed(self, nid):
         for token, record in tuple(self.notes.items()):
@@ -195,6 +232,8 @@ class Broker:
         return False
 
     def shutdown(self):
+        for token in tuple(self.action_pending):
+            self.finish_action(token, 'unknown')
         if self.stopped:
             return
         self.stopped = True
@@ -218,10 +257,11 @@ def run(probe=False):
     proxy = bus.get_object(NOTIFICATIONS, NOTIFICATION_PATH)
     notifications = dbus.Interface(proxy, NOTIFICATIONS)
     caps = notifications.GetCapabilities(timeout=5)
+    advertised = [cap for cap in [CAPABILITY, CAPNAV, contract.CAPACTIONS, contract.CAPIMAGES] if cap in caps]
     if CAPABILITY not in caps:
         raise RuntimeError('notification server does not support quick reply')
     if probe:
-        print(json.dumps({'op': 'ready', 'capabilities': [CAPABILITY, CAPNAV]}, separators=(',', ':')), flush=True)
+        print(json.dumps({'op': 'ready', 'capabilities': advertised}, separators=(',', ':')), flush=True)
         bus.close()
         return 0
     server_owner = str(bus.get_name_owner(NOTIFICATIONS))
@@ -230,8 +270,9 @@ def run(probe=False):
     def emit(message):
         print(json.dumps(message, ensure_ascii=True, separators=(',', ':')), flush=True)
 
-    def notify(title, body, actions, hints, shown, failed):
-        notifications.Notify('Porthole', dbus.UInt32(0), '', title, body, actions, hints,
+    def notify(title, body, actions, hints, shown, failed, replaces=0):
+        hints = {key: dbus.ByteArray(value) if key == contract.IMAGE_HINT else value for key, value in hints.items()}
+        notifications.Notify('Porthole', dbus.UInt32(replaces), '', title, body, actions, hints,
                              dbus.Int32(-1), reply_handler=shown, error_handler=failed, timeout=5)
 
     def close(nid):
@@ -320,7 +361,7 @@ def run(probe=False):
     bus.call_on_disconnection(lambda unused: loop.quit())
     # AddMatch has reached the daemon before the app can replace its old notifier.
     bus.list_names()
-    emit({'op': 'ready', 'capabilities': [CAPABILITY, CAPNAV]})
+    emit({'op': 'ready', 'capabilities': advertised})
     try:
         loop.run()
     finally:

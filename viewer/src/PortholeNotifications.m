@@ -1,4 +1,5 @@
 #import "PortholeNotifications.h"
+#include <string.h>
 
 @implementation PortholeNotifications {
     NSUserNotificationCenter *_center;
@@ -87,6 +88,20 @@
 - (void)setActions:(NSArray *)actions imageData:(NSData *)image forID:(uint32_t)nid {
     NSUserNotification *note = _notifications[@(nid)];
     if (_stopped || !note) return;
+    note.contentImage = nil;
+    if ([image isKindOfClass:[NSData class]] && image.length>=33 && image.length<=262144) {
+        const unsigned char *b=image.bytes;
+        const unsigned char header[]={137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82};
+        uint32_t width=((uint32_t)b[16]<<24)|((uint32_t)b[17]<<16)|((uint32_t)b[18]<<8)|b[19];
+        uint32_t height=((uint32_t)b[20]<<24)|((uint32_t)b[21]<<16)|((uint32_t)b[22]<<8)|b[23];
+        if (!memcmp(b,header,sizeof(header)) && width && width<=256 && height && height<=256) {
+            NSBitmapImageRep *rep=[NSBitmapImageRep imageRepWithData:image];
+            if (rep && rep.pixelsWide==width && rep.pixelsHigh==height) {
+                NSImage *picture=[[[NSImage alloc] initWithSize:NSMakeSize(width,height)] autorelease];
+                [picture addRepresentation:rep]; note.contentImage=picture;
+            }
+        }
+    }
     [_actions removeObjectForKey:@(nid)];
     BOOL valid = [actions isKindOfClass:[NSArray class]] && actions.count <= 32 && actions.count % 2 == 0;
     NSMutableSet *seen = [NSMutableSet set];

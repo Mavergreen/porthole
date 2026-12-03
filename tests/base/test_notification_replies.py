@@ -252,7 +252,7 @@ class CurrentXpraDBus(unittest.TestCase):
             return [p for p in server.source.packets if p[0] == 'notification-reply-result']
 
         try:
-            self.assertEqual(event(), {'op': 'ready', 'capabilities': ['porthole.notification-replies', 'porthole.notification-navigation']})
+            self.assertEqual(event(), {'op': 'ready', 'capabilities': ['porthole.notification-replies', 'porthole.notification-navigation', 'porthole.notification-actions', 'porthole.notification-images']})
             probe = subprocess.Popen([sys.executable, broker_path, '--probe'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             wait_for(lambda: probe.poll() is not None)
             output, error = probe.communicate()

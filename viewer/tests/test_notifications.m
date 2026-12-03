@@ -674,6 +674,23 @@ int main(void) {
             [notifications setActions:bad imageData:nil forID:202];
             assert([notifications actionsMenu].numberOfItems == 0);
         }
+        // Decode real wire bytes before delivery; replacement without media clears it.
+        NotificationCenter *imageCenter=[[[NotificationCenter alloc] init] autorelease];
+        PortholeNotifications *imageNotes=[[[PortholeNotifications alloc] initWithCenter:(id)imageCenter] autorelease];
+        PortholeAppDelegate *imageDelegate=[[PortholeAppDelegate alloc] initWithHeldLaunch:nil held:0 hostScreenState:nil];
+        [imageDelegate setValue:imageNotes forKey:@"notifications"];
+        rds_callbacks rich={0}; rich.ctx=imageDelegate; rich.notify_rich=cb_notify_rich;
+        PortholeClient *richClient=[[[PortholeClient alloc] initWithSocketPath:@"/unused" callbacks:&rich] autorelease];
+        NSBitmapImageRep *bitmap=[[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0] autorelease];
+        memset(bitmap.bitmapData,128,bitmap.bytesPerRow*2);
+        NSData *png=[bitmap representationUsingType:NSPNGFileType properties:@{}];
+        NSArray *richPacket=[show(@"notify_show",@250,@0,@"Preview") arrayByAddingObjectsFromArray:@[@"",@[@"read",@"Read"],@{@"x-porthole-image":png}]];
+        packet(richClient,richPacket);
+        assert([(NSUserNotification *)imageCenter.delivered.lastObject contentImage]!=nil);
+        assert([imageNotes actionsMenu].numberOfItems==1);
+        packet(richClient,show(@"notify_show",@250,@0,@"Privacy removed image"));
+        assert(imageCenter.delivered.count==1 && [(NSUserNotification *)imageCenter.delivered.lastObject contentImage]==nil);
+        [imageNotes stop]; [imageDelegate release];
         [notifications stop];
         [delegate release];
         [recordedDetached release]; recordedDetached = nil;

@@ -21,6 +21,37 @@ NAVIGATION_PATH = '/dev/mavergreen/Porthole/NotificationNavigation'
 NAVIGATION_STATUSES = ('opened', 'not-found', 'profile-mismatch', 'unsupported', 'unavailable', 'unknown', 'canceled')
 
 
+CAPACTIONS = 'porthole.notification-actions'
+CAPIMAGES = 'porthole.notification-images'
+IMAGE_HINT = 'x-porthole-image'
+
+
+def valid_image(value):
+    try:
+        data = bytes(value)
+        if not 33 <= len(data) <= 262144 or data[:8] != b'\x89PNG\r\n\x1a\n' or data[8:16] != b'\0\0\0\rIHDR':
+            return None
+        width, height = int.from_bytes(data[16:20], 'big'), int.from_bytes(data[20:24], 'big')
+        return data if 0 < width <= 256 and 0 < height <= 256 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def custom_actions(value):
+    if not isinstance(value, (list, tuple)) or len(value) % 2 or len(value) > 28:
+        return []
+    seen = {'default', 'inline-reply'}
+    try:
+        for index in range(0, len(value), 2):
+            key, label = value[index:index+2]
+            if not isinstance(key, str) or not isinstance(label, str) or not key or not label or key in seen or '\0' in key or '\0' in label or len(key.encode('utf-8')) > 128 or len(label.encode('utf-8')) > 256:
+                return []
+            seen.add(key)
+    except UnicodeError:
+        return []
+    return list(value)
+
+
 def valid_token(token):
     return isinstance(token, str) and re.fullmatch('[0-9a-f]{32}', token) is not None
 
@@ -344,10 +375,13 @@ def install_forwarder(module):
         target = hints.get(NAVIGATION_HINT)
         if valid_target(target):
             result[NAVIGATION_HINT] = str(target)
+        image = valid_image(hints.get(IMAGE_HINT)) if hints.get(IMAGE_HINT) is not None else None
+        if image is not None:
+            result[IMAGE_HINT] = image
         return result
 
     def get_capabilities():
-        return list(capabilities()) + [CAPABILITY, CAPNAV]
+        return list(capabilities()) + [CAPABILITY, CAPNAV, CAPACTIONS, CAPIMAGES]
 
     ns['parse_dbus_hints'] = parse_hints
     ns['get_capabilities'] = get_capabilities

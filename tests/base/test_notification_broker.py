@@ -39,6 +39,33 @@ class BrokerTests(unittest.TestCase):
         command.update(changes)
         self.broker.command(command)
 
+    def test_custom_actions_are_offered_and_consumed_once(self):
+        self.show(actions=['read', 'Mark as Read', 'mute-1h', 'Mute for 1 Hour'])
+        self.assertEqual(self.notify_requests[-1][2][-4:], ['read', 'Mark as Read', 'mute-1h', 'Mute for 1 Hour'])
+        self.broker.action(7, 'forged')
+        self.assertFalse(any(e['op'] == 'action' for e in self.events))
+        self.broker.action(7, 'read')
+        self.assertEqual(self.events[-1], dict(op='action', token=self.token, action='read'))
+        self.broker.action(7, 'read')
+        self.assertEqual(sum(e['op'] == 'action' for e in self.events), 1)
+        self.broker.command(dict(op='action-result', token=self.token, status='rejected'))
+        self.assertIn('could not', self.notify_requests[-1][1])
+        self.assertEqual(self.closed, [7])
+
+    def test_untrusted_actions_rejected_without_losing_text(self):
+        for index, bad in enumerate([['read'], ['read','Read','read','Again'], ['default','Pretend'], ['read','bad\0label'], ['x'*129,'Read']]):
+            self.show(token=('%032x' % index), actions=bad)
+            self.assertEqual(self.notify_requests[-1][2], ['default','Open','inline-reply','Reply'])
+
+    def test_only_bounded_png_images_are_forwarded(self):
+        import base64, struct
+        png = b'\x89PNG\r\n\x1a\n' + struct.pack('>I',13) + b'IHDR' + struct.pack('>II',32,32) + b'\x08\x06\0\0\0' + b'\0'*4
+        self.show(image=base64.b64encode(png).decode())
+        self.assertEqual(bytes(self.notify_requests[-1][3]['x-porthole-image']), png)
+        for index, bad in enumerate(['garbage', base64.b64encode(png[:16]+struct.pack('>II',100000,32)+png[24:]).decode(), 'A'*400000]):
+            self.show(token=('%032x' % index), image=bad)
+            self.assertNotIn('x-porthole-image', self.notify_requests[-1][3])
+
     def test_show_and_submit_uses_exact_delivery_then_waits_for_enqueue_result(self):
         self.show()
         self.assertEqual(self.events, [{'op': 'shown', 'token': self.token, 'id': 7}])

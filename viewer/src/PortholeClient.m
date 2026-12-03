@@ -553,7 +553,9 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
             }
             NSData *json=[NSJSONSerialization dataWithJSONObject:actions options:0 error:NULL];
             NSString *encoded=[[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] autorelease];
-            _cb.notify_rich(_cb.ctx,nid,replaces,hasDefault,summary.UTF8String,body.UTF8String,token.UTF8String,target.UTF8String,encoded.UTF8String,NULL,0);
+            id image=p.count>11 && [p[11] isKindOfClass:[NSDictionary class]] ? [self wireDict:p[11] get:@"x-porthole-image"] : nil;
+            if (![image isKindOfClass:[NSData class]] || [image length]>262144) image=nil;
+            _cb.notify_rich(_cb.ctx,nid,replaces,hasDefault,summary.UTF8String,body.UTF8String,token.UTF8String,target.UTF8String,encoded.UTF8String,[image bytes],[image length]);
         } else if (_cb.notify) _cb.notify(_cb.ctx, nid, replaces, hasDefault, [summary UTF8String], [body UTF8String], [token UTF8String], [target UTF8String]);
     }
     else if ([type isEqualToString:@"notification-navigation-result"]) {
