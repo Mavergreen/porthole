@@ -12,7 +12,7 @@ MAX_BYTES = 262144
 BUS_NAME = 'dev.mavergreen.Porthole.FileDialogs'
 OBJECT_PATH = '/dev/mavergreen/Porthole/FileDialogs'
 NATIVE_UI_CAPABILITY = 'porthole.native-ui.v1'
-NATIVE_UI_KINDS = ('form', 'alert', 'popup')
+NATIVE_UI_KINDS = ('form', 'alert', 'popup', 'color')
 
 
 def valid_uri(value):
@@ -182,6 +182,13 @@ def native_ui_values_valid(request, action_id, values):
                 return False
         elif kind == 'bool':
             if type(value) is not bool:
+                return False
+        elif kind == 'color':
+            alpha = field.get('alpha')
+            if (request.get('kind') != 'color' or type(alpha) is not bool
+                    or not isinstance(value, list) or len(value) != 4
+                    or any(type(component) is not int or not 0 <= component <= 65535 for component in value)
+                    or (not alpha and value[3] != 65535)):
                 return False
         elif kind == 'integer':
             low, high = field.get('min'), field.get('max')

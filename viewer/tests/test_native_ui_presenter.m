@@ -68,6 +68,41 @@ int main(void) {
                        completion:^(NSDictionary *response) { outcome = [response[@"outcome"] copy]; }];
         assert([outcome isEqual:@"unavailable"]);
         [outcome release];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+        NSColorPanel *colorPanel = [NSColorPanel sharedColorPanel];
+        NSColor *originalColor = [[colorPanel.color copy] autorelease];
+        BOOL originalAlpha = colorPanel.showsAlpha;
+        NSMutableDictionary *color = [form mutableCopy];
+        color[@"kind"] = @"color";
+        color[@"fields"] = @[@{@"id":@"color", @"type":@"color", @"label":@"Color",
+                              @"initial":@[@65535, @0, @0, @12345], @"alpha":@YES}];
+        result = nil;
+        [presenter presentRequest:color parent:second completion:^(NSDictionary *response) {
+            result = [response copy];
+        }];
+        assert(second.attachedSheet == colorPanel);
+        assert(colorPanel.showsAlpha);
+        colorPanel.color = [NSColor colorWithSRGBRed:0 green:1 blue:0 alpha:54321.0/65535.0];
+        [(NSButton *)[colorPanel.defaultButtonCell controlView] performClick:nil];
+        assert([result[@"outcome"] isEqual:@"accepted"]);
+        assert(([result[@"values"][@"color"] isEqual:@[@0,@65535,@0,@54321]]));
+        assert([colorPanel.color isEqual:originalColor]);
+        assert(colorPanel.showsAlpha == originalAlpha);
+        [result release];
+
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+        result = nil;
+        [presenter presentRequest:color parent:second completion:^(NSDictionary *response) {
+            result = [response copy];
+        }];
+        assert(second.attachedSheet == colorPanel);
+        colorPanel.color = [NSColor blueColor];
+        [presenter cancelRequest:color[@"request_id"]];
+        assert([result[@"outcome"] isEqual:@"cancelled"]);
+        assert(result[@"values"] == nil);
+        assert([colorPanel.color isEqual:originalColor]);
+        [result release];
+        [color release];
         [first orderOut:nil];
         [second orderOut:nil];
         printf("native_ui_presenter: OK\n");

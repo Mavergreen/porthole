@@ -58,10 +58,18 @@ static BOOL selectable(id value, NSArray *options) {
     return NO;
 }
 
+static BOOL colorValue(id value, NSNumber *allowsAlpha) {
+    if (![value isKindOfClass:[NSArray class]] || [value count] != 4 || !boolValue(allowsAlpha)) return NO;
+    for (id component in value)
+        if (!integerValue(component) || [component doubleValue] < 0 || [component doubleValue] > 65535) return NO;
+    return [allowsAlpha boolValue] || [value[3] unsignedIntValue] == 65535;
+}
+
 static BOOL valueValid(NSDictionary *field, NSDictionary *values) {
     NSString *type = field[@"type"];
     id value = values[field[@"id"]];
     if ([type isEqual:@"bool"]) return boolValue(value);
+    if ([type isEqual:@"color"]) return colorValue(value, field[@"alpha"]);
     if ([type isEqual:@"text"]) return boundedString(value, 4096, NO);
     if ([type isEqual:@"integer"])
         return integerValue(value) && [value compare:field[@"min"]] != NSOrderedAscending &&
@@ -137,6 +145,15 @@ static BOOL fieldsValid(id fields, BOOL form) {
     return YES;
 }
 
+static BOOL colorFieldsValid(id fields) {
+    if (![fields isKindOfClass:[NSArray class]] || [fields count] != 1) return NO;
+    id field = fields[0];
+    return [field isKindOfClass:[NSDictionary class]] &&
+        checkKeys(field, @[@"id", @"type", @"label", @"initial", @"alpha"]) &&
+        [field[@"id"] isEqual:@"color"] && [field[@"type"] isEqual:@"color"] &&
+        boundedString(field[@"label"], 4096, YES) && colorValue(field[@"initial"], field[@"alpha"]);
+}
+
 BOOL PortholeValidateNativeUIRequest(id request) {
     if (![request isKindOfClass:[NSDictionary class]] || ![NSJSONSerialization isValidJSONObject:request]) return NO;
     NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:NULL];
@@ -147,13 +164,14 @@ BOOL PortholeValidateNativeUIRequest(id request) {
         [requestID rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) return NO;
     NSString *kind = request[@"kind"], *scope = request[@"scope"];
     BOOL popup = [kind isEqual:@"popup"], window = [scope isEqual:@"window"];
-    if (![@[@"form", @"alert", @"popup"] containsObject:kind] ||
+    if (![@[@"form", @"alert", @"popup", @"color"] containsObject:kind] ||
         ![@[@"window", @"application"] containsObject:scope] ||
         (window && !boundedString(request[@"owner"], 256, YES)) ||
         (!window && (popup || request[@"owner"])) ||
         !boundedString(request[@"title"], 4096, !popup) ||
         (request[@"message"] && !boundedString(request[@"message"], 4096, NO)) ||
-        !fieldsValid(request[@"fields"], [kind isEqual:@"form"])) return NO;
+        !([kind isEqual:@"color"] ? colorFieldsValid(request[@"fields"]) :
+            fieldsValid(request[@"fields"], [kind isEqual:@"form"]))) return NO;
     id anchor = request[@"anchor"];
     if (anchor && (!popup || ![anchor isKindOfClass:[NSDictionary class]] ||
                    !checkKeys(anchor, @[@"x", @"y"]) || !integerValue(anchor[@"x"]) ||

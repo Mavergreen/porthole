@@ -173,7 +173,7 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         @"version": @"6.5.1",
         @"client_type": @"Porthole",
         @"porthole.file-dialogs": @(_cb.file_dialog != NULL),
-        @"porthole.native-ui.v1": _cb.native_ui ? @[@"form", @"alert", @"popup"] : @[],
+        @"porthole.native-ui.v1": _cb.native_ui ? @[@"form", @"alert", @"popup", @"color"] : @[],
         @"porthole.file-reveal": @(_cb.file_reveal != NULL),
         @"uuid": _uuid ?: @"",       // required before the server enables printer forwarding
         // `username` (or user/name) is what triggers the server's ClientInfoMixin,

@@ -1,5 +1,6 @@
 #import "PortholeNativeUIPresenter.h"
 #import "PortholeNativeUIRequest.h"
+#include <math.h>
 
 @interface PortholeNativeUIDimmer : NSView
 @end
@@ -69,6 +70,7 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
 @interface PortholeNativeUIPresentation : NSObject <PortholeNativeUIPanelDelegate, NSMenuDelegate>
 @property(nonatomic, readonly) NSWindow *parent;
 @property(nonatomic, readonly) BOOL applicationModal;
+@property(nonatomic, readonly) BOOL usesColorPanel;
 - (instancetype)initWithRequest:(NSDictionary *)request parent:(NSWindow *)parent
                       presented:(void (^)(void))presented completion:(PortholeNativeUICompletion)completion;
 - (void)start;
@@ -87,6 +89,12 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
     PortholeNativeUICompletion _completion;
     NSString *_popupAction;
     BOOL _runningModal;
+    NSColor *_originalColor;
+    NSView *_originalAccessory;
+    NSString *_originalColorTitle;
+    NSButtonCell *_originalDefault;
+    id<NSWindowDelegate> _originalColorDelegate;
+    BOOL _originalAlpha;
 }
 
 - (instancetype)initWithRequest:(NSDictionary *)request parent:(NSWindow *)parent
@@ -107,6 +115,7 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
 
 - (NSWindow *)parent { return _parent; }
 - (BOOL)applicationModal { return [_request[@"scope"] isEqual:@"application"]; }
+- (BOOL)usesColorPanel { return [_request[@"kind"] isEqual:@"color"]; }
 
 - (void)reportPresented {
     void (^callback)(void) = [_presented autorelease];
@@ -121,7 +130,8 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         [self performSelector:@selector(showPopup) withObject:nil afterDelay:0];
         return;
     }
-    [self buildPanel];
+    if (self.usesColorPanel) [self buildColorPanel];
+    else [self buildPanel];
     if (self.applicationModal) {
         [self performSelector:@selector(showApplicationPanel) withObject:nil afterDelay:0];
         return;
@@ -276,9 +286,40 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         [scroll.contentView scrollToPoint:NSMakePoint(0, MAX(0, fieldHeight-controlsHeight))];
         [content addSubview:scroll];
     }
+    [self addButtonsToView:content keyViews:keyViews];
+}
+
+- (void)buildColorPanel {
+    NSColorPanel *panel = [NSColorPanel sharedColorPanel];
+    _panel = [panel retain];
+    _originalAccessory = [panel.accessoryView retain];
+    _originalColor = [panel.color retain];
+    _originalColorTitle = [panel.title copy];
+    _originalDefault = [panel.defaultButtonCell retain];
+    _originalColorDelegate = [panel.delegate retain];
+    _originalAlpha = panel.showsAlpha;
+    NSDictionary *field = [_request[@"fields"] firstObject];
+    NSArray *rgba = field[@"initial"];
+    panel.title = _request[@"title"];
+    panel.delegate = self;
+    panel.showsAlpha = [field[@"alpha"] boolValue];
+    [panel setColor:[NSColor colorWithSRGBRed:[rgba[0] doubleValue] / 65535.0
+                                      green:[rgba[1] doubleValue] / 65535.0
+                                       blue:[rgba[2] doubleValue] / 65535.0
+                                      alpha:[rgba[3] doubleValue] / 65535.0]];
+    NSUInteger actionCount = [_request[@"actions"] count];
+    CGFloat width = 32 + 137 * MIN(actionCount, 3);
+    CGFloat height = 36 * ((actionCount + 2) / 3) + 8;
+    NSView *accessory = [[[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)] autorelease];
+    panel.accessoryView = accessory;
+    [self addButtonsToView:accessory keyViews:[NSMutableArray array]];
+}
+
+- (void)addButtonsToView:(NSView *)content keyViews:(NSMutableArray *)keyViews {
+    NSArray *actions = _request[@"actions"];
     for (NSUInteger i = 0; i < actions.count; ++i) {
         NSDictionary *action = actions[i];
-        CGFloat x = 297 - (i % 3) * 137;
+        CGFloat x = NSWidth(content.bounds) - 163 - (i % 3) * 137;
         CGFloat y = 10 + (i / 3) * 36;
         NSButton *button = [[[NSButton alloc] initWithFrame:NSMakeRect(x, y, 134, 30)] autorelease];
         [button setBezelStyle:NSRoundedBezelStyle];
@@ -337,7 +378,13 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         if ([type isEqual:@"label"]) continue;
         NSArray *controls = _controls[identifier];
         id control = controls.firstObject, value = nil;
-        if ([type isEqual:@"bool"]) value = [control state] == NSOnState ? @YES : @NO;
+        if ([type isEqual:@"color"]) {
+            NSColor *color = [[(NSColorPanel *)_panel color] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+            if (color) value = @[@(lround(color.redComponent * 65535.0)),
+                                 @(lround(color.greenComponent * 65535.0)),
+                                 @(lround(color.blueComponent * 65535.0)),
+                                 @([field[@"alpha"] boolValue] ? lround(color.alphaComponent * 65535.0) : 65535)];
+        } else if ([type isEqual:@"bool"]) value = [control state] == NSOnState ? @YES : @NO;
         else if ([type isEqual:@"choice"]) value = [[control selectedItem] representedObject];
         else if ([type isEqual:@"multi_choice"]) {
             NSMutableArray *selected = [NSMutableArray array];
@@ -392,6 +439,17 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
     if (_panel.sheetParent) [_panel.sheetParent endSheet:_panel];
     if (_runningModal) [NSApp stopModal];
     [_panel orderOut:nil];
+    if (self.usesColorPanel && _panel) {
+        NSColorPanel *panel = (NSColorPanel *)_panel;
+        panel.delegate = _originalColorDelegate;
+        panel.title = _originalColorTitle;
+        panel.accessoryView = _originalAccessory;
+        panel.showsAlpha = _originalAlpha;
+        panel.defaultButtonCell = _originalDefault;
+        [panel setColor:_originalColor];
+        [_panel release];
+        _panel = nil;
+    }
     completion(response);
     [completion release];
     [self release];
@@ -410,6 +468,11 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
     [_values release];
     [_presented release];
     [_completion release];
+    [_originalColor release];
+    [_originalAccessory release];
+    [_originalColorTitle release];
+    [_originalDefault release];
+    [_originalColorDelegate release];
     [super dealloc];
 }
 @end
@@ -444,6 +507,18 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
     if (parent.attachedSheet || [self blocksParent:parent applicationModal:application]) {
         completion(outcome(@"cancelled"));
         return;
+    }
+    if ([request[@"kind"] isEqual:@"color"]) {
+        for (PortholeNativeUIPresentation *active in [_active allValues]) {
+            if (active.usesColorPanel) {
+                completion(outcome(@"cancelled"));
+                return;
+            }
+        }
+        if ([NSColorPanel sharedColorPanelExists] && [NSColorPanel sharedColorPanel].isVisible) {
+            completion(outcome(@"unavailable"));
+            return;
+        }
     }
     // Keep the dictionary alive for the active callback without capturing the presenter.
     NSMutableDictionary *active = _active;

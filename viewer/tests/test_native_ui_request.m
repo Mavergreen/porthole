@@ -47,6 +47,16 @@ int main(void) {
         form[@"title"] = @"Export";
         form[@"actions"] = @[@{@"id":@"save",@"label":@"Save",@"default":@YES,@"enabled":@NO}];
         assert(!PortholeValidateNativeUIRequest(form));
+        NSMutableDictionary *color = [request(@[@{@"id":@"color", @"type":@"color", @"label":@"Color",
+             @"initial":@[@65535,@0,@0,@12345], @"alpha":@YES}]) autorelease];
+        color[@"kind"] = @"color";
+        assert(PortholeValidateNativeUIRequest(color));
+        assert(PortholeValidateNativeUIValues(color, @"save", @{@"color":@[@65535,@0,@0,@12345]}));
+        assert(!PortholeValidateNativeUIValues(color, @"save", @{@"color":@[@65536,@0,@0,@12345]}));
+        assert(!PortholeValidateNativeUIValues(color, @"save", @{@"color":@[@YES,@0,@0,@12345]}));
+        color[@"fields"] = @[@{@"id":@"color", @"type":@"color", @"label":@"Color",
+             @"initial":@[@65535,@0,@0,@12345], @"alpha":@NO}];
+        assert(!PortholeValidateNativeUIRequest(color));
         printf("native_ui_request: OK\n");
     }
 }
