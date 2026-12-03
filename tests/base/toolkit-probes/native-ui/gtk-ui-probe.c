@@ -48,6 +48,11 @@ int main(int argc, char **argv) {
     const gchar *mode = argv[1];
     gpointer parent = gtk_window_new(0);
     gtk_widget_show(parent);
+    // Let Xpra register the newly mapped toplevel before invoking a window-modal API.
+    GMainLoop *mapping = g_main_loop_new(NULL, FALSE);
+    g_timeout_add(200, end_combo, mapping);
+    g_main_loop_run(mapping);
+    g_main_loop_unref(mapping);
     if (g_str_equal(mode, "combo")) {
         gpointer combo = gtk_combo_box_text_new();
         gtk_container_add(parent, combo);
@@ -78,7 +83,7 @@ int main(int argc, char **argv) {
     if (g_str_equal(mode, "destroy")) g_timeout_add(75, destroy_dialog, dialog);
     guint stock = 0;
     if (g_str_equal(mode, "stock") || g_str_equal(mode, "custom") || g_str_equal(mode, "accept"))
-        stock = g_timeout_add(200, stock_response, dialog);
+        stock = g_timeout_add(g_str_equal(mode, "accept") ? 3000 : 200, stock_response, dialog);
     gint answer = gtk_dialog_run(dialog);
     if (g_str_equal(mode, "destroy")) {
         g_assert_cmpint(answer, ==, -1);

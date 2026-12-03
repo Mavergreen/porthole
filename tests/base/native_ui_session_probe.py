@@ -5,6 +5,7 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 
 from gi.repository import GLib
 from xpra.net.rencodeplus.rencodeplus import dumps, loads
@@ -26,7 +27,15 @@ class Session:
         self.electron_windows = []
         self.loop = GLib.MainLoop()
         self.peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.peer.connect('/tmp/native-ui-xpra')
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                self.peer.connect('/tmp/native-ui-xpra')
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
         self.peer.setblocking(False)
 
     def send(self, *packet):
