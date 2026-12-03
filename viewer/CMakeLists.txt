@@ -59,6 +59,8 @@ set(PORTHOLE_SCREEN_STATE_SOURCES src/PortholeHostScreenState.m src/PortholeScre
 set(PORTHOLE_VIEWER_SOURCES
   src/PortholeFileDialogs.m
   src/PortholeFileDialogPanel.m
+  src/PortholeNativeUIRequest.m
+  src/PortholeNativeUIPresenter.m
   src/PortholeReplyRecovery.m
   src/PortholeNotificationNavigation.m
   src/PortholeNotifications.m
@@ -322,6 +324,17 @@ add_executable(test_file_dialog_panel tests/test_file_dialog_panel.m src/Porthol
 target_include_directories(test_file_dialog_panel PRIVATE src)
 target_link_libraries(test_file_dialog_panel PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY})
 add_test(NAME file_dialog_panel COMMAND test_file_dialog_panel)
+add_executable(test_native_ui_request tests/test_native_ui_request.m src/PortholeNativeUIRequest.m)
+target_include_directories(test_native_ui_request PRIVATE src)
+target_link_libraries(test_native_ui_request PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME native_ui_request COMMAND test_native_ui_request)
+
+add_executable(test_native_ui_presenter tests/test_native_ui_presenter.m src/PortholeNativeUIPresenter.m
+  src/PortholeNativeUIRequest.m)
+target_include_directories(test_native_ui_presenter PRIVATE src)
+target_link_libraries(test_native_ui_presenter PRIVATE ${COCOA_LIBRARY})
+add_test(NAME native_ui_presenter COMMAND test_native_ui_presenter)
+
 add_executable(test_file_dialog_wire tests/test_file_dialog_wire.m ${RDS_XPRA_SOURCES})
 target_include_directories(test_file_dialog_wire PRIVATE src)
 target_link_libraries(test_file_dialog_wire PRIVATE ${COCOA_LIBRARY})
