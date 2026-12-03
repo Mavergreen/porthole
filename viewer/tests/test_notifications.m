@@ -52,12 +52,15 @@ void PortholeTestRunDetached(NSArray *command) {
 @property(copy) NSString *navigationTarget;
 @property(copy) NSString *navigationRequest;
 @property NSUInteger replyCount;
+@property NSUInteger customCount;
+@property(copy) NSString *customAction;
 @property NSUInteger recoveryCount;
 @property(copy) NSString *lastToken;
 @property(copy) NSString *lastText;
 @property(copy) NSString *lastStatus;
 @end
 @implementation ActivationRecord
+- (void)notifications:(PortholeNotifications *)notes invokedID:(uint32_t)nid action:(NSString *)action { self.customCount++; self.lastID=nid; self.customAction=action; }
 - (void)notifications:(PortholeNotifications *)notes resumeTarget:(NSString *)target request:(NSString *)request {
     self.navigationCount++; self.navigationTarget = target; self.navigationRequest = request;
 }
@@ -651,6 +654,26 @@ int main(void) {
             [lifecycle release];
         }
 
+        // Menu selections are scoped to the exact delivered generation.
+        [notifications showID:201 replaces:0 summary:@"Synthetic sender" body:@"" defaultAction:YES];
+        [notifications setActions:@[@"default",@"Open",@"inline-reply",@"Reply",@"read",@"Mark as Read"] imageData:nil forID:201];
+        NSMenu *actionsMenu = [notifications actionsMenu];
+        assert(actionsMenu.numberOfItems == 1);
+        NSMenuItem *readItem = [[actionsMenu itemAtIndex:0].submenu itemAtIndex:0];
+        assert([readItem.title isEqual:@"Mark as Read"]);
+        [notifications showID:201 replaces:0 summary:@"Replacement" body:@"" defaultAction:YES];
+        [notifications invokeAction:readItem];
+        assert(activation.customCount == 0);
+        [notifications setActions:@[@"read",@"Mark as Read"] imageData:nil forID:201];
+        readItem = [[[[notifications actionsMenu] itemAtIndex:0] submenu] itemAtIndex:0];
+        [notifications invokeAction:readItem]; [notifications invokeAction:readItem];
+        assert(activation.customCount == 1 && activation.lastID == 201 && [activation.customAction isEqual:@"read"]);
+        assert([notifications actionsMenu].numberOfItems == 0);
+        for (NSArray *bad in @[@[@"read"], @[@"read",@"Read",@"read",@"Again"],@[@"",@"Empty"],@[@"read",@"bad\0label"]]) {
+            [notifications showID:202 replaces:0 summary:@"Bad" body:@"" defaultAction:YES];
+            [notifications setActions:bad imageData:nil forID:202];
+            assert([notifications actionsMenu].numberOfItems == 0);
+        }
         [notifications stop];
         [delegate release];
         [recordedDetached release]; recordedDetached = nil;

@@ -546,7 +546,15 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
             NSString *candidate = [self stringFromWire:[self wireDict:p[11] get:@"x-porthole-navigation-target"]];
             if (PortholeNavigationTargetValid(candidate)) target = candidate;
         }
-        if (_cb.notify) _cb.notify(_cb.ctx, nid, replaces, hasDefault, [summary UTF8String], [body UTF8String], [token UTF8String], [target UTF8String]);
+        if (_cb.notify_rich) {
+            NSMutableArray *actions=[NSMutableArray array];
+            if (p.count>10 && [p[10] isKindOfClass:[NSArray class]] && [p[10] count]<=32) {
+                for (id value in p[10]) { NSString *s=[self stringFromWire:value]; if (!s) { [actions removeAllObjects]; break; } [actions addObject:s]; }
+            }
+            NSData *json=[NSJSONSerialization dataWithJSONObject:actions options:0 error:NULL];
+            NSString *encoded=[[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] autorelease];
+            _cb.notify_rich(_cb.ctx,nid,replaces,hasDefault,summary.UTF8String,body.UTF8String,token.UTF8String,target.UTF8String,encoded.UTF8String,NULL,0);
+        } else if (_cb.notify) _cb.notify(_cb.ctx, nid, replaces, hasDefault, [summary UTF8String], [body UTF8String], [token UTF8String], [target UTF8String]);
     }
     else if ([type isEqualToString:@"notification-navigation-result"]) {
         if (p.count != 3) return;

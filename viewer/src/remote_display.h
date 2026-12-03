@@ -65,6 +65,11 @@ typedef struct rds_callbacks {
     void (*notify)(void *ctx, uint32_t nid, uint32_t replaces_nid, int has_default_action,
                    const char *summary, const char *body, const char *reply_token, const char *navigation_target);
 
+    /* Optional rich notification callback replaces notify when supplied. */
+    void (*notify_rich)(void *ctx, uint32_t nid, uint32_t replaces_nid, int has_default_action,
+                       const char *summary, const char *body, const char *reply_token, const char *navigation_target,
+                       const char *actions_json, const void *png, size_t png_length);
+
     /* A reply result matches both the notification ID and single-use token.
      * status is accepted/rejected/unknown/unsupported; accepted means queued. */
     void (*notify_reply_result)(void *ctx, uint32_t nid, const char *token, const char *status);

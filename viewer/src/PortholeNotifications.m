@@ -4,6 +4,7 @@
     NSUserNotificationCenter *_center;
     NSMutableDictionary *_notifications;
     NSMutableSet *_delivered;
+    NSMutableDictionary *_actions;
     NSMutableSet *_canceled;
     NSMutableDictionary *_pendingReplies;
     NSMutableSet *_handledReplies;
@@ -19,6 +20,7 @@
         _center = [center retain];
         _center.delegate = self;
         _notifications = [[NSMutableDictionary alloc] init];
+        _actions = [[NSMutableDictionary alloc] init];
         _delivered = [[NSMutableSet alloc] init];
         _canceled = [[NSMutableSet alloc] init];
         _pendingReplies = [[NSMutableDictionary alloc] init];
@@ -50,6 +52,9 @@
     [self showID:nid replaces:replaces summary:summary body:body defaultAction:hasDefault replyToken:token navigationTarget:nil];
 }
 - (void)showID:(uint32_t)nid replaces:(uint32_t)replaces summary:(NSString *)summary body:(NSString *)body defaultAction:(BOOL)hasDefault replyToken:(NSString *)token navigationTarget:(NSString *)target {
+    [self showID:nid replaces:replaces summary:summary body:body defaultAction:hasDefault replyToken:token navigationTarget:target actions:nil imageData:nil];
+}
+- (void)showID:(uint32_t)nid replaces:(uint32_t)replaces summary:(NSString *)summary body:(NSString *)body defaultAction:(BOOL)hasDefault replyToken:(NSString *)token navigationTarget:(NSString *)target actions:(NSArray *)actions imageData:(NSData *)image {
     if (_stopped) return;
     [self closeID:nid];
     if (replaces && replaces != nid) [self closeID:replaces];
@@ -75,14 +80,66 @@
         note.userInfo = info;
     }
     _notifications[@(nid)] = note;
+    [self setActions:actions imageData:image forID:nid];
     [self updateTimer];
     [_center deliverNotification:note];
+}
+- (void)setActions:(NSArray *)actions imageData:(NSData *)image forID:(uint32_t)nid {
+    NSUserNotification *note = _notifications[@(nid)];
+    if (_stopped || !note) return;
+    [_actions removeObjectForKey:@(nid)];
+    BOOL valid = [actions isKindOfClass:[NSArray class]] && actions.count <= 32 && actions.count % 2 == 0;
+    NSMutableSet *seen = [NSMutableSet set];
+    NSMutableArray *custom = [NSMutableArray array];
+    if (valid) for (NSUInteger i=0;i<actions.count;i+=2) {
+        id key=actions[i], label=actions[i+1];
+        if (![key isKindOfClass:[NSString class]] || ![label isKindOfClass:[NSString class]] ||
+            ![key length] || ![label length] || [key lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>128 ||
+            [label lengthOfBytesUsingEncoding:NSUTF8StringEncoding]>256 || [seen containsObject:key] ||
+            [key rangeOfString:[NSString stringWithFormat:@"%C",(unichar)0]].location!=NSNotFound ||
+            [label rangeOfString:[NSString stringWithFormat:@"%C",(unichar)0]].location!=NSNotFound) { valid=NO; break; }
+        [seen addObject:key];
+        if (![key isEqual:@"default"] && ![key isEqual:@"inline-reply"]) [custom addObjectsFromArray:@[key,label]];
+    }
+    if (valid && custom.count) _actions[@(nid)] = custom;
+}
+- (NSMenu *)actionsMenu {
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
+    [menu setAutoenablesItems:NO];
+    if (_stopped) return menu;
+    NSUInteger count=0;
+    for (NSNumber *key in [[_actions allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        NSUserNotification *note=_notifications[key];
+        if (!note || ++count>32) continue;
+        NSMenuItem *holder=[menu addItemWithTitle:note.title ?: @"Notification" action:NULL keyEquivalent:@""];
+        NSMenu *sub=[[[NSMenu alloc] initWithTitle:note.title ?: @""] autorelease]; [sub setAutoenablesItems:NO];
+        NSArray *actions=_actions[key];
+        for (NSUInteger i=0;i<actions.count;i+=2) {
+            NSMenuItem *item=[sub addItemWithTitle:actions[i+1] action:@selector(invokeAction:) keyEquivalent:@""];
+            item.target=self; item.representedObject=@{@"id":key,@"generation":note.identifier,@"action":actions[i]};
+        }
+        holder.submenu=sub;
+    }
+    return menu;
+}
+- (void)invokeAction:(NSMenuItem *)item {
+    NSDictionary *snapshot=item.representedObject;
+    if (_stopped || ![snapshot isKindOfClass:[NSDictionary class]]) return;
+    NSNumber *key=snapshot[@"id"]; NSString *action=snapshot[@"action"];
+    NSUserNotification *note=_notifications[key]; NSArray *actions=_actions[key];
+    if (!note || ![note.identifier isEqual:snapshot[@"generation"]]) return;
+    BOOL offered=NO;
+    for (NSUInteger i=0;i<actions.count;i+=2) if ([actions[i] isEqual:action]) offered=YES;
+    if (!offered || ![_delegate respondsToSelector:@selector(notifications:invokedID:action:)]) return;
+    [self closeID:key.unsignedIntValue]; // consume before app code / I/O
+    [_delegate notifications:self invokedID:key.unsignedIntValue action:action];
 }
 - (void)closeID:(uint32_t)nid {
     NSUserNotification *note = [[_notifications[@(nid)] retain] autorelease];
     if (!note) return;
     if (![_delivered containsObject:note.identifier]) [_canceled addObject:note.identifier];
     [_notifications removeObjectForKey:@(nid)];
+    [_actions removeObjectForKey:@(nid)];
     [_delivered removeObject:note.identifier];
     [_center removeDeliveredNotification:note];
     [self updateTimer];
@@ -119,6 +176,7 @@
             // The native user removed a delivered alert. This is not a message read or click.
             [_delivered removeObject:note.identifier];
             [_notifications removeObjectForKey:key];
+            [_actions removeObjectForKey:key];
             if ([_delegate respondsToSelector:@selector(notifications:dismissedID:)])
                 [_delegate notifications:self dismissedID:[key unsignedIntValue]];
         }
@@ -223,7 +281,7 @@
 }
 - (void)dealloc {
     [self stop];
-    [_center release]; [_notifications release]; [_delivered release]; [_canceled release]; [_prefix release];
+    [_actions release]; [_center release]; [_notifications release]; [_delivered release]; [_canceled release]; [_prefix release];
     [_pendingReplies release]; [_handledReplies release]; [_usedReplyTokens release]; [_handledNavigationRequests release];
     [super dealloc];
 }

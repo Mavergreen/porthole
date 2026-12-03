@@ -140,6 +140,15 @@ static void cb_notify(void *ctx, uint32_t nid, uint32_t replaces, int hasDefault
                             replyToken:token ? [NSString stringWithUTF8String:token] : nil
                       navigationTarget:target ? [NSString stringWithUTF8String:target] : nil];
 }
+static void cb_notify_rich(void *ctx, uint32_t nid, uint32_t replaces, int hasDefault, const char *summary, const char *body, const char *token, const char *target, const char *json, const void *png, size_t length) {
+    NSData *data=json ? [[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding] : nil;
+    NSArray *actions=data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    [[(PortholeAppDelegate *)ctx notificationBridge] showID:nid replaces:replaces
+        summary:summary ? [NSString stringWithUTF8String:summary] : @"" body:body ? [NSString stringWithUTF8String:body] : @""
+        defaultAction:hasDefault replyToken:token ? [NSString stringWithUTF8String:token] : nil
+        navigationTarget:target ? [NSString stringWithUTF8String:target] : nil actions:actions
+        imageData:png && length ? [NSData dataWithBytes:png length:length] : nil];
+}
 static void cb_notify_reply_result(void *ctx, uint32_t nid, const char *token, const char *status) {
     [[(PortholeAppDelegate *)ctx notificationBridge] replyResultID:nid
         token:token ? [NSString stringWithUTF8String:token] : nil
@@ -373,6 +382,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.clipboard_wants_text = cb_clipboard_wants_text;
     cb.open_url = cb_open_url;
     cb.notify = cb_notify;
+    cb.notify_rich = cb_notify_rich;
     cb.notify_close = cb_notify_close;
     cb.notify_reply_result = cb_notify_reply_result;
     cb.notification_navigation_available = cb_notification_navigation_available;
@@ -686,6 +696,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     // The action itself reopens a hidden remote window; a tray toggle could hide it again.
 }
 
+- (void)notifications:(PortholeNotifications *)notes invokedID:(uint32_t)nid action:(NSString *)action {
+    (void)notes;
+    if (_session && !_sessionEnded) rds_notification_action(_session,nid,action.UTF8String);
+}
 - (void)notifications:(PortholeNotifications *)notes repliedID:(uint32_t)nid token:(NSString *)token text:(NSString *)text {
     if (_session) rds_notification_reply(_session, nid, [token UTF8String], [text UTF8String]);
     else [notes replyResultID:nid token:token status:@"unknown"];
@@ -833,6 +847,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     } else {
         [m addItem:[NSMenuItem separatorItem]];
     }
+    NSMenuItem *notifications=[m addItemWithTitle:@"Notifications" action:NULL keyEquivalent:@""];
+    notifications.tag=307; notifications.submenu=[[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
     [self addItemTo:m title:@"Quit" shortcut:nil action:@selector(menuQuit:) tabLoc:tabLoc];
     return m;
 }
@@ -857,6 +873,11 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // As on a modern Mac, the 1Password tray menu's Lock grays out while the app is locked.
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [[menu itemWithTag:1] setEnabled:PortholeLockItemEnabled([_titles allValues])];
+    NSMenuItem *notifications = [menu itemWithTag:307];
+    if (notifications) {
+        notifications.submenu=[_notifications actionsMenu] ?: [[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
+        notifications.enabled=notifications.submenu.numberOfItems>0;
+    }
     NSMenuItem *upd = [menu itemWithTag:2];
     if (!upd) return;
     NSString *cache = [[[NSProcessInfo processInfo] environment][@"PORTHOLE_CACHE_DIR"] length]
@@ -970,6 +991,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
              action:@selector(orderFrontStandardAboutPanel:) key:@"" target:nil];
     // Check for Updates… / Restart to Update; menuNeedsUpdate: decides which, as the menu opens.
     [[self item:appMenu title:@"Check for Updates\u2026" action:@selector(menuCheckForUpdates:) key:@"" target:self] setTag:2];
+    NSMenuItem *notifications=[appMenu addItemWithTitle:@"Notifications" action:NULL keyEquivalent:@""];
+    notifications.tag=307; notifications.submenu=[[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
     [appMenu setDelegate:self];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [self item:appMenu title:[@"Hide " stringByAppendingString:app] action:@selector(hide:) key:@"h" target:nil];
