@@ -141,7 +141,7 @@ BOOL PortholeValidateNativeUIRequest(id request) {
     if (![request isKindOfClass:[NSDictionary class]] || ![NSJSONSerialization isValidJSONObject:request]) return NO;
     NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:NULL];
     if (!data || data.length > 262144 ||
-        !checkKeys(request, @[@"request_id", @"kind", @"scope", @"owner", @"title", @"message", @"fields", @"actions", @"anchor"])) return NO;
+        !checkKeys(request, @[@"request_id", @"kind", @"scope", @"owner", @"title", @"message", @"fields", @"actions", @"anchor", @"escape_action"])) return NO;
     NSString *requestID = request[@"request_id"];
     if (!boundedString(requestID, 32, YES) || requestID.length != 32 ||
         [requestID rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) return NO;
@@ -163,6 +163,9 @@ BOOL PortholeValidateNativeUIRequest(id request) {
     id actions = request[@"actions"];
     if (![actions isKindOfClass:[NSArray class]] || ![actions count] || [actions count] > 16) return NO;
     NSMutableSet *ids = [NSMutableSet set];
+    NSString *escape = request[@"escape_action"];
+    if (escape && (popup || !boundedString(escape, 256, YES))) return NO;
+    BOOL escapeAvailable = NO;
     NSUInteger defaults = 0, cancels = 0, enabled = 0;
     for (id action in actions) {
         if (![action isKindOfClass:[NSDictionary class]] ||
@@ -176,8 +179,9 @@ BOOL PortholeValidateNativeUIRequest(id request) {
         defaults += [action[@"default"] boolValue];
         cancels += [action[@"cancel"] boolValue];
         enabled += available(action);
+        if ([escape isEqual:action[@"id"]] && available(action)) escapeAvailable = YES;
     }
-    return enabled && defaults <= 1 && cancels <= 1;
+    return enabled && defaults <= 1 && cancels <= 1 && (!escape || (escapeAvailable && !cancels));
 }
 
 BOOL PortholeValidateNativeUIValues(NSDictionary *request, NSString *actionID, NSDictionary *values) {

@@ -51,7 +51,6 @@ class NativeUIRouterTests(unittest.TestCase):
         self.assertEqual(self.viewer.packets[0][0], 'porthole-native-ui-request')
         self.router.presented(Peer(), self.token)
         self.router.result(Peer(), self.answer)
-        self.router.result(self.viewer, self.answer)
         self.assertEqual(self.responses, [])
         self.router.presented(self.viewer, self.token)
         self.router.result(self.viewer, self.answer)
@@ -62,6 +61,11 @@ class NativeUIRouterTests(unittest.TestCase):
         self.start()
         self.router.presented(self.viewer, self.token)
         self.answer['values']['format'] = 'Plain text'
+        self.router.result(self.viewer, self.answer)
+        self.assertEqual(self.responses[0]['outcome'], 'cancelled')
+
+    def test_accepted_result_without_acknowledgement_cancels(self):
+        self.start()
         self.router.result(self.viewer, self.answer)
         self.assertEqual(self.responses[0]['outcome'], 'cancelled')
 
@@ -82,6 +86,11 @@ class NativeUIRouterTests(unittest.TestCase):
         self.start(still_current=lambda: False)
         self.router.presented(self.viewer, self.token)
         self.router.result(self.viewer, self.answer)
+        self.assertEqual(self.responses[0]['outcome'], 'cancelled')
+
+    def test_remapped_owner_cannot_fall_back_to_stock(self):
+        self.start(still_current=lambda: False)
+        self.router.result(self.viewer, {'request_id': self.token, 'outcome': 'unavailable'})
         self.assertEqual(self.responses[0]['outcome'], 'cancelled')
 
     def test_requester_loss_cancels_only_owned_request(self):

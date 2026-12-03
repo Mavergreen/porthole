@@ -657,6 +657,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:reply];
         payload[@"request_id"] = token;
         NSData *bytes = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
+        if (!bytes || bytes.length > 262144)
+            bytes = [NSJSONSerialization dataWithJSONObject:@{@"outcome":@"cancelled", @"request_id":token}
+                                                      options:0 error:NULL];
         NSString *wire = [[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] autorelease];
         if (wire) rds_native_ui_result(_session, wire.UTF8String);
     };

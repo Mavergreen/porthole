@@ -259,12 +259,13 @@ class NativeUIRouter:
         record = self.pending.get(token)
         if not record or record.viewer is not viewer:
             return
-        status = response.get('outcome')
-        if status == 'accepted' and not record.shown:
+        if not record.current():
+            self.finish(token, 'cancelled')
             return
-        if status == 'accepted':
+        status = response.get('outcome')
+        if status == 'accepted' and record.shown:
             try:
-                valid = record.current() and native_ui_values_valid(
+                valid = native_ui_values_valid(
                     record.request, response.get('action_id'), response.get('values'))
             except (TypeError, UnicodeError, ValueError):
                 valid = False

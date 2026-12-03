@@ -51,7 +51,22 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
     popup.enabled = first != nil;
 }
 
-@interface PortholeNativeUIPresentation : NSObject <NSWindowDelegate, NSMenuDelegate>
+@protocol PortholeNativeUIPanelDelegate <NSWindowDelegate>
+- (BOOL)handleEscape;
+@end
+
+@interface PortholeNativeUIPanel : NSPanel
+@end
+
+@implementation PortholeNativeUIPanel
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ([event.charactersIgnoringModifiers isEqual:@"\033"] &&
+        [(id<PortholeNativeUIPanelDelegate>)self.delegate handleEscape]) return YES;
+    return [super performKeyEquivalent:event];
+}
+@end
+
+@interface PortholeNativeUIPresentation : NSObject <PortholeNativeUIPanelDelegate, NSMenuDelegate>
 @property(nonatomic, readonly) NSWindow *parent;
 @property(nonatomic, readonly) BOOL applicationModal;
 - (instancetype)initWithRequest:(NSDictionary *)request parent:(NSWindow *)parent
@@ -234,15 +249,18 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
     CGFloat headingHeight = [_request[@"message"] length] ? 72 : 32;
     CGFloat buttonHeight = 36 * ((actions.count + 2) / 3);
     CGFloat height = 22 + headingHeight + controlsHeight + buttonHeight;
-    _panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 460, height)
+    _panel = [[PortholeNativeUIPanel alloc] initWithContentRect:NSMakeRect(0, 0, 460, height)
                    styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:NO];
     _panel.releasedWhenClosed = NO;
     _panel.title = _request[@"title"];
     _panel.delegate = self;
 
     NSView *content = _panel.contentView;
-    if ([_request[@"message"] length])
-        [content addSubview:label(_request[@"message"], NSMakeRect(24, height-68, 412, 56))];
+    if ([_request[@"message"] length]) {
+        NSTextField *message = label(_request[@"message"], NSMakeRect(24, height-68, 412, 56));
+        [(NSCell *)message.cell setWraps:YES];
+        [content addSubview:message];
+    }
     NSMutableArray *keyViews = [NSMutableArray array];
     if (fieldHeight > 0) {
         NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSMakeRect(24, 12 + buttonHeight, 414, controlsHeight)] autorelease];
@@ -319,7 +337,7 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         if ([type isEqual:@"label"]) continue;
         NSArray *controls = _controls[identifier];
         id control = controls.firstObject, value = nil;
-        if ([type isEqual:@"bool"]) value = @([control state] == NSOnState);
+        if ([type isEqual:@"bool"]) value = [control state] == NSOnState ? @YES : @NO;
         else if ([type isEqual:@"choice"]) value = [[control selectedItem] representedObject];
         else if ([type isEqual:@"multi_choice"]) {
             NSMutableArray *selected = [NSMutableArray array];
@@ -338,13 +356,27 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         NSBeep();
         return;
     }
-    [self finish:@{@"outcome":@"accepted", @"action_id":actionID, @"values":values}];
+    NSDictionary *response = @{@"outcome":@"accepted", @"request_id":_request[@"request_id"],
+                               @"action_id":actionID, @"values":values};
+    NSData *encoded = [NSJSONSerialization dataWithJSONObject:response options:0 error:NULL];
+    if (!encoded || encoded.length > 262144) {
+        NSBeep();
+        return;
+    }
+    [self finish:response];
 }
 
 - (void)cancel { [self finish:outcome(@"cancelled")]; }
 
+- (BOOL)handleEscape {
+    NSString *action = _request[@"escape_action"];
+    if (!action) return NO;
+    [self submit:action];
+    return YES;
+}
+
 - (BOOL)windowShouldClose:(id)sender {
-    [self cancel];
+    if (![self handleEscape]) [self cancel];
     return NO;
 }
 
@@ -399,7 +431,7 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
 - (void)presentRequest:(NSDictionary *)request parent:(NSWindow *)parent
              presented:(void (^)(void))presented completion:(PortholeNativeUICompletion)completion {
     if (!PortholeValidateNativeUIRequest(request) ||
-        ([request[@"scope"] isEqual:@"window"] && (!parent || parent.attachedSheet))) {
+        ([request[@"scope"] isEqual:@"window"] && !parent)) {
         completion(outcome(@"unavailable"));
         return;
     }
@@ -409,7 +441,7 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         completion(outcome(@"cancelled"));
         return;
     }
-    if ([self blocksParent:parent applicationModal:application]) {
+    if (parent.attachedSheet || [self blocksParent:parent applicationModal:application]) {
         completion(outcome(@"cancelled"));
         return;
     }
