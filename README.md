@@ -27,6 +27,14 @@ forwarding is disabled. These features require a matching viewer and container
 image. Multiple apps can see the same hardware. Simultaneous access to a
 physical input depends on the device and its driver.
 
+## Native dialogs and menus
+
+Porthole can present a Linux app's standard alerts, choices, forms, and some
+contextual menus as native Mavericks controls. In Signal, the custom
+disappearing-message timer uses an AppKit sheet attached to the conversation
+window. Coverage varies by toolkit and entry point.
+[Native UI coverage](docs/native-ui-coverage.md)
+
 ## Notifications and unread badges
 
 Linux app notifications appear in the Mac's Notification Center. Clicking an alert
