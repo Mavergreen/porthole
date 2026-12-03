@@ -21,7 +21,7 @@ static _Atomic(int) playbackCount;
     device->_name = [name copy];
     return device;
 }
-+ (instancetype)defaultAudioDeviceWithKind:(NSString *)kind {
++ (instancetype)defaultAudioDeviceWithKind:(NSString *)kind deviceName:(NSString *)name {
     return [self deviceWithKind:kind uid:nil name:@"System Default"];
 }
 - (NSString *)endpointIDForApp:(NSString *)app salt:(NSData *)salt { return self.uid; }
@@ -31,6 +31,13 @@ static _Atomic(int) playbackCount;
 NSString * const PortholeDeviceInput = @"input";
 NSString * const PortholeDeviceOutput = @"output";
 NSString * const PortholeDeviceCamera = @"camera";
+
+PortholeDevice *PortholeDeviceWithUID(NSArray *devices, NSString *kind, NSString *uid) {
+    for (PortholeDevice *device in devices)
+        if ([device.kind isEqual:kind] && [device.uid isEqual:uid]) return device;
+    return nil;
+}
+
 
 @implementation PortholeDeviceInventory
 + (NSArray *)audioDevices {

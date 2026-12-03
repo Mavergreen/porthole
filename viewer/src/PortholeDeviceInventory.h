@@ -8,7 +8,7 @@ extern NSString * const PortholeDeviceCamera;
 @property(readonly, copy) NSString *kind;
 @property(readonly, copy) NSString *uid;
 @property(readonly, copy) NSString *name;
-+ (instancetype)defaultAudioDeviceWithKind:(NSString *)kind;
++ (instancetype)defaultAudioDeviceWithKind:(NSString *)kind deviceName:(NSString *)name;
 + (instancetype)deviceWithKind:(NSString *)kind uid:(NSString *)uid name:(NSString *)name;
 // Linux sees this identity instead of the Mac's hardware UID. Use the same
 // installation salt across launches and a different app identifier per wrapper.

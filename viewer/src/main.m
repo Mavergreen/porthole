@@ -1312,9 +1312,12 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
 - (NSMenu *)soundOutputMenu {
     NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"Sound Output"] autorelease];
     NSString *selected = [self selectedSoundOutputUID];
-    NSMenuItem *system = [self item:menu title:@"System Default" action:@selector(selectSoundOutput:) key:@"" target:self];
-    system.state = selected ? NSOffState : NSOnState;
     NSArray *devices = [PortholeDeviceInventory audioDevices];
+    NSString *defaultUID = [PortholeDeviceInventory defaultAudioDeviceUIDForKind:PortholeDeviceOutput];
+    PortholeDevice *hardware = PortholeDeviceWithUID(devices, PortholeDeviceOutput, defaultUID);
+    PortholeDevice *systemDevice = [PortholeDevice defaultAudioDeviceWithKind:PortholeDeviceOutput deviceName:hardware.name];
+    NSMenuItem *system = [self item:menu title:systemDevice.name action:@selector(selectSoundOutput:) key:@"" target:self];
+    system.state = selected ? NSOffState : NSOnState;
     for (PortholeDevice *device in devices) {
         if (![device.kind isEqual:PortholeDeviceOutput]) continue;
         NSMenuItem *item = [self item:menu title:device.name action:@selector(selectSoundOutput:) key:@"" target:self];

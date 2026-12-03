@@ -40,15 +40,17 @@ static NSDictionary *DeviceCatalog(NSString *app, NSData *salt, BOOL allowCaptur
     NSMutableDictionary *catalog = [NSMutableDictionary dictionary];
     NSCharacterSet *controls = [NSCharacterSet controlCharacterSet];
     if (camera && !allowCapture) return catalog;
+    NSArray *devices = camera ? [PortholeDeviceInventory devices] : [PortholeDeviceInventory audioDevices];
     if (!camera) {
         for (NSString *kind in (allowCapture ? @[PortholeDeviceOutput, PortholeDeviceInput] : @[PortholeDeviceOutput])) {
-            if (![PortholeDeviceInventory defaultAudioDeviceUIDForKind:kind]) continue;
-            PortholeDevice *device = [PortholeDevice defaultAudioDeviceWithKind:kind];
+            NSString *uid = [PortholeDeviceInventory defaultAudioDeviceUIDForKind:kind];
+            if (!uid) continue;
+            PortholeDevice *hardware = PortholeDeviceWithUID(devices, kind, uid);
+            PortholeDevice *device = [PortholeDevice defaultAudioDeviceWithKind:kind deviceName:hardware.name];
             NSString *endpoint = [device endpointIDForApp:app salt:salt];
             if (endpoint) catalog[endpoint] = device;
         }
     }
-    NSArray *devices = camera ? [PortholeDeviceInventory devices] : [PortholeDeviceInventory audioDevices];
     for (PortholeDevice *device in devices) {
         if (camera != [device.kind isEqual:PortholeDeviceCamera]) continue;
         if (!allowCapture && [device.kind isEqual:PortholeDeviceInput]) continue;
