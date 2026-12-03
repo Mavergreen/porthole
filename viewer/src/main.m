@@ -46,6 +46,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 - (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title;
 - (void)windowWid:(long)wid retitled:(NSString *)title;
 - (void)windowWid:(long)wid resizedTo:(NSSize)size;
+- (void)raiseWindowWid:(long)wid;
 - (void)drawWid:(long)wid rect:(NSRect)rect encoding:(NSString *)enc
          pixels:(const void *)pixels length:(size_t)len rowstride:(int)rowstride;
 - (void)lostWid:(long)wid;
@@ -201,6 +202,9 @@ static void cb_reset_cursor(void *ctx) { [(PortholeAppDelegate *)ctx resetCursor
 static void cb_new_tray(void *ctx, long wid, int w, int h) { [(PortholeAppDelegate *)ctx newTrayWid:wid w:w h:h]; }
 static void cb_window_resized(void *ctx, long wid, int w, int h) {
     [(PortholeAppDelegate *)ctx windowWid:wid resizedTo:NSMakeSize(w, h)];
+}
+static void cb_window_raise(void *ctx, long wid) {
+    [(PortholeAppDelegate *)ctx raiseWindowWid:wid];
 }
 static void cb_window_title(void *ctx, long wid, const char *title) {
     [(PortholeAppDelegate *)ctx windowWid:wid retitled:(title ? [NSString stringWithUTF8String:title] : nil)];
@@ -407,6 +411,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.new_tray = cb_new_tray;
     cb.window_title = cb_window_title;
     cb.window_resized = cb_window_resized;
+    cb.window_raise = cb_window_raise;
     cb.audio_out = cb_audio_out;
     cb.disconnected = cb_disconnected;
     _audio = [[PortholeAudioPlayer alloc] init];
@@ -515,6 +520,12 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         [[NSRunningApplication currentApplication]
             activateWithOptions:NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps];
     }
+}
+
+- (void)raiseWindowWid:(long)wid {
+    // A remote raise changes ordering within the active app. It cannot steal
+    // focus from another Mac app.
+    if (!_sessionEnded && [NSApp isActive]) [_windows[@(wid)] showFront];
 }
 
 - (void)drawWid:(long)wid rect:(NSRect)rect encoding:(NSString *)enc

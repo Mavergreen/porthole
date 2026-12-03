@@ -121,6 +121,9 @@ typedef struct rds_callbacks {
     /* The app resized its own window (or popup) to (w,h): e.g. a prompt that grew to fit its text. */
     void (*window_resized)(void *ctx, long wid, int w, int h);
 
+    /* The remote app requested that one of its managed windows come forward. */
+    void (*window_raise)(void *ctx, long wid);
+
     /* The remote app is playing sound. (data,len) is one chunk of an encoded audio
      * stream; `codec` names the format ("mp3"). The shell decodes + plays it. A
      * (NULL,0) chunk (codec="") signals the stream stopped -> flush/reset. Unlike the

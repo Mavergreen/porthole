@@ -815,7 +815,11 @@ static NSString *PortholeKeyname(unichar c) {
     [_window setFrameOrigin:NSMakePoint(NSMinX(sf) + (NSWidth(sf) - NSWidth(wf)) / 2,
                                         NSMinY(sf) + (NSHeight(sf) - NSHeight(wf)) / 2)];
 }
-- (void)showFront { [_window makeKeyAndOrderFront:nil]; [_window orderFrontRegardless]; }
+- (void)showFront {
+    if ([_window isMiniaturized]) [_window deminiaturize:nil];
+    [_window makeKeyAndOrderFront:nil];
+    [_window orderFrontRegardless];
+}
 // Show this popup AS the key window (Quick Access needs the keyboard). Opting a
 // popup into key means it captures typing itself, so summoning it doesn't require
 // the main window to be shown/focused.

@@ -326,3 +326,8 @@ add_executable(test_file_dialog_wire tests/test_file_dialog_wire.m ${RDS_XPRA_SO
 target_include_directories(test_file_dialog_wire PRIVATE src)
 target_link_libraries(test_file_dialog_wire PRIVATE ${COCOA_LIBRARY})
 add_test(NAME file_dialog_wire COMMAND test_file_dialog_wire)
+
+add_executable(test_window_raise_wire tests/test_window_raise_wire.m ${RDS_XPRA_SOURCES})
+target_include_directories(test_window_raise_wire PRIVATE src)
+target_link_libraries(test_window_raise_wire PRIVATE ${COCOA_LIBRARY})
+add_test(NAME window_raise_wire COMMAND test_window_raise_wire)

@@ -398,6 +398,12 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         NSString *title = PortholeTitleFromMetadata(p[2]);
         if (title && _cb.window_title) _cb.window_title(_cb.ctx, [p[1] integerValue], [title UTF8String]);
     }
+    else if ([type isEqualToString:@"raise-window"] || [type isEqualToString:@"window-raise"]) {
+        if (p.count != 2 || ![p[1] isKindOfClass:[NSNumber class]]) return;
+        long wid = [p[1] longValue];
+        if (wid > 0 && ![_orWids containsObject:@(wid)] && _cb.window_raise)
+            _cb.window_raise(_cb.ctx, wid);
+    }
     else if (PortholeAppResize(type, p, &rWid, &rW, &rH)) {
         if (_cb.window_resized) _cb.window_resized(_cb.ctx, rWid, rW, rH);
     }
