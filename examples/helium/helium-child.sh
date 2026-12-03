@@ -24,6 +24,10 @@ eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets 2>/dev/nu
 
 . /usr/local/lib/porthole-file-dialog-env.sh
 
+if [ -f /usr/local/lib/porthole_device_session.py ]; then
+  python3 /usr/local/lib/porthole_device_session.py >"$XDG_RUNTIME_DIR/porthole-audio.log" 2>&1 &
+fi
+
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
 # usually need none. Set them per-app via APP_FLAGS.)

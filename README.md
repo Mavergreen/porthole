@@ -10,6 +10,20 @@ So wrap it up in a little purpose-specific Mac app that makes it feel as native 
 
 Porthole makes those Mac apps for you.
 
+## Audio and cameras
+
+Presets with `AUDIO=yes` expose named Mac audio devices in the Linux app's
+audio picker. **Sound Output** in the Mac app routes the regular Xpra playback.
+Use the app's own picker to choose a specific device. **Forward Mac
+Microphones** enables Mac inputs for that app.
+
+Presets with `CAMERA=yes` expose cameras to apps that support the PipeWire
+Camera portal. **Forward Mac Cameras** enables them for the current app.
+The camera and microphone controls show when capture is in use. Capture starts
+when the Linux app opens an enabled device and ends when the stream closes or
+forwarding is disabled. These features require a matching viewer and container
+image.
+
 ## Notifications and unread badges
 
 Linux app notifications appear in the Mac's Notification Center. Clicking an alert

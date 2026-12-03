@@ -35,6 +35,10 @@ chmod 700 /run/user/1000
 # XCURSOR_SIZE: xpra's virtual screen is 8192x4096 with no DPI, so libXcursor would default to its
 # short side / 48 (85 px) and apps draw cursors 3-4x a Mac's. 24 is X's usual size. (A Retina viewer
 # would want twice this and to show the image at half size.)
+# Do not let a missing named microphone silently switch to another source.
+if [ -f /usr/local/share/porthole/pulse/daemon.conf ]; then
+  export PULSE_CONFIG_PATH=/usr/local/share/porthole/pulse
+fi
 exec env HOME=/home/helium XDG_RUNTIME_DIR=/run/user/1000 XCURSOR_SIZE=24 \
   setpriv --reuid helium --regid helium --init-groups \
     -- xpra start "$XPRA_DISPLAY" --daemon=no --bind="$XPRA_SOCKET" \

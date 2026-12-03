@@ -5,6 +5,8 @@
 #import "PortholeWindow.h"
 #import "PortholeAudioPlayer.h"
 #import "PortholeDeviceInventory.h"
+#import "PortholeDeviceSession.h"
+#import <sys/stat.h>
 #import "PortholeMenuController.h"
 #import "PortholeStaticMenuProducer.h"
 #import "PortholeRemoteMenuProducer.h"
@@ -89,6 +91,10 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     EventHotKeyRef _hotKeyRef;     // global Quick Access hotkey (Cmd-Shift-Space)
     EventHotKeyRef _lockHotKeyRef; // global Lock hotkey (Cmd-Shift-L)
     NSTimer *_outputRouteTimer;
+    PortholeDeviceBridge *_deviceBridge;
+    PortholeDeviceBridge *_cameraBridge;
+    NSString *_deviceSocketDirectory;
+    BOOL _deviceBridgeSleeping;
     PortholeAudioPlayer *_audio;     // plays the app's forwarded audio out the speakers
     PortholeMenuController *_menuController;
     PortholeStaticMenuProducer *_staticMenu;   // retained
@@ -365,6 +371,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 }
 
 - (void)connectToSocket:(NSString *)socketPath {
+    NSString *mediaPeer = [[self appSlug] stringByAppendingString:@"-xpra.sock"];
+    if ([socketPath isAbsolutePath] && [[socketPath lastPathComponent] isEqual:mediaPeer])
+        _deviceSocketDirectory = [[socketPath stringByDeletingLastPathComponent] copy];
     // Auto-recovery marker: the launcher's watcher relaunches us iff this file exists
     // when we exit (a lost backend), vs a deliberate Quit (no marker). Derive it from the
     // socket path both sides share; clear any stale one so a past crash can't relaunch us.
@@ -401,6 +410,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.audio_out = cb_audio_out;
     cb.disconnected = cb_disconnected;
     _audio = [[PortholeAudioPlayer alloc] init];
+    NSNotificationCenter *workspace = [[NSWorkspace sharedWorkspace] notificationCenter];
+    [workspace addObserver:self selector:@selector(audioDevicesWillSleep:) name:NSWorkspaceWillSleepNotification object:nil];
+    [workspace addObserver:self selector:@selector(audioDevicesDidWake:) name:NSWorkspaceDidWakeNotification object:nil];
     [self refreshSoundOutput];
     _outputRouteTimer = [[NSTimer timerWithTimeInterval:2.0 target:self selector:@selector(refreshSoundOutput:)
         userInfo:nil repeats:YES] retain];
@@ -1003,6 +1015,14 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     notifications.tag=307; notifications.submenu=[[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
     NSMenuItem *soundOutput = [appMenu addItemWithTitle:@"Sound Output" action:NULL keyEquivalent:@""];
     soundOutput.tag = 308;
+    NSMenuItem *microphone = [self item:appMenu title:@"Forward Mac Microphones"
+                                  action:@selector(toggleMicrophoneForwarding:) key:@"" target:self];
+    microphone.tag = 309;
+    microphone.hidden = YES;
+    NSMenuItem *camera = [self item:appMenu title:@"Forward Mac Cameras"
+                              action:@selector(toggleCameraForwarding:) key:@"" target:self];
+    camera.tag = 310;
+    camera.hidden = YES;
     soundOutput.submenu = [[[NSMenu alloc] initWithTitle:@"Sound Output"] autorelease];
     [appMenu setDelegate:self];
     [appMenu addItem:[NSMenuItem separatorItem]];
@@ -1183,6 +1203,75 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [self performSelector:@selector(syncDockPresence) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
 }
 static NSString * const PortholeSoundOutputKey = @"PortholeSoundOutputUID";
+static NSString * const PortholeMicrophoneForwardingKey = @"PortholeMicrophoneForwarding";
+static NSString * const PortholeCameraForwardingKey = @"PortholeCameraForwarding";
+static NSString * const PortholeDeviceSaltKey = @"PortholeDeviceSalt";
+
+- (PortholeDeviceBridge *)newDeviceBridgeForCamera:(BOOL)camera {
+    NSString *app = [self appSlug];
+    NSString *name = [app stringByAppendingString:camera ? @"-camera.sock" : @"-audio.sock"];
+    NSString *path = [_deviceSocketDirectory stringByAppendingPathComponent:name];
+    if (!path.length) return nil;
+    struct stat socketInfo;
+    if (lstat(path.fileSystemRepresentation, &socketInfo) || !S_ISSOCK(socketInfo.st_mode) ||
+        socketInfo.st_uid != getuid() || (socketInfo.st_mode & 0077)) return nil;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSData *salt = [defaults dataForKey:PortholeDeviceSaltKey];
+    if (salt.length != 32) {
+        uint8_t random[32];
+        arc4random_buf(random, sizeof(random));
+        salt = [NSData dataWithBytes:random length:sizeof(random)];
+        [defaults setObject:salt forKey:PortholeDeviceSaltKey];
+    }
+    return [[PortholeDeviceBridge alloc] initWithSocketPath:path app:app salt:salt camera:camera];
+}
+
+- (void)refreshCaptureMenu:(NSInteger)tag bridge:(PortholeDeviceBridge *)bridge preference:(NSString *)key
+                     name:(NSString *)name {
+    NSMenuItem *item = [[[NSApp mainMenu] itemAtIndex:0].submenu itemWithTag:tag];
+    item.hidden = bridge == nil;
+    if (!bridge) return;
+    bridge.captureAllowed = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+    if (!bridge.running) [bridge start];
+    item.title = bridge.captureInUse ? [name stringByAppendingString:@" (In Use)"] : name;
+    item.state = bridge.captureAllowed ? NSOnState : NSOffState;
+}
+
+- (void)refreshDeviceBridge {
+    if (_deviceBridgeSleeping || _sessionEnded) return;
+    if (!_deviceBridge) _deviceBridge = [self newDeviceBridgeForCamera:NO];
+    if (!_cameraBridge) _cameraBridge = [self newDeviceBridgeForCamera:YES];
+    [self refreshCaptureMenu:309 bridge:_deviceBridge preference:PortholeMicrophoneForwardingKey name:@"Forward Mac Microphones"];
+    [self refreshCaptureMenu:310 bridge:_cameraBridge preference:PortholeCameraForwardingKey name:@"Forward Mac Cameras"];
+}
+
+- (void)toggleCapturePreference:(NSString *)key {
+    if (_sessionEnded || _deviceBridgeSleeping) return;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL enabled = ![defaults boolForKey:key];
+    [defaults setBool:enabled forKey:key];
+    if (!enabled && [key isEqual:PortholeCameraForwardingKey]) [_cameraBridge stop];
+    [self refreshDeviceBridge];
+}
+
+- (void)toggleMicrophoneForwarding:(id)sender {
+    if (_deviceBridge) [self toggleCapturePreference:PortholeMicrophoneForwardingKey];
+}
+
+- (void)toggleCameraForwarding:(id)sender {
+    if (_cameraBridge) [self toggleCapturePreference:PortholeCameraForwardingKey];
+}
+
+- (void)audioDevicesWillSleep:(NSNotification *)notification {
+    _deviceBridgeSleeping = YES;
+    [_deviceBridge stop];
+    [_cameraBridge stop];
+}
+
+- (void)audioDevicesDidWake:(NSNotification *)notification {
+    _deviceBridgeSleeping = NO;
+    [self refreshDeviceBridge];
+}
 
 - (NSString *)selectedSoundOutputUID {
     return [[NSUserDefaults standardUserDefaults] stringForKey:PortholeSoundOutputKey];
@@ -1202,6 +1291,7 @@ static NSString * const PortholeSoundOutputKey = @"PortholeSoundOutputUID";
 - (void)refreshSoundOutput:(NSTimer *)timer {
     (void)timer;
     [self refreshSoundOutput];
+    [self refreshDeviceBridge];
 }
 
 - (void)selectSoundOutput:(NSMenuItem *)item {
@@ -1241,6 +1331,8 @@ static NSString * const PortholeSoundOutputKey = @"PortholeSoundOutputUID";
 - (void)sessionDisconnected {
     if (_sessionEnded) return;
     _sessionEnded = YES;
+    [_deviceBridge stop];
+    [_cameraBridge stop];
     [_outputRouteTimer invalidate];
     [_remoteMenu stop];
     [_fileDialogs stop];
@@ -1263,7 +1355,7 @@ static NSString * const PortholeSoundOutputKey = @"PortholeSoundOutputUID";
     return _replyRecoveryWindows.count ? NSTerminateCancel : NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification; [_outputRouteTimer invalidate]; [_fileDialogs stop]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
+    (void)notification; [_deviceBridge stop]; [_cameraBridge stop]; [_outputRouteTimer invalidate]; [_fileDialogs stop]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
 }
 - (void)dealloc {
     _fileDialogs.delegate=nil; [_fileDialogs stop]; [_fileDialogs release];
@@ -1273,6 +1365,10 @@ static NSString * const PortholeSoundOutputKey = @"PortholeSoundOutputUID";
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     [_trayArt release];
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
+    [_deviceBridge stop]; [_deviceBridge release];
+    [_cameraBridge stop]; [_cameraBridge release];
+    [_deviceSocketDirectory release];
     [_outputRouteTimer invalidate]; [_outputRouteTimer release];
     [_audio release];
     for (PortholeReplyRecovery *recovery in _replyRecoveryWindows) recovery.delegate = nil;

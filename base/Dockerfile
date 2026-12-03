@@ -102,6 +102,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY porthole-menu-daemon.py /usr/local/bin/porthole-menu-daemon.py
 RUN chmod 755 /usr/local/bin/porthole-menu-daemon.py
 COPY mac-fonts.conf /etc/fonts/conf.d/09-mac-fonts.conf
+COPY porthole_camera_endpoint.py porthole_camera_session.py porthole_camera_access.py /usr/local/lib/
+COPY camera/porthole-camera.portal /usr/share/xdg-desktop-portal/portals/
+COPY camera/org.freedesktop.impl.portal.desktop.porthole_camera.service /usr/share/dbus-1/services/
+COPY camera/porthole-camera.conf /usr/local/share/porthole/camera/
+COPY porthole_device_endpoints.py porthole_device_session.py /usr/local/lib/
+RUN mkdir -p /usr/local/share/porthole/pulse \
+    && printf '.include /etc/pulse/daemon.conf\nrescue-streams = no\n' > /usr/local/share/porthole/pulse/daemon.conf
 COPY porthole-notification-replies.py /usr/local/lib/porthole-notification-replies.py
 COPY porthole-notification-broker /usr/local/bin/porthole-notification-broker
 RUN chmod 755 /usr/local/bin/porthole-notification-broker \

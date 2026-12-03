@@ -51,8 +51,27 @@ export GTK_THEME="${OP_GTK_THEME:-Adwaita:dark}"
 mkdir -p "$HOME/.config/gtk-3.0"
 printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > "$HOME/.config/gtk-3.0/settings.ini"
 #@ENDIF
+#@IF CAMERA
+if [ -f /usr/local/lib/porthole_camera_session.py ]; then
+  pipewire >"$XDG_RUNTIME_DIR/porthole-pipewire.log" 2>&1 &
+  _pipewire_tries=0
+  while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ] && [ "$_pipewire_tries" -lt 40 ]; do
+    _pipewire_tries=$((_pipewire_tries + 1))
+    sleep .05
+  done
+  wireplumber >"$XDG_RUNTIME_DIR/porthole-wireplumber.log" 2>&1 &
+  python3 /usr/local/lib/porthole_camera_session.py >"$XDG_RUNTIME_DIR/porthole-camera.log" 2>&1 &
+fi
+
+#@ENDIF
 . /usr/local/lib/porthole-file-dialog-env.sh
 
+#@IF AUDIO
+if [ -f /usr/local/lib/porthole_device_session.py ]; then
+  python3 /usr/local/lib/porthole_device_session.py >"$XDG_RUNTIME_DIR/porthole-audio.log" 2>&1 &
+fi
+
+#@ENDIF
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
 # usually need none. Set them per-app via APP_FLAGS.)

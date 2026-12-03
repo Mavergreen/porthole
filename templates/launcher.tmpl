@@ -290,6 +290,35 @@ if ! bridge_current "$MENU_TUNNEL_PID"; then
     docker exec -i "$CONTAINER" s6-ipcclient /run/user/1000/porthole-menu.sock s6-ioconnect </dev/null >/dev/null 7>&- &
   echo $! > "$MENU_TUNNEL_PID"
 fi
+#@IF AUDIO
+AUDIO_TUNNEL_PID=
+# The matching base starts this private app-user device broker as an Xpra child.
+# Older images keep playing their normal Xpra audio.
+if docker exec "$CONTAINER" test -f /usr/local/lib/porthole_device_session.py; then
+  AUDIO_SOCK="${TMPDIR:-/tmp}/@SLUG@-audio.sock"
+  AUDIO_TUNNEL_PID="${TMPDIR:-/tmp}/@SLUG@-audio-sock.$PORT.pid"
+  if ! bridge_current "$AUDIO_TUNNEL_PID"; then
+    rm -f "$AUDIO_SOCK"
+    (umask 077; exec env PATH="$ENGINE_BIN_DIR:$PATH" "$IPCSERVER" -a 0600 "$AUDIO_SOCK" \
+      docker exec -i "$CONTAINER" s6-ipcclient /run/user/1000/porthole-audio.sock s6-ioconnect) </dev/null >/dev/null 7>&- &
+    echo $! > "$AUDIO_TUNNEL_PID"
+  fi
+fi
+#@ENDIF
+#@IF CAMERA
+CAMERA_TUNNEL_PID=
+# The matching base starts this private app-user device broker as an Xpra child.
+if docker exec "$CONTAINER" test -f /usr/local/lib/porthole_camera_session.py; then
+  CAMERA_SOCK="${TMPDIR:-/tmp}/@SLUG@-camera.sock"
+  CAMERA_TUNNEL_PID="${TMPDIR:-/tmp}/@SLUG@-camera-sock.$PORT.pid"
+  if ! bridge_current "$CAMERA_TUNNEL_PID"; then
+    rm -f "$CAMERA_SOCK"
+    (umask 077; exec env PATH="$ENGINE_BIN_DIR:$PATH" "$IPCSERVER" -a 0600 "$CAMERA_SOCK" \
+      docker exec -i "$CONTAINER" s6-ipcclient /run/user/1000/porthole-camera.sock s6-ioconnect) </dev/null >/dev/null 7>&- &
+    echo $! > "$CAMERA_TUNNEL_PID"
+  fi
+fi
+#@ENDIF
 say_mark "bridges: up"
 
 # Data left behind by an uninstalled app: a Porthole-labeled volume whose slug has no installed preset.
@@ -384,7 +413,12 @@ if [ -x "$_root/bin/porthole-recover-watch" ] && [ -z "${@ENVPREFIX@_NO_RECOVER:
    && ! { [ -f "$WATCH_PID" ] && ps -p "$(cat "$WATCH_PID")" >/dev/null 2>&1; }; then
   RW_BIN="$_bin" RW_MARKER="$MARKER" RW_RELAUNCH="open \"$_appbundle\"" RW_PIDFILE="$WATCH_PID" \
   RW_ONDEMAND="$RW_ONDEMAND" RW_CONTAINER="$CONTAINER" \
+#@IF DEVICE_BRIDGES
+  RW_STOP_PIDS="$TUNNEL_PID $MENU_TUNNEL_PID ${AUDIO_TUNNEL_PID:-} ${CAMERA_TUNNEL_PID:-}" \
+#@ENDIF
+#@IF NO_DEVICE_BRIDGES
   RW_STOP_PIDS="$TUNNEL_PID $MENU_TUNNEL_PID" \
+#@ENDIF
   nohup "$_root/bin/porthole-recover-watch" </dev/null >/dev/null 2>&1 3>&- 7>&- &
 fi
 

@@ -13,6 +13,8 @@ find_library(CARBON_LIBRARY Carbon REQUIRED)
 find_library(AUDIOTOOLBOX_LIBRARY AudioToolbox REQUIRED)
 find_library(COREAUDIO_LIBRARY CoreAudio REQUIRED)
 find_library(AVFOUNDATION_LIBRARY AVFoundation REQUIRED)
+find_library(COREMEDIA_LIBRARY CoreMedia REQUIRED)
+find_library(COREVIDEO_LIBRARY CoreVideo REQUIRED)
 # QuartzCore + IOSurface: the GPU-composited pixel path (CALayer + IOSurface backing).
 find_library(QUARTZCORE_LIBRARY QuartzCore REQUIRED)
 find_library(IOSURFACE_LIBRARY IOSurface REQUIRED)
@@ -64,6 +66,8 @@ set(PORTHOLE_VIEWER_SOURCES
   src/PortholeBadgeMonitor.m
   src/PortholeAudioPlayer.m
   src/PortholeDeviceInventory.m
+  src/PortholeDeviceSession.m
+  src/PortholeCameraCapture.m
   src/PortholePCMStream.m
   src/PortholeBlit.m
   src/PortholeLayerPresenter.m
@@ -82,7 +86,7 @@ set(PORTHOLE_VIEWER_SOURCES
 add_executable(Porthole MACOSX_BUNDLE src/main.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(Porthole PRIVATE src)
 target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
-  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY})
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 # Per-app menu manifest (apps/<slug>.menu.json) -> Resources/menu.json; Porthole reads it at
 # launch and inserts the app's menus. Absent = the default App/Edit/Window only.
 set(PORTHOLE_MENU_JSON "" CACHE FILEPATH "Per-app menu manifest bundled as Resources/menu.json")
@@ -151,6 +155,16 @@ target_include_directories(test_pcm_stream PRIVATE src)
 target_link_libraries(test_pcm_stream PRIVATE ${FOUNDATION_LIBRARY} ${AUDIOTOOLBOX_LIBRARY})
 add_test(NAME pcm_stream COMMAND test_pcm_stream)
 
+add_executable(test_camera_frame tests/test_camera_frame.m src/PortholeCameraCapture.m)
+target_include_directories(test_camera_frame PRIVATE src)
+target_link_libraries(test_camera_frame PRIVATE ${FOUNDATION_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
+add_test(NAME camera_frame COMMAND test_camera_frame)
+
+add_executable(test_device_session tests/test_device_session.m src/PortholeDeviceSession.m)
+target_include_directories(test_device_session PRIVATE src)
+target_link_libraries(test_device_session PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME device_session COMMAND test_device_session)
+
 add_executable(test_notification_navigation tests/test_notification_navigation.m src/PortholeNotificationNavigation.m)
 target_include_directories(test_notification_navigation PRIVATE src)
 target_link_libraries(test_notification_navigation PRIVATE ${FOUNDATION_LIBRARY})
@@ -159,7 +173,7 @@ add_test(NAME notification_navigation COMMAND test_notification_navigation)
 add_executable(test_notifications tests/test_notifications.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_notifications PRIVATE src)
 target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
-  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY})
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 add_test(NAME notifications COMMAND test_notifications)
 
 add_executable(test_host_screen_state tests/test_host_screen_state.m ${PORTHOLE_SCREEN_STATE_SOURCES})
@@ -169,7 +183,7 @@ add_test(NAME host_screen_state COMMAND test_host_screen_state)
 add_executable(test_host_screen_integration tests/test_host_screen_integration.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_host_screen_integration PRIVATE src)
 target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
-  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY})
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 add_test(NAME host_screen_integration COMMAND test_host_screen_integration)
 add_executable(test_host_screen_regressions tests/test_host_screen_regressions.m
   src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)

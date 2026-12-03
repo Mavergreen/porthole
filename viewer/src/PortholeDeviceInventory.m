@@ -17,10 +17,16 @@ NSString * const PortholeDeviceCamera = @"camera";
     device->_name = [name copy];
     return device;
 }
++ (instancetype)defaultAudioDeviceWithKind:(NSString *)kind {
+    PortholeDevice *device = [[[self alloc] init] autorelease];
+    device->_kind = [kind copy];
+    device->_name = [@"System Default" copy];
+    return device;
+}
 - (NSString *)endpointIDForApp:(NSString *)app salt:(NSData *)salt {
     if (!app.length || !salt.length) return nil;
     NSMutableData *identity = [NSMutableData data];
-    for (NSString *part in @[app, _kind, _uid]) {
+    for (NSString *part in @[app, _kind, _uid ?: @""]) {
         NSData *bytes = [part dataUsingEncoding:NSUTF8StringEncoding];
         if (!bytes || bytes.length > UINT32_MAX) return nil;
         uint32_t length = CFSwapInt32HostToBig((uint32_t)bytes.length);

@@ -43,6 +43,10 @@ cp "$ROOT/base/porthole-standin-at.c" "$CTX/porthole-standin-at.c"
 cp "$ROOT/base/porthole-standin-ctl" "$CTX/porthole-standin-ctl"
 cp "$ROOT/base/porthole-x-screen-state" "$CTX/porthole-x-screen-state"
 cp "$ROOT/base/porthole-desktop-state" "$CTX/porthole-desktop-state"
+cp "$ROOT/base/porthole_camera_endpoint.py" "$ROOT/base/porthole_camera_session.py" \
+   "$ROOT/base/porthole_camera_access.py" "$CTX/"
+cp -R "$ROOT/base/camera" "$CTX/camera"
+cp "$ROOT/base/porthole_device_endpoints.py" "$ROOT/base/porthole_device_session.py" "$CTX/"
 cp "$ROOT/base/porthole-notification-replies.py" "$CTX/porthole-notification-replies.py"
 cp "$ROOT/base/porthole-notification-broker" "$CTX/porthole-notification-broker"
 
@@ -98,6 +102,15 @@ tar -C "$ROOT" -cf - tests/base/test_notification_replies.py tests/base/test_not
       cd /tmp/porthole-reply-test
       dbus-run-session -- python3 tests/base/test_notification_replies.py -v &&
       python3 tests/base/test_notification_broker.py -v'
+
+# Exercise device routing over a private socket with an isolated PulseAudio server.
+tar -C "$ROOT" -cf - tests/base/test_device_endpoints.py tests/base/test_device_session.py |
+  docker run --rm -i --network none --entrypoint sh "$1" -ec '
+    mkdir /tmp/porthole-audio-test
+    tar -xf - -C /tmp/porthole-audio-test
+    chmod -R a+rX /tmp/porthole-audio-test
+    cd /tmp/porthole-audio-test
+    runuser -u nobody -- env PYTHONPATH=/usr/local/lib python3 -m unittest discover -s tests/base -v'
 
 # Exercise the installed chooser router and backend on a private bus. These
 # empty directories are a fixture, not a host share or a permission grant.

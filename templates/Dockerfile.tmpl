@@ -28,6 +28,14 @@ RUN mkdir -p /opt/@SLUG@ \
     && ln -sf /opt/@SLUG@/@TARBALL_BIN@ /usr/local/bin/@APP_BIN@
 #@ENDIF
 
+#@IF CAMERA
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      pipewire wireplumber gir1.2-gstreamer-1.0 gstreamer1.0-pipewire gstreamer1.0-plugins-base \
+    && install -m 644 /usr/local/share/porthole/camera/porthole-camera.conf /etc/xdg/xdg-desktop-portal/porthole-portals.conf \
+    && install -m 644 /usr/local/share/porthole/camera/porthole-camera.conf /etc/xdg/xdg-desktop-portal/xpra-portals.conf \
+    && rm -rf /var/lib/apt/lists/*
+
+#@ENDIF
 # The app refuses to run as root; give it a real user (Electron apps and 1Password
 # alike). USER_GROUP pins an existing group the app's own package created.
 RUN useradd -m -u 1000@USER_GROUP_ARG@ @USER@
