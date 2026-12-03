@@ -49,16 +49,23 @@ RUN if ! command -v javac >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 
 COPY file-dialog-connectors /src/file-dialog-connectors
 RUN mkdir /stage \
     && gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /stage/porthole-file-dialogs.so \
-         /src/file-dialog-connectors/gtk-chooser.c /src/file-dialog-connectors/qt-loader.c /src/file-dialog-connectors/fltk-chooser.c \
+         /src/file-dialog-connectors/gtk-chooser.c /src/file-dialog-connectors/qt-loader.c /src/file-dialog-connectors/fltk-chooser.c /src/file-dialog-connectors/fltk-ui.c \
          $(pkg-config --cflags --libs gio-2.0 gmodule-2.0 json-glib-1.0) -ldl \
+    && gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /stage/porthole-gtk-ui.so \
+         /src/file-dialog-connectors/gtk-ui.c $(pkg-config --cflags --libs gio-2.0 json-glib-1.0) -ldl \
+    && gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /stage/porthole-qt-color.so \
+         /src/file-dialog-connectors/qt-color-loader.c \
+         -Wl,--version-script=/src/file-dialog-connectors/qt-color-loader.map -ldl \
     && gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /stage/porthole-gtk-symbol-audit.so \
          /src/file-dialog-connectors/gtk-symbol-audit.c \
     && g++ -shared -fPIC -O2 -DQT_NO_VERSION_TAGGING -Wall -Wextra -Werror \
          -o /stage/porthole-qt5-chooser.so /src/file-dialog-connectors/qt-chooser.cpp \
-         $(pkg-config --cflags --libs Qt5Widgets Qt5DBus) \
+         /src/file-dialog-connectors/qt-ui.cpp \
+         $(pkg-config --cflags --libs Qt5Widgets Qt5DBus json-glib-1.0) \
     && g++ -shared -fPIC -O2 -DQT_NO_VERSION_TAGGING -Wall -Wextra -Werror \
          -o /stage/porthole-qt6-chooser.so /src/file-dialog-connectors/qt-chooser.cpp \
-         $(pkg-config --cflags --libs Qt6Widgets Qt6DBus) \
+         /src/file-dialog-connectors/qt-ui.cpp \
+         $(pkg-config --cflags --libs Qt6Widgets Qt6DBus json-glib-1.0) \
     && sh /src/file-dialog-connectors/java/build.sh /stage/porthole-java-choosers.jar \
     && sh /src/file-dialog-connectors/build-extra.sh /stage
 
@@ -139,7 +146,14 @@ RUN chmod 755 /usr/local/bin/porthole-file-chooser \
 
 COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog
 COPY porthole-folder-open /usr/local/lib/porthole-folder-tools/xdg-open
-COPY file-dialog-connectors/kdialog /usr/local/lib/porthole-command-adapters/kdialog
+COPY file-dialog-connectors/kdialog file-dialog-connectors/zenity file-dialog-connectors/native_ui_cli.py /usr/local/lib/porthole-command-adapters/
+COPY native-ui/electron.cjs /usr/local/lib/porthole-native-ui/electron.cjs
 COPY file-dialog-connectors/tk-choosers.tcl /usr/local/lib/porthole-tk-choosers.tcl
-COPY --from=file-dialogs /stage/porthole-gtk-symbol-audit.so /stage/porthole-file-dialogs.so /stage/porthole-qt5-chooser.so /stage/porthole-qt6-chooser.so /stage/porthole-java-choosers.jar /stage/porthole-kdialog-format /stage/porthole-qt4-chooser.so /stage/porthole-kio5-chooser.so /stage/porthole-kio6-chooser.so /stage/porthole-qt5-theme.so /stage/porthole-qt6-theme.so /usr/local/lib/
-RUN chmod 755 /usr/local/bin/porthole-file-dialog /usr/local/lib/porthole-folder-tools/xdg-open
+COPY file-dialog-connectors/tk-ui.tcl /usr/local/lib/porthole-tk-ui.tcl
+COPY --from=file-dialogs /stage/porthole-qt-color.so /stage/porthole-gtk-ui.so /stage/porthole-gtk-symbol-audit.so /stage/porthole-file-dialogs.so /stage/porthole-qt5-chooser.so /stage/porthole-qt6-chooser.so /stage/porthole-java-choosers.jar /stage/porthole-kdialog-format /stage/porthole-qt4-chooser.so /stage/porthole-kio5-chooser.so /stage/porthole-kio6-chooser.so /stage/porthole-qt5-theme.so /stage/porthole-qt6-theme.so /usr/local/lib/
+RUN chmod 755 /usr/local/bin/porthole-file-dialog /usr/local/lib/porthole-folder-tools/xdg-open \
+    /usr/local/lib/porthole-command-adapters/kdialog /usr/local/lib/porthole-command-adapters/zenity \
+    && cd /usr/local/lib/porthole-command-adapters \
+    && mkdir kdialog-bin zenity-bin \
+    && ln -s ../kdialog kdialog-bin/kdialog \
+    && ln -s ../zenity zenity-bin/zenity

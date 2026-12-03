@@ -4,8 +4,22 @@ set -eu
 image=${1:?usage: native_ui_matrix.sh probe-image family}
 family=${2:?usage: native_ui_matrix.sh probe-image family}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-tar -C "$repo" -cf - tests/base/native_ui_session_probe.py tests/base/toolkit-probes |
-    docker run --rm --network none -i --entrypoint sh "$image" -ec '
+set --
+case "$family" in
+    electron) set -- --tmpfs /opt/Signal/resources:exec,size=4m ;;
+    electron-alternate) set -- --tmpfs /opt/1Password/resources:exec,size=4m ;;
+esac
+if [ -n "${PORTHOLE_NATIVE_UI_TEST_BASE_SOURCE:-}" ]; then
+    # Optional daemon-visible source for fixture runs against a preexisting runtime.
+    set -- "$@" --mount "type=bind,src=$PORTHOLE_NATIVE_UI_TEST_BASE_SOURCE/porthole-file-dialog,dst=/usr/local/bin/porthole-file-dialog,readonly" \
+        --mount "type=bind,src=$PORTHOLE_NATIVE_UI_TEST_BASE_SOURCE/porthole-file-dialog-transport.py,dst=/usr/local/lib/porthole-file-dialog-transport.py,readonly"
+fi
+if [ -n "${PORTHOLE_FIREFOX_TEST_SOURCE:-}" ]; then
+    set -- "$@" --mount "type=bind,src=$PORTHOLE_FIREFOX_TEST_SOURCE,dst=/opt/porthole-firefox-fixture,readonly"
+fi
+tar -C "$repo" -cf - base/native-ui/electron.cjs tests/base/native_ui_session_probe.py tests/base/toolkit-probes |
+    docker run --rm --network none --tmpfs /tmp:exec,size=512m --tmpfs /run:size=32m \
+        --tmpfs /root:size=64m "$@" -i --entrypoint sh "$image" -ec '
         mkdir /tmp/native-ui-fixture
         tar -xf - -C /tmp/native-ui-fixture
         family=$1

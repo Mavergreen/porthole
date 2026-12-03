@@ -12,7 +12,7 @@ fi
 sh "$src/qt4-sdk.sh" "$work/qt4"
 qt4_flags=$(PKG_CONFIG_LIBDIR="$work/qt4/usr/lib/x86_64-linux-gnu/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$work/qt4" pkg-config --cflags --libs QtGui QtCore | sed 's/-I/-isystem /g')
 # Legacy Qt headers trigger modern compiler diagnostics; keep them system headers.
-g++ -std=c++11 -shared -fPIC -O2 -Wall -Wextra -Werror "$src/qt4-chooser.cpp" $qt4_flags -o "$out/porthole-qt4-chooser.so"
+g++ -std=c++11 -shared -fPIC -O2 -Wall -Wextra -Werror "$src/qt4-chooser.cpp" "$src/qt4-ui.cpp" $qt4_flags $(pkg-config --cflags --libs json-glib-1.0) -o "$out/porthole-qt4-chooser.so"
 apt-get update
 mkdir "$work/packages" "$work/kde"
 (cd "$work/packages" && apt-get download libkf5kio-dev libkf6kio-dev libkf5completion-dev libkf6completion-dev libkf5kiofilewidgets5 libkf6kiofilewidgets6)

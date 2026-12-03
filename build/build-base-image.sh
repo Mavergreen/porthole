@@ -56,6 +56,7 @@ cp "$ROOT/base/porthole-file-dialog" "$CTX/porthole-file-dialog"
 cp "$ROOT/base/porthole-folder-open" "$CTX/porthole-folder-open"
 cp -R "$ROOT/base/file-dialog-connectors" "$CTX/file-dialog-connectors"
 cp -R "$ROOT/base/file-dialogs" "$CTX/file-dialogs"
+cp -R "$ROOT/base/native-ui" "$CTX/native-ui"
 
 TAGS=""
 for t in "$@"; do TAGS="$TAGS -t $t"; done
@@ -115,7 +116,7 @@ tar -C "$ROOT" -cf - tests/base/test_device_endpoints.py tests/base/test_device_
 
 # Exercise the installed chooser router and backend on a private bus. These
 # empty directories are a fixture, not a host share or a permission grant.
-tar -C "$ROOT" -cf - tests/base/test_file_dialog_transport.py tests/base/test_file_chooser.py tests/base/test_file_dialog_client.py tests/base/test_file_dialog_client_dbus.py |
+tar -C "$ROOT" -cf - tests/base/test_file_dialog_transport.py tests/base/test_file_chooser.py tests/base/test_file_dialog_client.py tests/base/test_file_dialog_client_dbus.py tests/base/test_native_ui_transport.py |
   docker run --rm -i "$1" sh -ec '
     mkdir -p /tmp/porthole-chooser-test/base /Mac/Users /Mac/Volumes
     tar -xf - -C /tmp/porthole-chooser-test
@@ -125,7 +126,8 @@ tar -C "$ROOT" -cf - tests/base/test_file_dialog_transport.py tests/base/test_fi
     dbus-run-session -- python3 tests/base/test_file_dialog_transport.py -v
     dbus-run-session -- python3 tests/base/test_file_chooser.py -v
     python3 tests/base/test_file_dialog_client.py -v
-    dbus-run-session -- python3 tests/base/test_file_dialog_client_dbus.py -v'
+    dbus-run-session -- python3 tests/base/test_file_dialog_client_dbus.py -v
+    python3 -m unittest discover -s tests/base -p test_native_ui_transport.py -v'
 
 # Verify the real portal frontend, backend and generic Xpra wire together,
 # independently of notification support and without any user application.
@@ -137,6 +139,10 @@ tar -C "$ROOT" -cf - tests/base/file_dialog_session_probe.py tests/base/file_dia
 
 # Verify typed native controls through the same installed Xpra and private session bus.
 sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" transport
+sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk-export
+sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk-export-cancel
+sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk3-alert
+sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk3-alert-cancel
 
 # Prove the bridges' relay, in the image: binary bytes (a NUL, a 0xff) through a real Unix socket and
 # back, and the relay EXITING (status 0, not timeout's 124) once the far side closes -- the server

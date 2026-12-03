@@ -23,6 +23,7 @@ class Session:
         self.command = command
         self.pending_termination = None
         self.owner_cancelled = False
+        self.electron_windows = []
         self.loop = GLib.MainLoop()
         self.peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.peer.connect('/tmp/native-ui-xpra')
@@ -68,6 +69,9 @@ class Session:
             request = envelope['request']
             token = request['request_id']
             self.requests += 1
+            if os.environ.get('PORTHOLE_NATIVE_UI_PROBE_ELECTRON'):
+                self.check_electron_request(request, envelope['wid'])
+            print(f"PROBE native {request['kind']} #{self.requests}", flush=True)
             phase = os.environ.get('PORTHOLE_NATIVE_UI_PROBE_OUTCOME', 'accepted')
             if not self.command:
                 phase = ('accepted', 'cancelled', 'unavailable', 'owner_loss')[self.requests - 1]
@@ -81,12 +85,15 @@ class Session:
                 self.send('porthole-native-ui-presented', token)
             result = dict(request_id=token, outcome=phase)
             if phase == 'accepted':
-                result['action_id'] = next(action['id'] for action in request['actions']
-                                           if action.get('enabled', True) and not action.get('cancel'))
+                actions = [action['id'] for action in request['actions']
+                           if action.get('enabled', True) and not action.get('cancel')]
+                result['action_id'] = actions[-1] if os.environ.get('PORTHOLE_NATIVE_UI_PROBE_ACTION') == 'last' else actions[0]
                 result['values'] = {field['id']: field['initial'] for field in request['fields']
                                     if field['type'] != 'label'}
                 if not self.command:
                     result['values'] = {'format': 'plain', 'includeMetadata': False}
+                elif self.requests == 1 and 'PORTHOLE_NATIVE_UI_PROBE_FIRST_VALUES' in os.environ:
+                    result['values'].update(json.loads(os.environ['PORTHOLE_NATIVE_UI_PROBE_FIRST_VALUES']))
                 elif 'PORTHOLE_NATIVE_UI_PROBE_VALUES' in os.environ:
                     result['values'].update(json.loads(os.environ['PORTHOLE_NATIVE_UI_PROBE_VALUES']))
             self.send('porthole-native-ui-result', json.dumps(result))
@@ -97,6 +104,16 @@ class Session:
             self.loop.quit()
         elif name == 'disconnect':
             raise RuntimeError('Xpra rejected synthetic peer')
+
+    def check_electron_request(self, request, wid):
+        kind = ('form', 'alert', 'popup')[self.requests - 1]
+        if request['kind'] != kind or request['scope'] != 'window' or not wid:
+            raise AssertionError('Electron operation or scope changed')
+        self.electron_windows.append(wid)
+        if self.requests == 2 and self.electron_windows[0] == wid:
+            raise AssertionError('Electron requests resolved to the same window')
+        if self.requests == 3 and (wid != self.electron_windows[0] or request.get('anchor') != {'x': 35, 'y': 48}):
+            raise AssertionError('Electron popup owner or anchor changed')
 
     def launch(self):
         if self.command:
@@ -145,7 +162,7 @@ class Session:
                             'username': 'fixture', 'uuid': 'native-ui-test', 'rencodeplus': True,
                             'compressors': [], 'encodings': ['rgb'], 'windows': False,
                             'keyboard': False, 'clipboard': False, 'notifications': False,
-                            'porthole.native-ui.v1': ['form', 'alert', 'popup']})
+                            'porthole.native-ui.v1': ['form', 'alert', 'popup', 'color']})
         try:
             self.loop.run()
             if self.errors:

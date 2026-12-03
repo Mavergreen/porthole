@@ -18,11 +18,11 @@ peer.connect('/tmp/chooser-xpra'); peer.setblocking(False)
 buffer=bytearray(); errors=[]; requests=[]; responses=[]; step=[None]; handle=[None]
 toolkit=sys.argv[1] if len(sys.argv)>1 else None
 fixture=os.environ['PORTHOLE_CHOOSER_FIXTURE']
-# Qt5's portal plugin subscribes to Response only after the method reply.
+# These Qt portal clients can subscribe to Response after the method reply.
 # Observe its public D-Bus subscription before our synthetic Mac answers;
 # let the toolkit finish portal setup before emulating acceptance of a panel.
 portal_paths={};portal_matches={};portal_observer=None
-if toolkit in ('modes-qml5','modes-qt5'):
+if toolkit in ('modes-qml5','modes-qt5','modes-qt6'):
     portal_observer=dbus.SessionBus(private=True)
     def observe_portal(connection,message):
         interface=message.get_interface();member=message.get_member()
