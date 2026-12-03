@@ -61,6 +61,12 @@
         action:@selector(menuInvoke:) keyEquivalent:[self macKeyEquivFor:n]];
     if (n.accelKey.length) [it setKeyEquivalentModifierMask:n.accelMods];
     [it setTarget:self];
+    if ([n.slot isEqual:@"fullscreen"]) {
+        [it setAction:@selector(toggleFullScreen:)];
+        [it setTarget:nil];
+        [it setKeyEquivalent:@"f"];
+        [it setKeyEquivalentModifierMask:NSControlKeyMask | NSCommandKeyMask];
+    }
     [it setEnabled:n.enabled];
     [it setHidden:!n.visible];
     if (n.hasChecked) [it setState:(n.checked ? NSOnState : NSOffState)];
@@ -146,6 +152,12 @@
     }
 }
 
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    NSNumber *nodeID = [item representedObject];
+    PortholeMenuNode *node = [_nodeById objectForKey:nodeID];
+    return node && node.enabled && node.visible && [_itemById objectForKey:nodeID] == item;
+}
+
 - (void)menuInvoke:(NSMenuItem *)sender {
     NSNumber *nid = [sender representedObject];
     if (nid && [_itemById objectForKey:nid] == sender && [sender isEnabled] && ![sender isHidden] && _active) [_active invokeNode:[nid integerValue]];
@@ -167,9 +179,16 @@
         if (!nid) continue;
         NSMenuItem *it = [_itemById objectForKey:nid];
         if (!it) continue;   // unknown id -> ignore (spec §6)
-        if (ch[@"enabled"]) [it setEnabled:[ch[@"enabled"] boolValue]];
+        PortholeMenuNode *node = [_nodeById objectForKey:nid];
+        if (ch[@"enabled"]) {
+            node.enabled = [ch[@"enabled"] boolValue];
+            [it setEnabled:node.enabled];
+        }
         else if (ch[@"enabled"] == [NSNull null]) {}
-        if (ch[@"visible"] != nil) [it setHidden:![ch[@"visible"] boolValue]];
+        if (ch[@"visible"] != nil) {
+            node.visible = [ch[@"visible"] boolValue];
+            [it setHidden:!node.visible];
+        }
         if (ch[@"label"])   [it setTitle:ch[@"label"]];
         if (ch[@"checked"] != nil)
             [it setState:([ch[@"checked"] boolValue] ? NSOnState : NSOffState)];
