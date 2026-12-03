@@ -1,21 +1,146 @@
 #!/usr/bin/env python3
-"""File-selection CLI adapter. Other KDialog modes execute the vendor program."""
+"""Forward representable file and UI commands to the Mac."""
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 
+from native_ui_cli import action, parse, present, request, selected_indices, selection_field, vendor
+
+ALERTS = {
+    '--msgbox': ([('ok', 'OK', 0)], 2),
+    '--sorry': ([('ok', 'OK', 0)], 2),
+    '--error': ([('ok', 'OK', 0)], 2),
+    '--yesno': ([('yes', 'Yes', 0), ('no', 'No', 1)], 2),
+    '--yesnocancel': ([('yes', 'Yes', 0), ('no', 'No', 1), ('cancel', 'Cancel', 2)], 2),
+    '--warningyesno': ([('yes', 'Yes', 0), ('no', 'No', 1)], 2),
+    '--warningyesnocancel': ([('yes', 'Yes', 0), ('no', 'No', 1), ('cancel', 'Cancel', 2)], 2),
+    '--warningcontinuecancel': ([('continue', 'Continue', 0), ('cancel', 'Cancel', 1)], 2),
+}
+LISTS = {'--menu', '--radiolist', '--checklist', '--combobox'}
+NATIVE_MODES = {*ALERTS, *LISTS, '--inputbox'}
+
+
+def plain_message(value):
+    if '<' in value:
+        return None
+    decoded = []
+    chars = iter(value)
+    for char in chars:
+        if char == '\\':
+            char = {'n': '\n', '\\': '\\'}.get(next(chars, None))
+            if char is None:
+                return None
+        decoded.append(char)
+    return ''.join(decoded)
+
+
+def native(argv):
+    parsed = parse(argv, {'--separate-output'},
+                   {*NATIVE_MODES, '--title', '--attach', '--default', '--yes-label',
+                    '--no-label', '--cancel-label', '--continue-label', '--ok-label'})
+    if parsed is None:
+        return None
+    options, args = parsed
+    modes = NATIVE_MODES.intersection(options)
+    if len(modes) != 1:
+        return None
+    mode = modes.pop()
+    message = plain_message(options[mode])
+    if message is None:
+        return None
+    fields = []
+    if mode in ALERTS:
+        if args:
+            return None
+        buttons, cancelled = ALERTS[mode]
+    else:
+        cancelled = 1
+        buttons = [('ok', 'OK', 0), ('cancel', 'Cancel', 1)]
+    allowed = {mode, '--title', '--attach'}
+    allowed.update('--' + identifier + '-label' for identifier, _, _ in buttons)
+    if mode == '--inputbox':
+        if len(args) > 1:
+            return None
+        fields.append(dict(id='text', label='Text', type='text', initial=args[0] if args else ''))
+    elif mode in LISTS:
+        stride = 1 if mode == '--combobox' else 2 if mode == '--menu' else 3
+        if len(args) % stride or not 1 <= len(args) // stride <= 128:
+            return None
+        rows = [args[index:index + stride] for index in range(0, len(args), stride)]
+        labels = [row[0 if stride == 1 else 1] for row in rows]
+        initial = ['row-0']
+        if stride == 3:
+            if any(row[2] not in ('on', 'off') for row in rows):
+                return None
+            initial = [f'row-{index}' for index, row in enumerate(rows) if row[2] == 'on']
+        multiple = mode == '--checklist'
+        if multiple:
+            allowed.add('--separate-output')
+        if mode in ('--menu', '--combobox'):
+            allowed.add('--default')
+            default = options.get('--default')
+            if default is not None:
+                initial = [f'row-{index}' for index, label in enumerate(labels) if label == default]
+                if not initial:
+                    return None
+                initial = initial[:1]
+        fields.append(selection_field(labels, initial if multiple else initial[-1] if initial else 'row-0', multiple))
+    if options.keys() - allowed:
+        return None
+    actions = []
+    for index, (identifier, label, status) in enumerate(buttons):
+        custom = options.get('--' + identifier + '-label', label)
+        if '&' in custom:
+            return None
+        actions.append(action(identifier, custom, default=index == 0,
+                              cancel=identifier == 'cancel' and status == cancelled))
+    title = options.get('--title') or 'KDialog'
+    reply = present(request(title, message, actions, fields, options.get('--attach')))
+    if reply is None:
+        return None
+    clicked = reply.get('action_id')
+    if clicked != 'ok':
+        if mode in ('--inputbox', '--combobox', '--radiolist'):
+            print()
+        return next((status for identifier, _, status in buttons if identifier == clicked), cancelled)
+    if mode == '--inputbox':
+        value = reply['values'].get('text')
+        if not isinstance(value, str):
+            return cancelled
+        print(value)
+    elif mode in LISTS:
+        indices = selected_indices(reply, len(rows), multiple)
+        if indices is None:
+            return cancelled
+        values = [rows[index][0] for index in indices]
+        if not multiple:
+            print(values[0])
+        elif '--separate-output' in options:
+            for value in values:
+                if value:
+                    print(value)
+        elif values:
+            print(''.join('"' + value + '" ' for value in values))
+    return 0
+
+
 MODES={'--getopenfilename','--getsavefilename','--getexistingdirectory','--getopenurl','--getsaveurl'}
 
 def choose(argv):
+    native_result = native(argv)
+    if native_result is not None:
+        return native_result
     found=[];index=0
     while index<len(argv):
         item=argv[index];index+=1
         if item in ('--title','--attach','--icon','--caption'):index+=1;continue
+        if item.partition('=')[0] in NATIVE_MODES or item == '--':
+            break
         if item in MODES:found.append(item)
     if not found:
-        os.execv('/usr/bin/kdialog',['/usr/bin/kdialog',*argv])
+        vendor('kdialog', argv)
     if len(found)!=1:raise ValueError('one file selection mode is required')
     mode=found[0];options={};title='Save' if 'save' in mode else 'Open';parent='';multiple=False;separate=False;positional=[]
     i=0

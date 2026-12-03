@@ -6,10 +6,25 @@ import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.jar.JarFile;
 
 public final class ChooserAgent {
+    private static void openJavaFx(Instrumentation instrumentation, Method redefine, Object bridge) throws Exception {
+        Class<?> layer=Class.forName("java.lang.ModuleLayer");
+        Object boot=layer.getMethod("boot").invoke(null);
+        Method find=layer.getMethod("findModule",String.class);
+        Optional<?> controls=(Optional<?>)find.invoke(boot,"javafx.controls");
+        Optional<?> graphics=(Optional<?>)find.invoke(boot,"javafx.graphics");
+        if(!controls.isPresent() || !graphics.isPresent()) return;
+        for(Object fx:new Object[]{controls.get(),graphics.get()}) {
+            String name=fx==controls.get()?"javafx.scene.control":"com.sun.javafx.tk";
+            Map<String,Set<Object>> opens=Collections.singletonMap(name,Collections.singleton(bridge));
+            redefine.invoke(instrumentation,fx,Collections.singleton(bridge),Collections.emptyMap(),opens,Collections.emptySet(),Collections.emptyMap());
+        }
+    }
+
     public static void premain(String options,Instrumentation instrumentation) throws Exception {
         File jar=new File(ChooserAgent.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(jar));
@@ -24,14 +39,19 @@ public final class ChooserAgent {
             Object bridge=getModule.invoke(Class.forName("dev.mavergreen.porthole.ChooserBridge",false,null));
             Map<String,Set<Object>> opens=new HashMap<String,Set<Object>>();
             opens.put("java.awt",Collections.singleton(bridge));
-            Instrumentation.class.getMethod("redefineModule",module,Set.class,Map.class,Map.class,Set.class,Map.class)
-                .invoke(instrumentation,desktop,Collections.singleton(bridge),Collections.emptyMap(),opens,Collections.emptySet(),Collections.emptyMap());
+            Set<?> packages=(Set<?>)module.getMethod("getPackages").invoke(desktop);
+            for(String name:new String[]{"sun.awt","sun.awt.X11"}) {
+                if(packages.contains(name)) opens.put(name,Collections.singleton(bridge));
+            }
+            Method redefine=Instrumentation.class.getMethod("redefineModule",module,Set.class,Map.class,Map.class,Set.class,Map.class);
+            redefine.invoke(instrumentation,desktop,Collections.singleton(bridge),Collections.emptyMap(),opens,Collections.emptySet(),Collections.emptyMap());
+            try { openJavaFx(instrumentation,redefine,bridge); } catch (Exception unsupportedJavaFx) { }
         } catch(ClassNotFoundException java8OrHeadless) {
             // A headless-only runtime has no file chooser to integrate.
         }
         if(retransform)for(Class<?> type:instrumentation.getAllLoadedClasses()) {
             String name=type.getName();
-            if((name.equals("javax.swing.JFileChooser")||name.equals("java.awt.Dialog")) && instrumentation.isModifiableClass(type))instrumentation.retransformClasses(type);
+            if((name.equals("javax.swing.JFileChooser")||name.equals("javax.swing.JOptionPane")||name.equals("java.awt.Dialog")) && instrumentation.isModifiableClass(type))instrumentation.retransformClasses(type);
         }
     }
 }

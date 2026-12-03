@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Forward representable Zenity commands with the vendor's CLI contract."""
+
+import sys
+
+from native_ui_cli import action, parse, present, request, selected_indices, selection_field, vendor
+
+ALERTS = {'--error': 'Error', '--info': 'Information', '--question': 'Question', '--warning': 'Warning'}
+MODES = {*ALERTS, '--entry', '--list'}
+FLAGS = {*MODES, '--no-markup', '--default-cancel', '--checklist', '--radiolist',
+         '--multiple', '--hide-header'}
+VALUED = {'--title', '--text', '--attach', '--ok-label', '--cancel-label',
+          '--entry-text', '--column', '--hide-column', '--print-column', '--separator'}
+
+
+def separator(raw):
+    output = []
+    chars = iter(raw)
+    escapes = {'n': '\n', 'r': '\r', 't': '\t', '\\': '\\'}
+    for char in chars:
+        if char == '\\':
+            char = escapes.get(next(chars, None))
+            if char is None:
+                return None
+        output.append(char)
+    return ''.join(output)
+
+
+def list_rows(options, positional):
+    columns = options.get('--column', [])
+    checklist = '--checklist' in options
+    radiolist = '--radiolist' in options
+    control = checklist or radiolist
+    if (checklist and radiolist or control and '--multiple' in options or not columns
+            or len(positional) % len(columns) or not positional):
+        return None
+    stride = len(columns)
+    rows = [positional[index:index + stride] for index in range(0, len(positional), stride)]
+    if len(rows) > 128:
+        return None
+    try:
+        print_column = int(options.get('--print-column', 2 if control else 1))
+        hide_column = int(options.get('--hide-column', 0))
+    except ValueError:
+        return None
+    start = 2 if control else 1
+    visible = [col for col in range(start, stride + 1) if col != hide_column]
+    if len(visible) != 1 or not start <= print_column <= stride or not 0 <= hide_column <= stride:
+        return None
+    multiple = checklist or '--multiple' in options
+    selected = []
+    if control:
+        if any(row[0].lower() not in ('true', 'false') for row in rows):
+            return None
+        selected = [f'row-{index}' for index, row in enumerate(rows) if row[0].lower() == 'true']
+        if radiolist and len(selected) > 1:
+            return None
+    initial = selected if multiple else selected[0] if selected else 'row-0'
+    joiner = separator(options.get('--separator', '|'))
+    if joiner is None:
+        return None
+    field = selection_field([row[visible[0] - 1] for row in rows], initial, multiple)
+    return field, [row[print_column - 1] for row in rows], multiple, joiner
+
+
+def native(argv):
+    parsed = parse(argv, FLAGS, VALUED)
+    if parsed is None:
+        return None
+    options, positional = parsed
+    modes = MODES.intersection(options)
+    if len(modes) != 1:
+        return None
+    mode = modes.pop()
+    available = {*MODES, '--title', '--text', '--attach', '--ok-label', '--no-markup'}
+    cancellable = mode in ('--entry', '--list', '--question')
+    if cancellable:
+        available.update(('--cancel-label', '--default-cancel'))
+    if mode == '--entry':
+        available.add('--entry-text')
+    if mode == '--list':
+        available.update(('--column', '--hide-column', '--print-column', '--separator',
+                          '--checklist', '--radiolist', '--multiple', '--hide-header'))
+    if options.keys() - available or (mode != '--list' and positional):
+        return None
+    message = options.get('--text', '')
+    if '--no-markup' not in options and any(char in message for char in '&<>'):
+        return None
+    actions = [action('ok', options.get('--ok-label', 'Yes' if mode == '--question' else 'OK'),
+                      default='--default-cancel' not in options)]
+    if cancellable:
+        actions.append(action('cancel', options.get('--cancel-label', 'No' if mode == '--question' else 'Cancel'),
+                              default='--default-cancel' in options, cancel=True))
+    fields = []
+    if mode == '--entry':
+        fields.append(dict(id='text', label='Text', type='text', initial=options.get('--entry-text', '')))
+    elif mode == '--list':
+        rows = list_rows(options, positional)
+        if rows is None:
+            return None
+        field, output, multiple, joiner = rows
+        fields.append(field)
+    title = options.get('--title', ALERTS.get(mode, 'Entry' if mode == '--entry' else 'Select'))
+    reply = present(request(title, message, actions, fields, options.get('--attach')))
+    if reply is None:
+        return None
+    if reply.get('action_id') != 'ok':
+        return 1
+    if mode == '--entry':
+        value = reply['values'].get('text')
+        if not isinstance(value, str):
+            return 1
+        print(value)
+    elif mode == '--list':
+        indices = selected_indices(reply, len(output), multiple)
+        if indices is None:
+            return 1
+        if indices:
+            print(joiner.join(output[index] for index in indices))
+    return 0
+
+
+if __name__ == '__main__':
+    argv = sys.argv[1:]
+    result = native(argv)
+    if result is None:
+        vendor('zenity', argv)
+    sys.exit(result)

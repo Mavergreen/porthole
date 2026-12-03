@@ -570,5 +570,11 @@ int Tk_Init(gpointer interpreter) {
     int (*eval_file)(gpointer,const char *)=functions.eval;
     const char *script=g_getenv("PORTHOLE_TK_FILE_DIALOGS");
     if(!script)script="/usr/local/lib/porthole-tk-choosers.tcl";
-    return eval_file?eval_file(interpreter,script):1;
+    if (!eval_file) return 1;
+    status = eval_file(interpreter, script);
+    const char *native_ui = "/usr/local/lib/porthole-tk-ui.tcl";
+    if (!status && g_strcmp0(g_getenv("PORTHOLE_NATIVE_UI"), "0") &&
+        g_file_test(native_ui, G_FILE_TEST_IS_REGULAR))
+        status = eval_file(interpreter, native_ui);
+    return status;
 }
