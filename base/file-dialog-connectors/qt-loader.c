@@ -41,11 +41,21 @@ static void *kio_helper(int major,const char *name) {
     if(!handles[major]){char path[4096];const char *directory=getenv("PORTHOLE_QT_HELPER_DIR");if(!directory)directory="/usr/local/lib";int n=snprintf(path,sizeof path,"%s/porthole-kio%d-chooser.so",directory,major);if(n<0||n>=(int)sizeof path)return NULL;handles[major]=dlopen(path,RTLD_NOW|RTLD_LOCAL);if(!handles[major]&&getenv("PORTHOLE_CHOOSER_DEBUG")&&strcmp(getenv("PORTHOLE_CHOOSER_DEBUG"),"1")==0)fprintf(stderr,"Porthole KDE helper: %s\n",dlerror());}
     return handles[major]?dlsym(handles[major],name):NULL;
 }
+#include "qt-ui-loader.inc"
+
+void *porthole_qt_color_adapter(void)
+{
+    return helper(6, "porthole_qt6_color");
+}
+
 int qt_exec(void *object) __asm__("_ZN7QDialog4execEv");
 int qt_exec(void *object) {
     QtSymbol symbol={"_ZN7QDialog4execEv",NULL,0};resolve_qt(&symbol);
     if(!symbol.original)return 0;
-    bool (*kio)(void *,int *,int (*)(void *))=kio_helper(symbol.major,"porthole_kio_dialog_exec");int result=0;if(kio&&kio(object,&result,symbol.original))return result;
+    int result = 0;
+    if (qt_native_ui_exec(symbol.major, object, &result))
+        return result;
+    bool (*kio)(void *,int *,int (*)(void *))=kio_helper(symbol.major,"porthole_kio_dialog_exec");if(kio&&kio(object,&result,symbol.original))return result;
     int (*adapter)(void *,int (*)(void *))=helper(symbol.major,"porthole_qt_dialog_exec");
     return adapter?adapter(object,symbol.original):((int (*)(void *))symbol.original)(object);
 }
