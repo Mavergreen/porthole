@@ -87,8 +87,20 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
  }
  return uris;
 }
+@interface PortholeSheetScrim : NSView
+@end
+@implementation PortholeSheetScrim
+- (void)drawRect:(NSRect)rect {
+ [[NSColor colorWithCalibratedWhite:0 alpha:0.22] setFill];
+ NSRectFillUsingOperation(rect, NSCompositeSourceOver);
+}
+@end
+
 @interface PortholeFileDialogPanel () {
  NSSavePanel *_panel;
+ NSAlert *_choiceAlert;
+ NSView *_scrim;
+ NSPopUpButton *_groupMenu, *_itemMenu;
  NSDictionary *_request;
  NSArray *_filters;
  NSPopUpButton *_filterMenu;
@@ -166,13 +178,80 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
  result[@"writable"]=@(![_request[@"operation"] isEqual:@"OpenFile"]);
  return result;
 }
+- (void)updateChoiceItems:(id)sender {
+ NSInteger index = MAX(0, _itemMenu.indexOfSelectedItem);
+ NSArray *group = _groupMenu.selectedItem.representedObject;
+ [_itemMenu removeAllItems];
+ for (NSArray *item in group[2]) {
+  [_itemMenu addItemWithTitle:item[1]];
+  _itemMenu.lastItem.representedObject = item[0];
+ }
+ [_itemMenu selectItemAtIndex:MIN(index, _itemMenu.numberOfItems-1)];
+}
+- (void)beginChoiceSheetForParent:(NSWindow *)parent {
+ NSDictionary *options = _request[@"options"];
+ _choiceAlert = [NSAlert new];
+ _choiceAlert.messageText = _request[@"title"];
+ _choiceAlert.informativeText = options[@"message"];
+ [_choiceAlert addButtonWithTitle:options[@"accept_label"]];
+ NSButton *cancel = [_choiceAlert addButtonWithTitle:options[@"cancel_label"]];
+ cancel.keyEquivalent = @"\e";
+
+ NSView *content = [[[NSView alloc] initWithFrame:NSMakeRect(0,0,340,64)] autorelease];
+ [self addLabel:options[@"item_label"] view:content y:36];
+ [self addLabel:options[@"group_label"] view:content y:4];
+ _itemMenu = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(145,36,190,26) pullsDown:NO] autorelease];
+ _groupMenu = [[[NSPopUpButton alloc] initWithFrame:NSMakeRect(145,4,190,26) pullsDown:NO] autorelease];
+ [_itemMenu accessibilitySetOverrideValue:options[@"item_label"] forAttribute:NSAccessibilityDescriptionAttribute];
+ [_groupMenu accessibilitySetOverrideValue:options[@"group_label"] forAttribute:NSAccessibilityDescriptionAttribute];
+ [content addSubview:_itemMenu];
+ [content addSubview:_groupMenu];
+ _groupMenu.target = self;
+ _groupMenu.action = @selector(updateChoiceItems:);
+ NSArray *selected = options[@"selected"];
+ for (NSArray *group in options[@"groups"]) {
+  [_groupMenu addItemWithTitle:group[1]];
+  _groupMenu.lastItem.representedObject = group;
+  if ([group[0] isEqual:selected[0]]) [_groupMenu selectItem:_groupMenu.lastItem];
+ }
+ [self updateChoiceItems:nil];
+ for (NSMenuItem *item in _itemMenu.itemArray)
+  if ([item.representedObject isEqual:selected[1]]) [_itemMenu selectItem:item];
+ _choiceAlert.accessoryView = content;
+
+ NSView *parentView = parent.contentView;
+ _scrim = [[PortholeSheetScrim alloc] initWithFrame:parentView.bounds];
+ _scrim.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+ [parentView addSubview:_scrim positioned:NSWindowAbove relativeTo:nil];
+ NSAlert *expected = _choiceAlert;
+ [_choiceAlert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
+  if (_choiceAlert != expected || !_completion) return;
+  void (^completion)(NSUInteger,NSDictionary *) = [_completion copy];
+  BOOL accepted = response == NSAlertFirstButtonReturn;
+  NSArray *group = _groupMenu.selectedItem.representedObject;
+  NSDictionary *result = accepted ? [@{@"selected":@[group[0],_itemMenu.selectedItem.representedObject]} retain] : nil;
+  [self clear];
+  completion(accepted ? 0 : 1, result ?: @{});
+  [result release];
+  [completion release];
+ }];
+}
 - (void)clear {
+ [_scrim removeFromSuperview]; [_scrim release]; _scrim=nil;
+ [_choiceAlert release]; _choiceAlert=nil; _groupMenu=nil; _itemMenu=nil;
  _panel.delegate=nil; [_panel release]; _panel=nil; [_request release]; _request=nil;
  [_filters release]; _filters=nil; [_filterMenu release]; _filterMenu=nil; [_choiceControls release]; _choiceControls=nil;
  [_completion release]; _completion=nil;
 }
 - (void)beginRequest:(NSDictionary *)request parent:(NSWindow *)parent completion:(void (^)(NSUInteger,NSDictionary *))completion {
- [self cancel]; _request=[request retain]; _completion=[completion copy];
+ [self cancel];
+ if ([request[@"operation"] isEqual:@"SelectPair"]) {
+  if (!parent || parent.attachedSheet) { completion(2, @{}); return; }
+  _request=[request retain]; _completion=[completion copy];
+  [self beginChoiceSheetForParent:parent];
+  return;
+ }
+ _request=[request retain]; _completion=[completion copy];
  _panel=[PortholeCreateFileDialogPanel(request) retain]; _panel.delegate=self; [self configureAccessories];
  NSSavePanel *expected=_panel;
  void (^done)(NSInteger)=^(NSInteger response) {
@@ -187,6 +266,15 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
  else [_panel beginWithCompletionHandler:done];
 }
 - (void)cancel {
+ if (_choiceAlert) {
+  NSAlert *alert = [_choiceAlert retain];
+  [self clear];
+  NSWindow *sheet = alert.window;
+  [sheet.sheetParent endSheet:sheet returnCode:NSAlertSecondButtonReturn];
+  [sheet orderOut:nil];
+  [alert release];
+  return;
+ }
  if (!_panel) return;
  // Retain across AppKit's callback; clear the completion before dismissing.
  NSSavePanel *panel=[_panel retain]; [self clear];

@@ -59,6 +59,18 @@ class RouterTests(unittest.TestCase):
             a = router.request(self.a, ':1.2', self.request(), results.append)
             router.result(self.a, dict(id=a,response=0,results={'uris':[uri]}))
             self.assertEqual(results[0]['response'],2,uri)
+    def test_choice_sheet_validates_selection_against_the_request(self):
+        options = dict(groups=[['min', 'Minutes', [['1', '1']]], ['hr', 'Hours', [['2', '2']]]],
+                       selected=['min', '1'])
+        for selected, expected in [(['hr', '2'], 0), (['hr', '1'], 2), (['min'], 2)]:
+            router = m.ChooserRouter()
+            self.results.clear()
+            token = router.request(self.a, ':1.2',
+                                   dict(self.request(), operation='SelectPair', options=options),
+                                   self.results.append)
+            router.result(self.a, dict(id=token, response=0, results={'selected': selected}))
+            self.assertEqual(self.results[0]['response'], expected)
+
     def test_pending_bound_rejects_without_abandoning_an_existing_request(self):
         router = m.ChooserRouter(limit=1)
         a = router.request(self.a, ':1.2', self.request(), self.results.append)

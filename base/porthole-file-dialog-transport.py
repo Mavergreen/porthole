@@ -50,6 +50,21 @@ def parent_window_id(parent, windows):
     return 0
 
 
+def valid_selection(options, selection):
+    if (not isinstance(options, dict) or not isinstance(selection, list) or len(selection) != 2
+            or not all(isinstance(item, str) for item in selection)):
+        return False
+    groups = options.get('groups')
+    if not isinstance(groups, list):
+        return False
+    for group in groups:
+        if (isinstance(group, list) and len(group) == 3 and group[0] == selection[0]
+                and isinstance(group[2], list)):
+            return any(isinstance(item, list) and len(item) == 2 and item[0] == selection[1]
+                       for item in group[2])
+    return False
+
+
 class ChooserRouter:
     def __init__(self, limit=32):
         self.pending = {}
@@ -69,7 +84,7 @@ class ChooserRouter:
         if token in self.pending or not peer or len(self.pending) >= self.limit or not encoded or len(encoded) > MAX_BYTES:
             callback(dict(id=token, response=2, results={}))
             return token
-        self.pending[token] = (peer, owner, callback)
+        self.pending[token] = (peer, owner, callback, payload)
         try:
             peer.send('porthole-file-dialog', encoded.decode('utf-8'))
         except Exception:
@@ -79,7 +94,7 @@ class ChooserRouter:
     def _finish(self, token, response, results=None, cancel_panel=False):
         record = self.pending.pop(token, None)
         if record:
-            peer, owner, callback = record
+            peer, owner, callback, _ = record
             if cancel_panel:
                 try:
                     peer.send('porthole-file-dialog-cancel', token)
@@ -99,6 +114,12 @@ class ChooserRouter:
         response, results = payload.get('response'), payload.get('results')
         if type(response) is not int or response not in (0, 1, 2) or not isinstance(results, dict):
             self._finish(token, 2)
+        elif response == 0 and record[3].get('operation') == 'SelectPair':
+            selected = results.get('selected')
+            if valid_selection(record[3].get('options'), selected):
+                self._finish(token, 0, {'selected': selected})
+            else:
+                self._finish(token, 2)
         elif response == 0:
             uris = results.get('uris')
             if not isinstance(uris, list) or not uris or len(uris) > 1024 or not all(valid_uri(uri) for uri in uris):
@@ -246,9 +267,14 @@ def create_service(server):
                 if len(raw.encode('utf-8')) > MAX_BYTES:
                     raise ValueError('oversized request')
                 request = json.loads(str(raw))
-                if not isinstance(request, dict) or request.get('operation') not in ('OpenFile', 'SaveFile', 'SaveFiles'):
+                if not isinstance(request, dict) or request.get('operation') not in ('OpenFile', 'SaveFile', 'SaveFiles', 'SelectPair'):
                     raise ValueError('invalid operation')
                 request['parent_wid']=parent_window_id(request.get('parent'),getattr(server,'_id_to_window',{}))
+                if request['operation'] == 'SelectPair':
+                    options = request.get('options')
+                    if (not request['parent_wid'] or not isinstance(options, dict)
+                            or not valid_selection(options, options.get('selected'))):
+                        raise ValueError('invalid choice sheet')
                 candidates = [source for source in server._server_sources.values()
                               if getattr(source, 'porthole_file_dialogs', False)]
                 # Multiple viewers have no unambiguous panel owner; fail explicitly.

@@ -24,5 +24,20 @@ int main(void) { @autoreleasepool {
     bad[@"options"] = @{@"choices":@[@[@"tag",@"Tag",@[],@"false"]]}; CHECK(PortholeValidateFileDialogRequest(bad));
     bad[@"operation"] = @"SaveFiles"; bad[@"options"] = @{@"files":@[@"one.pdf",@"two.pdf"]}; CHECK(PortholeValidateFileDialogRequest(bad));
     bad[@"options"] = @{@"files":@[@"../one.pdf"]}; CHECK(!PortholeValidateFileDialogRequest(bad));
+    NSMutableDictionary *pair = [[request mutableCopy] autorelease];
+    pair[@"operation"] = @"SelectPair";
+    pair[@"parent_wid"] = @7;
+    NSMutableDictionary *choices = [@{@"group_label":@"Units",@"item_label":@"Duration",
+        @"accept_label":@"Set",@"cancel_label":@"Cancel",@"message":@"Choose a duration",
+        @"groups":@[@[@"minutes",@"Minutes",@[@[@"1",@"1"],@[@"2",@"2"]]]],
+        @"selected":@[@"minutes",@"2"]} mutableCopy];
+    pair[@"options"] = choices;
+    CHECK(PortholeValidateFileDialogRequest(pair));
+    choices[@"selected"] = @[@"minutes",@"300"];
+    CHECK(!PortholeValidateFileDialogRequest(pair));
+    choices[@"selected"] = @[@"minutes",@"1"];
+    pair[@"parent_wid"] = @0;
+    CHECK(!PortholeValidateFileDialogRequest(pair));
+    [choices release];
     puts("file-dialog request and path tests passed");
 } return 0; }

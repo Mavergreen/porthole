@@ -28,6 +28,29 @@ def base64_result(status,files,filter_name='',choices=()):
     return '\n'.join(lines)
 
 
+
+def select_pair():
+    import dbus
+    raw = sys.stdin.buffer.read(262145)
+    if len(raw) > 262144:
+        raise ValueError('oversized choice sheet')
+    request = json.loads(raw)
+    request.update(operation='SelectPair', id=secrets.token_hex(16))
+    service = 'dev.mavergreen.Porthole.FileDialogs'
+    try:
+        bus = dbus.SessionBus()
+        proxy = bus.get_object(service, '/dev/mavergreen/Porthole/FileDialogs', introspect=False)
+        response = json.loads(str(proxy.get_dbus_method('Request', service)(
+            json.dumps(request, ensure_ascii=False), timeout=3600)))
+        if response.get('id') == request['id']:
+            print(json.dumps(response, ensure_ascii=False), flush=True)
+            return 0
+    except dbus.DBusException:
+        pass
+    print('{"response":2,"results":{}}', flush=True)
+    return 0
+
+
 def main():
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
@@ -139,7 +162,7 @@ def main():
     return 1 if state['status']==2 else 0
 
 if __name__=='__main__':
-    try: raise SystemExit(main())
+    try: raise SystemExit(select_pair() if sys.argv[1:] == ['--select-pair'] else main())
     except (ValueError,TypeError,KeyError,UnicodeError):
         print('{"response":2,"files":[]}',flush=True)
         raise SystemExit(1)

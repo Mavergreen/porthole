@@ -614,7 +614,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 }
 - (NSWindow *)fileDialogs:(PortholeFileDialogs *)dialogs parentForRequest:(NSDictionary *)request {
     long wid=[request[@"parent_wid"] longValue];
-    PortholeWindow *window=_windows[@(wid)] ?: _windows[@(_mainWid)];
+    PortholeWindow *window=_windows[@(wid)];
+    if (!window && ![request[@"operation"] isEqual:@"SelectPair"]) window=_windows[@(_mainWid)];
     return window.nativeWindow;
 }
 - (void)fileDialogs:(PortholeFileDialogs *)dialogs completed:(NSDictionary *)result {
