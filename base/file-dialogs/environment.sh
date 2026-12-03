@@ -8,6 +8,28 @@ if ! python3 /usr/local/lib/porthole-file-dialog-ready.py; then
   exit 1
 fi
 
+# A session can opt in to fonts stored in one directory visible in the managed Mac share.
+if [ "${PORTHOLE_NATIVE_UI:-1}" != 0 ] && [ "${PORTHOLE_NATIVE_UI_FONT:-0}" = 1 ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -z "${FONTCONFIG_FILE:-}" ]; then
+  case "${PORTHOLE_NATIVE_UI_FONT_DIR:-}" in
+    /*)
+      _porthole_fonts="/Mac$PORTHOLE_NATIVE_UI_FONT_DIR"
+      _porthole_font_config="$XDG_RUNTIME_DIR/porthole-shared-fonts.conf"
+      if [ -d "$_porthole_fonts" ] && python3 - "$_porthole_fonts" "$_porthole_font_config" <<'PYFONT'
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+Path(sys.argv[2]).write_text(
+    '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">'
+    '<fontconfig><include>/etc/fonts/fonts.conf</include><dir>' + escape(sys.argv[1]) + '</dir></fontconfig>',
+    encoding='utf-8')
+PYFONT
+      then
+        export FONTCONFIG_FILE="$_porthole_font_config"
+      fi
+      ;;
+  esac
+fi
+
 # Activate toolkit compatibility only for app descendants, after D-Bus services
 # start; activation services themselves keep their normal loader environment.
 export LD_AUDIT="/usr/local/lib/porthole-gtk-symbol-audit.so${LD_AUDIT:+:$LD_AUDIT}"

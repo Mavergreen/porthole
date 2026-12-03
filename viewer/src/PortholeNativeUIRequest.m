@@ -154,23 +154,46 @@ static BOOL colorFieldsValid(id fields) {
         boundedString(field[@"label"], 4096, YES) && colorValue(field[@"initial"], field[@"alpha"]);
 }
 
+static BOOL fontFieldsValid(NSArray *fields, id names) {
+    if (!fieldsValid(fields, YES) || fields.count != 2 ||
+        ![names isKindOfClass:[NSDictionary class]]) return NO;
+    NSDictionary *face = fields[0], *size = fields[1];
+    if (![face[@"id"] isEqual:@"face"] || ![face[@"type"] isEqual:@"choice"] ||
+        ![size[@"id"] isEqual:@"size"] || ![size[@"type"] isEqual:@"integer"] ||
+        [size[@"min"] integerValue] < 1024 || [size[@"max"] integerValue] > 524288 ||
+        [names count] != [face[@"options"] count]) return NO;
+    static NSString *const postScriptCharacters = @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:postScriptCharacters] invertedSet];
+    NSMutableSet *unique = [NSMutableSet set];
+    for (NSDictionary *option in face[@"options"]) {
+        NSString *name = names[option[@"id"]];
+        if (!boundedString(name, 128, YES) || [name rangeOfCharacterFromSet:invalid].location != NSNotFound ||
+            [unique containsObject:name]) return NO;
+        [unique addObject:name];
+    }
+    return YES;
+}
+
 BOOL PortholeValidateNativeUIRequest(id request) {
     if (![request isKindOfClass:[NSDictionary class]] || ![NSJSONSerialization isValidJSONObject:request]) return NO;
     NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:NULL];
     if (!data || data.length > 262144 ||
-        !checkKeys(request, @[@"request_id", @"kind", @"scope", @"owner", @"title", @"message", @"fields", @"actions", @"anchor", @"escape_action"])) return NO;
+        !checkKeys(request, @[@"request_id", @"kind", @"scope", @"owner", @"title", @"message", @"fields", @"actions", @"anchor", @"escape_action", @"postscript_names"])) return NO;
     NSString *requestID = request[@"request_id"];
     if (!boundedString(requestID, 32, YES) || requestID.length != 32 ||
         [requestID rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet]].location != NSNotFound) return NO;
     NSString *kind = request[@"kind"], *scope = request[@"scope"];
     BOOL popup = [kind isEqual:@"popup"], window = [scope isEqual:@"window"];
-    if (![@[@"form", @"alert", @"popup", @"color"] containsObject:kind] ||
+    BOOL font = [kind isEqual:@"font"];
+    if (![@[@"form", @"alert", @"popup", @"color", @"font"] containsObject:kind] ||
+        (!font && request[@"postscript_names"]) ||
         ![@[@"window", @"application"] containsObject:scope] ||
         (window && !boundedString(request[@"owner"], 256, YES)) ||
         (!window && (popup || request[@"owner"])) ||
         !boundedString(request[@"title"], 4096, !popup) ||
         (request[@"message"] && !boundedString(request[@"message"], 4096, NO)) ||
         !([kind isEqual:@"color"] ? colorFieldsValid(request[@"fields"]) :
+            font ? fontFieldsValid(request[@"fields"], request[@"postscript_names"]) :
             fieldsValid(request[@"fields"], [kind isEqual:@"form"]))) return NO;
     id anchor = request[@"anchor"];
     if (anchor && (!popup || ![anchor isKindOfClass:[NSDictionary class]] ||

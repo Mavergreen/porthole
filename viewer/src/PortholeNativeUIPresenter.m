@@ -19,6 +19,35 @@ static BOOL enabled(NSDictionary *item) {
     return !item[@"enabled"] || [item[@"enabled"] boolValue];
 }
 
+static NSFont *exactFont(NSString *postScript, CGFloat size) {
+    NSFont *font = [NSFont fontWithName:postScript size:size];
+    return [font.fontName isEqualToString:postScript] ? font : nil;
+}
+
+/* Resolve the intersection before presentation. A private sheet keeps the offered
+   menu and selection scoped to the requester, without the shared font manager. */
+static NSDictionary *fontRequestForHost(NSDictionary *request) {
+    NSDictionary *face = request[@"fields"][0];
+    NSDictionary *offered = request[@"postscript_names"];
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    NSMutableArray *options = [NSMutableArray array];
+    for (NSDictionary *option in face[@"options"]) {
+        NSString *key = option[@"id"];
+        NSString *name = offered[key];
+        if (exactFont(name, 13)) {
+            names[key] = name;
+            [options addObject:option];
+        }
+    }
+    if (!names[face[@"initial"]]) return nil;
+    NSMutableDictionary *local = [[request mutableCopy] autorelease];
+    NSMutableDictionary *localFace = [[face mutableCopy] autorelease];
+    localFace[@"options"] = options;
+    local[@"fields"] = @[localFace, request[@"fields"][1]];
+    local[@"postscript_names"] = names;
+    return local;
+}
+
 static NSTextField *label(NSString *text, NSRect frame) {
     NSTextField *view = [[[NSTextField alloc] initWithFrame:frame] autorelease];
     view.stringValue = text;
@@ -231,6 +260,13 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
     } else if ([type isEqual:@"choice"]) {
         NSPopUpButton *popup = [[[NSPopUpButton alloc] initWithFrame:frame pullsDown:NO] autorelease];
         fillPopup(popup, PortholeNativeUIOptions(field, _values), _values[identifier], -1);
+        if ([_request[@"kind"] isEqual:@"font"]) {
+            for (NSMenuItem *item in popup.itemArray) {
+                NSFont *sample = exactFont(_request[@"postscript_names"][item.representedObject], 13);
+                if (sample) item.attributedTitle = [[[NSAttributedString alloc] initWithString:item.title
+                    attributes:@{NSFontAttributeName:sample}] autorelease];
+            }
+        }
         popup.target = self;
         popup.action = @selector(choicesChanged:);
         [view addSubview:popup];
@@ -240,7 +276,9 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         frame.origin.y += 3;
         frame.size.height = 21;
         NSTextField *input = [[[NSTextField alloc] initWithFrame:frame] autorelease];
-        input.stringValue = [field[@"initial"] description];
+        if ([_request[@"kind"] isEqual:@"font"])
+            input.stringValue = [@([field[@"initial"] doubleValue] / 1024.0) description];
+        else input.stringValue = [field[@"initial"] description];
         [view addSubview:input];
         [controls addObject:input];
         first = input;
@@ -394,12 +432,21 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
         } else if ([type isEqual:@"text"]) value = [control stringValue];
         else if ([type isEqual:@"integer"]) {
             NSScanner *scanner = [NSScanner scannerWithString:[control stringValue]];
-            long long number;
-            if ([scanner scanLongLong:&number] && scanner.isAtEnd) value = @(number);
+            if ([_request[@"kind"] isEqual:@"font"]) {
+                double points;
+                if ([scanner scanDouble:&points] && scanner.isAtEnd &&
+                    isfinite(points) && points >= 1.0 && points <= 512.0)
+                    value = @(llround(points * 1024.0));
+            } else {
+                long long number;
+                if ([scanner scanLongLong:&number] && scanner.isAtEnd) value = @(number);
+            }
         }
         if (value) values[identifier] = value;
     }
-    if (!PortholeValidateNativeUIValues(_request, actionID, values)) {
+    if (!PortholeValidateNativeUIValues(_request, actionID, values) ||
+        ([_request[@"kind"] isEqual:@"font"] &&
+         !exactFont(_request[@"postscript_names"][values[@"face"]], [values[@"size"] doubleValue] / 1024.0))) {
         NSBeep();
         return;
     }
@@ -516,6 +563,13 @@ static void fillPopup(NSPopUpButton *popup, NSArray *choices, NSString *selectio
             }
         }
         if ([NSColorPanel sharedColorPanelExists] && [NSColorPanel sharedColorPanel].isVisible) {
+            completion(outcome(@"unavailable"));
+            return;
+        }
+    }
+    if ([request[@"kind"] isEqual:@"font"]) {
+        request = fontRequestForHost(request);
+        if (!request) {
             completion(outcome(@"unavailable"));
             return;
         }

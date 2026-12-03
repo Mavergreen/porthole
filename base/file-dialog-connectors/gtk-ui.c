@@ -145,7 +145,7 @@ static void add_flag(JsonBuilder *builder, const gchar *key, gboolean value) {
 }
 
 static gchar *encode_request(const gchar *kind, gpointer parent, guint major, const gchar *title,
-                             const gchar *message, const Actions *actions, JsonNode *field) {
+                             const gchar *message, const Actions *actions, JsonNode *fields, JsonNode *postscript_names) {
     gulong xid = window_xid(parent, major);
     if ((parent && !xid) || !actions->count || !title || !g_utf8_validate(title, -1, NULL) ||
         (message && !g_utf8_validate(message, -1, NULL)))
@@ -163,10 +163,16 @@ static gchar *encode_request(const gchar *kind, gpointer parent, guint major, co
     if (message && *message)
         add_string(builder, "message", message);
     json_builder_set_member_name(builder, "fields");
-    json_builder_begin_array(builder);
-    if (field)
-        json_builder_add_value(builder, json_node_copy(field));
-    json_builder_end_array(builder);
+    if (fields)
+        json_builder_add_value(builder, json_node_copy(fields));
+    else {
+        json_builder_begin_array(builder);
+        json_builder_end_array(builder);
+    }
+    if (postscript_names) {
+        json_builder_set_member_name(builder, "postscript_names");
+        json_builder_add_value(builder, json_node_copy(postscript_names));
+    }
     json_builder_set_member_name(builder, "actions");
     json_builder_begin_array(builder);
     for (guint i = 0; i < actions->count; i++) {
@@ -374,7 +380,7 @@ int gtk_dialog_run(gpointer dialog) {
 
     DialogRun run = { .id = RESPONSE_NONE };
     g_autofree gchar *request = message_actions(dialog, action_area(dialog), &run.actions)
-        ? encode_request("alert", parent, major, title, message, &run.actions, NULL) : NULL;
+        ? encode_request("alert", parent, major, title, message, &run.actions, NULL, NULL) : NULL;
     run.process = request ? start_helper() : NULL;
     if (!run.process) {
         clear_actions(&run.actions);
@@ -530,7 +536,7 @@ void gtk_alert_dialog_choose(gpointer alert, gpointer parent, GCancellable *canc
             .cancel = (gint)i == state->cancel_button, .enabled = TRUE,
         };
     }
-    g_autofree gchar *request = encode_request("alert", parent, 4, title, detail, &state->actions, NULL);
+    g_autofree gchar *request = encode_request("alert", parent, 4, title, detail, &state->actions, NULL, NULL);
     state->process = request ? start_helper() : NULL;
     if (!state->process) {
         free_alert(state);
@@ -669,7 +675,7 @@ void gtk_combo_box_popup(gpointer widget) {
     gpointer owner = gtk_parent_window(widget, major);
     Combo *combo = g_new0(Combo, 1);
     g_autofree gchar *request = owner && combo_actions(widget, &combo->actions)
-        ? encode_request("popup", owner, major, "", NULL, &combo->actions, NULL) : NULL;
+        ? encode_request("popup", owner, major, "", NULL, &combo->actions, NULL, NULL) : NULL;
     combo->process = request ? start_helper() : NULL;
     if (!combo->process) {
         clear_actions(&combo->actions);
@@ -843,7 +849,7 @@ void gtk_menu_button_popup(gpointer button) {
     menu->owner = g_object_ref(owner);
     menu->model = g_object_ref(items);
     g_autofree gchar *request = menu_actions(menu)
-        ? encode_request("popup", owner, 4, "", NULL, &menu->actions, NULL) : NULL;
+        ? encode_request("popup", owner, 4, "", NULL, &menu->actions, NULL, NULL) : NULL;
     menu->process = request ? start_helper() : NULL;
     if (!menu->process) {
         clear_menu(menu);
@@ -903,6 +909,7 @@ static void close_color(gpointer widget, gpointer data) {
 static JsonNode *encode_color(const RGBA *initial, gboolean alpha) {
     const float components[] = {initial->red, initial->green, initial->blue, alpha ? initial->alpha : 1.f};
     g_autoptr(JsonBuilder) builder = json_builder_new();
+    json_builder_begin_array(builder);
     json_builder_begin_object(builder);
     add_string(builder, "id", "color");
     add_string(builder, "label", g_dgettext("gtk40", "Color"));
@@ -918,6 +925,7 @@ static JsonNode *encode_color(const RGBA *initial, gboolean alpha) {
     }
     json_builder_end_array(builder);
     json_builder_end_object(builder);
+    json_builder_end_array(builder);
     return json_builder_get_root(builder);
 }
 
@@ -1002,7 +1010,7 @@ void gtk_color_dialog_choose_rgba(gpointer dialog, gpointer parent, const RGBA *
     gboolean modal, alpha;
     g_autofree gchar *title = NULL;
     g_object_get(dialog, "modal", &modal, "with-alpha", &alpha, "title", &title, NULL);
-    g_autoptr(JsonNode) field = modal ? encode_color(initial, alpha) : NULL;
+    g_autoptr(JsonNode) fields = modal ? encode_color(initial, alpha) : NULL;
     Color *color = g_new0(Color, 1);
     color->initial = *initial;
     color->alpha = alpha;
@@ -1012,8 +1020,8 @@ void gtk_color_dialog_choose_rgba(gpointer dialog, gpointer parent, const RGBA *
     color->actions.actions[color->actions.count++] = (Action){
         .id = 0, .label = button_label(g_dgettext("gtk40", "_Cancel"), TRUE), .cancel = TRUE, .enabled = TRUE,
     };
-    g_autofree gchar *request = field ? encode_request("color", parent, 4, title ? title : g_dgettext("gtk40", "Pick a Color"),
-                                                       NULL, &color->actions, field) : NULL;
+    g_autofree gchar *request = fields ? encode_request("color", parent, 4, title ? title : g_dgettext("gtk40", "Pick a Color"),
+                                                       NULL, &color->actions, fields, NULL) : NULL;
     color->process = request ? start_helper() : NULL;
     if (!color->process) {
         free_color(color);
@@ -1041,6 +1049,8 @@ RGBA *gtk_color_dialog_choose_rgba_finish(gpointer dialog, GAsyncResult *result,
     return original ? original(dialog, result, error) : NULL;
 }
 
+#include "gtk-font-ui.inc"
+
 /* GI and other module consumers can resolve symbols on a specific GTK handle. */
 gboolean g_module_symbol(GModule *module, const gchar *name, gpointer *symbol) {
     gboolean (*original)(GModule *, const gchar *, gpointer *) = dlsym(RTLD_NEXT, "g_module_symbol");
@@ -1053,6 +1063,8 @@ gboolean g_module_symbol(GModule *module, const gchar *name, gpointer *symbol) {
     REPLACE_HOOK(gtk_alert_dialog_show)
     REPLACE_HOOK(gtk_color_dialog_choose_rgba)
     REPLACE_HOOK(gtk_color_dialog_choose_rgba_finish)
+    REPLACE_HOOK(gtk_font_dialog_choose_font)
+    REPLACE_HOOK(gtk_font_dialog_choose_font_finish)
     REPLACE_HOOK(gtk_combo_box_popup)
     REPLACE_HOOK(gtk_combo_box_popdown)
     REPLACE_HOOK(gtk_menu_button_popup)
