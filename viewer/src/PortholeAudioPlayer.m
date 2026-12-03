@@ -25,6 +25,10 @@ static inline BOOL PortholeAudioVerbose(void) { static int v = -1; if (v < 0) v 
     size_t _bytesFilled;             // bytes used in the fill buffer
     int _packetsFilled;              // packet descs used in the fill buffer
     AudioStreamPacketDescription _descs[MAX_PACKET_DESCS];
+    NSString *_outputDeviceUID;
+    BOOL _outputAvailable;
+    BOOL _hasFormat;
+    BOOL _attemptedQueue;
     BOOL _started;
     BOOL _tornDown;
     pthread_mutex_t _mx;
@@ -35,6 +39,7 @@ static inline BOOL PortholeAudioVerbose(void) { static int v = -1; if (v < 0) v 
     if ((self = [super init])) {
         pthread_mutex_init(&_mx, NULL);
         _fill = -1;
+        _outputAvailable = YES;
         [self openStream];
     }
     return self;
@@ -52,7 +57,7 @@ static void PortholeAudio_property(void *ctx, AudioFileStreamID sid,
                                  AudioFileStreamPropertyID prop, UInt32 *flags) {
     PortholeAudioPlayer *self = (PortholeAudioPlayer *)ctx;
     if (prop == kAudioFileStreamProperty_ReadyToProducePackets)
-        [self buildQueue];
+        [self updateFormat];
 }
 
 static void PortholeAudio_packets(void *ctx, UInt32 nbytes, UInt32 npackets,
@@ -63,16 +68,34 @@ static void PortholeAudio_packets(void *ctx, UInt32 nbytes, UInt32 npackets,
 
 // ---- queue setup ----
 
+- (void)updateFormat {
+    UInt32 size = sizeof(_fmt);
+    OSStatus status = AudioFileStreamGetProperty(_stream, kAudioFileStreamProperty_DataFormat, &size, &_fmt);
+    PortholeAudioErr(status, "GetProperty(DataFormat)");
+    _hasFormat = status == noErr;
+}
+
 - (void)buildQueue {
-    if (_queue) return;
-    UInt32 sz = sizeof(_fmt);
-    OSStatus st = AudioFileStreamGetProperty(_stream, kAudioFileStreamProperty_DataFormat, &sz, &_fmt);
-    if (st != noErr) { PortholeAudioErr(st, "GetProperty(DataFormat)"); return; }
-    st = AudioQueueNewOutput(&_fmt, PortholeAudio_bufferDone, (void *)self, NULL, NULL, 0, &_queue);
-    if (st != noErr) { PortholeAudioErr(st, "AudioQueueNewOutput"); _queue = NULL; return; }
+    if (_queue || !_outputAvailable || !_hasFormat || _attemptedQueue) return;
+    _attemptedQueue = YES;
+    OSStatus status = AudioQueueNewOutput(&_fmt, PortholeAudio_bufferDone, (void *)self, NULL, NULL, 0, &_queue);
+    if (status != noErr) { PortholeAudioErr(status, "AudioQueueNewOutput"); _queue = NULL; return; }
+    if (_outputDeviceUID) {
+        CFStringRef uid = (CFStringRef)_outputDeviceUID;
+        status = AudioQueueSetProperty(_queue, kAudioQueueProperty_CurrentDevice, &uid, sizeof(uid));
+        if (status != noErr) {
+            PortholeAudioErr(status, "SetProperty(CurrentDevice)");
+            [self discardQueue];
+            return;
+        }
+    }
     for (int i = 0; i < NUM_BUFFERS; i++) {
-        AudioQueueAllocateBuffer(_queue, BUFFER_SIZE, &_buffers[i]);
-        _inuse[i] = NO;
+        status = AudioQueueAllocateBuffer(_queue, BUFFER_SIZE, &_buffers[i]);
+        if (status != noErr) {
+            PortholeAudioErr(status, "AudioQueueAllocateBuffer");
+            [self discardQueue];
+            return;
+        }
     }
     if (PortholeAudioVerbose())
         NSLog(@"[AUDIO] queue built: %u Hz, %u ch, ready to play",
@@ -119,6 +142,7 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
 
 - (void)gotPackets:(UInt32)npackets bytes:(UInt32)nbytes data:(const void *)data
              descs:(AudioStreamPacketDescription *)descs {
+    [self buildQueue];
     if (!_queue) return;
     for (UInt32 i = 0; i < npackets; i++) {
         SInt64 off = descs[i].mStartOffset;
@@ -167,21 +191,43 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     _packetsFilled = 0;
 }
 
-- (void)reset {
-    // Stop playback and re-open a fresh parser so the next stream starts clean.
-    pthread_mutex_lock(&_mx);
-    _tornDown = YES;
-    pthread_mutex_unlock(&_mx);
-    if (_queue) { AudioQueueStop(_queue, true); AudioQueueDispose(_queue, true); _queue = NULL; }
-    if (_stream) { AudioFileStreamClose(_stream); _stream = NULL; }
+- (void)discardQueue {
+    if (_queue) {
+        AudioQueueStop(_queue, true);
+        AudioQueueDispose(_queue, true);
+        _queue = NULL;
+    }
     for (int i = 0; i < NUM_BUFFERS; i++) { _buffers[i] = NULL; _inuse[i] = NO; }
-    _fill = -1; _poolFull = NO; _bytesFilled = 0; _packetsFilled = 0; _started = NO; _tornDown = NO;
+    _fill = -1;
+    _poolFull = NO;
+    _bytesFilled = 0;
+    _packetsFilled = 0;
+    _started = NO;
+}
+
+- (void)setOutputDeviceUID:(NSString *)uid available:(BOOL)available {
+    if ((_outputDeviceUID == uid || [_outputDeviceUID isEqualToString:uid]) && _outputAvailable == available) return;
+    [self discardQueue];
+    [_outputDeviceUID release];
+    _outputDeviceUID = [uid copy];
+    _outputAvailable = available;
+    _attemptedQueue = NO;
+}
+
+- (void)reset {
+    _tornDown = YES;
+    [self discardQueue];
+    if (_stream) { AudioFileStreamClose(_stream); _stream = NULL; }
+    _hasFormat = NO;
+    _attemptedQueue = NO;
+    _tornDown = NO;
     [self openStream];
 }
 
 - (void)dealloc {
-    if (_queue) AudioQueueDispose(_queue, true);
+    [self discardQueue];
     if (_stream) AudioFileStreamClose(_stream);
+    [_outputDeviceUID release];
     pthread_mutex_destroy(&_mx);
     [super dealloc];
 }

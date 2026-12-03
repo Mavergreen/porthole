@@ -22,6 +22,15 @@ static NSMutableData *submitted;
 static int starts, enqueues;
 static TestQueue *activeQueue;
 static BOOL completeImmediately;
+static NSString *queueDeviceUID;
+static BOOL rejectRouting;
+OSStatus AudioQueueSetProperty(AudioQueueRef queue, AudioQueuePropertyID property,
+                               const void *data, UInt32 size) {
+    if (property != kAudioQueueProperty_CurrentDevice || size != sizeof(CFStringRef)) abort();
+    [queueDeviceUID release];
+    queueDeviceUID = [*(NSString * const *)data copy];
+    return rejectRouting ? kAudioQueueErr_InvalidDevice : noErr;
+}
 static void feedTimedOut(int sig) {
     const char message[] = "FAIL: audio feed blocked while completion callbacks were withheld\n";
     write(STDERR_FILENO, message, sizeof(message)-1); _exit(1);
@@ -142,6 +151,26 @@ int main(int argc, const char **argv) {
         for (int i = 0; i < 30; i++) [player playChunk:tone];
         alarm(0); completeImmediately = NO;
         CHECK(enqueues - before == 30, "early completion cannot strand in-use buffer flags");
+        // Route an active stream with no MP3 headers lost, then pause on unplug.
+        [player setOutputDeviceUID:@"test-output" available:YES];
+        [submitted setLength:0];
+        [player playChunk:tone];
+        CHECK([queueDeviceUID isEqual:@"test-output"] && [submitted isEqualToData:tone],
+              "named output is bound before packet playback");
+        [player setOutputDeviceUID:@"test-output" available:NO];
+        [submitted setLength:0];
+        [player playChunk:tone];
+        CHECK(submitted.length == 0, "missing output stays silent");
+        [player setOutputDeviceUID:@"different-output" available:YES];
+        rejectRouting = YES;
+        [player playChunk:tone];
+        CHECK(submitted.length == 0, "rejected named binding must not play on another device");
+        rejectRouting = NO;
+        [player setOutputDeviceUID:@"test-output" available:YES];
+        [player playChunk:tone];
+        CHECK([queueDeviceUID isEqual:@"test-output"] && [submitted isEqualToData:tone],
+              "playback resumes on the selected output");
+        [queueDeviceUID release];
         [player release]; [first release]; [submitted release];
         puts("PASS: short MP3 starts promptly and reset does not replay it");
     }

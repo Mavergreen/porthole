@@ -8,5 +8,8 @@
 // thread and this class is internally synchronized for buffer recycling.
 @interface PortholeAudioPlayer : NSObject
 - (void)playChunk:(NSData *)mp3;
+// Bind explicitly before starting a new queue. An unavailable route stays
+// silent while retaining the stream parser, so it can resume after hotplug.
+- (void)setOutputDeviceUID:(NSString *)uid available:(BOOL)available;
 - (void)reset;
 @end

@@ -4,6 +4,7 @@
 #import "remote_display.h"
 #import "PortholeWindow.h"
 #import "PortholeAudioPlayer.h"
+#import "PortholeDeviceInventory.h"
 #import "PortholeMenuController.h"
 #import "PortholeStaticMenuProducer.h"
 #import "PortholeRemoteMenuProducer.h"
@@ -87,6 +88,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     NSTimer *_pbTimer;         // polls the local clipboard for user copies
     EventHotKeyRef _hotKeyRef;     // global Quick Access hotkey (Cmd-Shift-Space)
     EventHotKeyRef _lockHotKeyRef; // global Lock hotkey (Cmd-Shift-L)
+    NSTimer *_outputRouteTimer;
     PortholeAudioPlayer *_audio;     // plays the app's forwarded audio out the speakers
     PortholeMenuController *_menuController;
     PortholeStaticMenuProducer *_staticMenu;   // retained
@@ -399,6 +401,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.audio_out = cb_audio_out;
     cb.disconnected = cb_disconnected;
     _audio = [[PortholeAudioPlayer alloc] init];
+    [self refreshSoundOutput];
+    _outputRouteTimer = [[NSTimer timerWithTimeInterval:2.0 target:self selector:@selector(refreshSoundOutput:)
+        userInfo:nil repeats:YES] retain];
+    [[NSRunLoop mainRunLoop] addTimer:_outputRouteTimer forMode:NSRunLoopCommonModes];
     _session = rds_xpra_create([socketPath UTF8String], &cb);
     rds_start(_session);
 
@@ -878,6 +884,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         notifications.submenu=[_notifications actionsMenu] ?: [[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
         notifications.enabled=notifications.submenu.numberOfItems>0;
     }
+    NSMenuItem *soundOutput = [menu itemWithTag:308];
+    if (soundOutput) soundOutput.submenu = [self soundOutputMenu];
     NSMenuItem *upd = [menu itemWithTag:2];
     if (!upd) return;
     NSString *cache = [[[NSProcessInfo processInfo] environment][@"PORTHOLE_CACHE_DIR"] length]
@@ -993,6 +1001,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [[self item:appMenu title:@"Check for Updates\u2026" action:@selector(menuCheckForUpdates:) key:@"" target:self] setTag:2];
     NSMenuItem *notifications=[appMenu addItemWithTitle:@"Notifications" action:NULL keyEquivalent:@""];
     notifications.tag=307; notifications.submenu=[[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
+    NSMenuItem *soundOutput = [appMenu addItemWithTitle:@"Sound Output" action:NULL keyEquivalent:@""];
+    soundOutput.tag = 308;
+    soundOutput.submenu = [[[NSMenu alloc] initWithTitle:@"Sound Output"] autorelease];
     [appMenu setDelegate:self];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [self item:appMenu title:[@"Hide " stringByAppendingString:app] action:@selector(hide:) key:@"h" target:nil];
@@ -1171,6 +1182,57 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(syncDockPresence) object:nil];
     [self performSelector:@selector(syncDockPresence) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
 }
+static NSString * const PortholeSoundOutputKey = @"PortholeSoundOutputUID";
+
+- (NSString *)selectedSoundOutputUID {
+    return [[NSUserDefaults standardUserDefaults] stringForKey:PortholeSoundOutputKey];
+}
+
+- (void)refreshSoundOutput {
+    NSString *chosen = [self selectedSoundOutputUID];
+    if (chosen) {
+        BOOL available = PortholeDeviceWithUID([PortholeDeviceInventory audioDevices], PortholeDeviceOutput, chosen) != nil;
+        [_audio setOutputDeviceUID:chosen available:available];
+    } else {
+        NSString *uid = [PortholeDeviceInventory defaultAudioDeviceUIDForKind:PortholeDeviceOutput];
+        [_audio setOutputDeviceUID:uid available:uid != nil];
+    }
+}
+
+- (void)refreshSoundOutput:(NSTimer *)timer {
+    (void)timer;
+    [self refreshSoundOutput];
+}
+
+- (void)selectSoundOutput:(NSMenuItem *)item {
+    NSString *uid = item.representedObject;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (uid) {
+        if (!PortholeDeviceWithUID([PortholeDeviceInventory audioDevices], PortholeDeviceOutput, uid)) return;
+        [defaults setObject:uid forKey:PortholeSoundOutputKey];
+    } else [defaults removeObjectForKey:PortholeSoundOutputKey];
+    [self refreshSoundOutput];
+}
+
+- (NSMenu *)soundOutputMenu {
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"Sound Output"] autorelease];
+    NSString *selected = [self selectedSoundOutputUID];
+    NSMenuItem *system = [self item:menu title:@"System Default" action:@selector(selectSoundOutput:) key:@"" target:self];
+    system.state = selected ? NSOffState : NSOnState;
+    NSArray *devices = [PortholeDeviceInventory audioDevices];
+    for (PortholeDevice *device in devices) {
+        if (![device.kind isEqual:PortholeDeviceOutput]) continue;
+        NSMenuItem *item = [self item:menu title:device.name action:@selector(selectSoundOutput:) key:@"" target:self];
+        item.representedObject = device.uid;
+        item.state = [selected isEqual:device.uid] ? NSOnState : NSOffState;
+    }
+    if (selected && !PortholeDeviceWithUID(devices, PortholeDeviceOutput, selected)) {
+        NSMenuItem *missing = [menu addItemWithTitle:@"Selected Output Unavailable" action:NULL keyEquivalent:@""];
+        missing.state = NSOnState;
+    }
+    return menu;
+}
+
 // Forwarded app audio (mp3 chunk, or nil = stream stopped) -> the player.
 - (void)audioOut:(NSData *)mp3 { if (mp3) [_audio playChunk:mp3]; else [_audio reset]; }
 // The backend lost its connection to the remote (server/container/VM gone, or the
@@ -1179,6 +1241,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)sessionDisconnected {
     if (_sessionEnded) return;
     _sessionEnded = YES;
+    [_outputRouteTimer invalidate];
     [_remoteMenu stop];
     [_fileDialogs stop];
     [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop];
@@ -1200,7 +1263,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     return _replyRecoveryWindows.count ? NSTerminateCancel : NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification; [_fileDialogs stop]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
+    (void)notification; [_outputRouteTimer invalidate]; [_fileDialogs stop]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
 }
 - (void)dealloc {
     _fileDialogs.delegate=nil; [_fileDialogs stop]; [_fileDialogs release];
@@ -1210,6 +1273,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     [_trayArt release];
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [_outputRouteTimer invalidate]; [_outputRouteTimer release];
     [_audio release];
     for (PortholeReplyRecovery *recovery in _replyRecoveryWindows) recovery.delegate = nil;
     [_replyRecoveryWindows release];

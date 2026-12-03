@@ -11,6 +11,8 @@ find_library(APPLICATIONSERVICES_LIBRARY ApplicationServices REQUIRED)
 find_library(CARBON_LIBRARY Carbon REQUIRED)
 # AudioToolbox: decode + play forwarded app audio (AudioFileStream + AudioQueue).
 find_library(AUDIOTOOLBOX_LIBRARY AudioToolbox REQUIRED)
+find_library(COREAUDIO_LIBRARY CoreAudio REQUIRED)
+find_library(AVFOUNDATION_LIBRARY AVFoundation REQUIRED)
 # QuartzCore + IOSurface: the GPU-composited pixel path (CALayer + IOSurface backing).
 find_library(QUARTZCORE_LIBRARY QuartzCore REQUIRED)
 find_library(IOSURFACE_LIBRARY IOSurface REQUIRED)
@@ -61,6 +63,7 @@ set(PORTHOLE_VIEWER_SOURCES
   src/PortholeWindow.m
   src/PortholeBadgeMonitor.m
   src/PortholeAudioPlayer.m
+  src/PortholeDeviceInventory.m
   src/PortholeBlit.m
   src/PortholeLayerPresenter.m
   src/PortholeBgSample.m
@@ -78,7 +81,7 @@ set(PORTHOLE_VIEWER_SOURCES
 add_executable(Porthole MACOSX_BUNDLE src/main.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(Porthole PRIVATE src)
 target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
-  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY})
 # Per-app menu manifest (apps/<slug>.menu.json) -> Resources/menu.json; Porthole reads it at
 # launch and inserts the app's menus. Absent = the default App/Edit/Window only.
 set(PORTHOLE_MENU_JSON "" CACHE FILEPATH "Per-app menu manifest bundled as Resources/menu.json")
@@ -132,6 +135,11 @@ target_include_directories(test_badge_monitor PRIVATE src)
 target_link_libraries(test_badge_monitor PRIVATE ${FOUNDATION_LIBRARY})
 add_test(NAME badge_monitor COMMAND test_badge_monitor)
 
+add_executable(test_device_inventory tests/test_device_inventory.m src/PortholeDeviceInventory.m)
+target_include_directories(test_device_inventory PRIVATE src)
+target_link_libraries(test_device_inventory PRIVATE ${FOUNDATION_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY})
+add_test(NAME device_inventory COMMAND test_device_inventory)
+
 add_executable(test_audio_player tests/test_audio_player.m src/PortholeAudioPlayer.m)
 target_include_directories(test_audio_player PRIVATE src)
 target_link_libraries(test_audio_player PRIVATE ${FOUNDATION_LIBRARY} ${AUDIOTOOLBOX_LIBRARY})
@@ -145,7 +153,7 @@ add_test(NAME notification_navigation COMMAND test_notification_navigation)
 add_executable(test_notifications tests/test_notifications.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_notifications PRIVATE src)
 target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
-  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY})
 add_test(NAME notifications COMMAND test_notifications)
 
 add_executable(test_host_screen_state tests/test_host_screen_state.m ${PORTHOLE_SCREEN_STATE_SOURCES})
@@ -155,7 +163,7 @@ add_test(NAME host_screen_state COMMAND test_host_screen_state)
 add_executable(test_host_screen_integration tests/test_host_screen_integration.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_host_screen_integration PRIVATE src)
 target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
-  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+  ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY})
 add_test(NAME host_screen_integration COMMAND test_host_screen_integration)
 add_executable(test_host_screen_regressions tests/test_host_screen_regressions.m
   src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
