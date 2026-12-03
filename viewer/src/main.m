@@ -1207,6 +1207,11 @@ static NSString * const PortholeMicrophoneForwardingKey = @"PortholeMicrophoneFo
 static NSString * const PortholeCameraForwardingKey = @"PortholeCameraForwarding";
 static NSString * const PortholeDeviceSaltKey = @"PortholeDeviceSalt";
 
+static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString *key) {
+    NSNumber *preference = [defaults objectForKey:key];
+    return preference ? [preference boolValue] : YES;
+}
+
 - (PortholeDeviceBridge *)newDeviceBridgeForCamera:(BOOL)camera {
     NSString *app = [self appSlug];
     NSString *name = [app stringByAppendingString:camera ? @"-camera.sock" : @"-audio.sock"];
@@ -1231,7 +1236,7 @@ static NSString * const PortholeDeviceSaltKey = @"PortholeDeviceSalt";
     NSMenuItem *item = [[[NSApp mainMenu] itemAtIndex:0].submenu itemWithTag:tag];
     item.hidden = bridge == nil;
     if (!bridge) return;
-    bridge.captureAllowed = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+    bridge.captureAllowed = PortholeCaptureForwardingEnabled([NSUserDefaults standardUserDefaults], key);
     if (!bridge.running) [bridge start];
     item.title = bridge.captureInUse ? [name stringByAppendingString:@" (In Use)"] : name;
     item.state = bridge.captureAllowed ? NSOnState : NSOffState;
@@ -1248,7 +1253,7 @@ static NSString * const PortholeDeviceSaltKey = @"PortholeDeviceSalt";
 - (void)toggleCapturePreference:(NSString *)key {
     if (_sessionEnded || _deviceBridgeSleeping) return;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    BOOL enabled = ![defaults boolForKey:key];
+    BOOL enabled = !PortholeCaptureForwardingEnabled(defaults, key);
     [defaults setBool:enabled forKey:key];
     if (!enabled && [key isEqual:PortholeCameraForwardingKey]) [_cameraBridge stop];
     [self refreshDeviceBridge];

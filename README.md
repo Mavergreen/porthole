@@ -14,15 +14,18 @@ Porthole makes those Mac apps for you.
 
 Presets with `AUDIO=yes` expose named Mac audio devices in the Linux app's
 audio picker. **Sound Output** in the Mac app routes the regular Xpra playback.
-Use the app's own picker to choose a specific device. **Forward Mac
-Microphones** enables Mac inputs for that app.
+Use the app's own picker to choose a specific device. Mac inputs are available
+by default. Turn off **Forward Mac Microphones** in the app menu to opt out for
+that app.
 
 Presets with `CAMERA=yes` expose cameras to apps that support the PipeWire
-Camera portal. **Forward Mac Cameras** enables them for the current app.
+Camera portal. Mac cameras are available by default. Turn off **Forward Mac
+Cameras** in the app menu to opt out for that app.
 The camera and microphone controls show when capture is in use. Capture starts
 when the Linux app opens an enabled device and ends when the stream closes or
 forwarding is disabled. These features require a matching viewer and container
-image.
+image. Multiple apps can see the same hardware. Simultaneous access to a
+physical input depends on the device and its driver.
 
 ## Notifications and unread badges
 
