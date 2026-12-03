@@ -25,6 +25,7 @@
 #import "PortholeReplyRecovery.h"
 #import "PortholeBadgeMonitor.h"
 #import "PortholeFileDialogs.h"
+#import "PortholeFileDialogRequest.h"
 #import "PortholeFileDialogPanel.h"
 
 static NSString *PortholeAppSlug(void) {
@@ -53,6 +54,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 - (void)clipboardSetText:(NSData *)utf8;
 - (void)clipboardWantsText;
 - (void)openURL:(NSString *)urlString;
+- (void)revealLinuxPaths:(NSArray *)paths folders:(BOOL)folders;
 - (void)notifyID:(uint32_t)nid replaces:(uint32_t)replaces summary:(NSString *)summary body:(NSString *)body defaultAction:(BOOL)hasDefault replyToken:(NSString *)token navigationTarget:(NSString *)target;
 - (void)closeNotificationID:(uint32_t)nid;
 - (PortholeNotifications *)notificationBridge;
@@ -139,6 +141,16 @@ static void cb_clipboard_set_text(void *ctx, const char *utf8, size_t len) {
     [(PortholeAppDelegate *)ctx clipboardSetText:[NSData dataWithBytes:utf8 length:len]];
 }
 static void cb_clipboard_wants_text(void *ctx) { [(PortholeAppDelegate *)ctx clipboardWantsText]; }
+static void cb_file_reveal(void *ctx, int folders, const char * const *paths, size_t count) {
+    NSMutableArray *linuxPaths = [NSMutableArray arrayWithCapacity:count];
+    for (size_t i = 0; i < count; i++) {
+        NSString *path = [NSString stringWithUTF8String:paths[i]];
+        if (!path) return;
+        [linuxPaths addObject:path];
+    }
+    [(PortholeAppDelegate *)ctx revealLinuxPaths:linuxPaths folders:folders];
+}
+
 static void cb_open_url(void *ctx, const char *url) {
     if (url) [(PortholeAppDelegate *)ctx openURL:[NSString stringWithUTF8String:url]];
 }
@@ -404,6 +416,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.notification_navigation_result = cb_notification_navigation_result;
     cb.file_dialog = cb_file_dialog;
     cb.file_dialog_cancel = cb_file_dialog_cancel;
+    cb.file_reveal = cb_file_reveal;
     cb.open_file = cb_open_file;
     cb.print_file = cb_print_file;
     cb.set_cursor = cb_set_cursor;
@@ -661,6 +674,39 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     } else {
         NSLog(@"open-url: refusing non-web URL: %@", urlString);
     }
+}
+
+- (void)revealLinuxPaths:(NSArray *)paths folders:(BOOL)folders {
+    NSMutableArray *urls = [NSMutableArray arrayWithCapacity:paths.count];
+    for (NSString *path in paths) {
+        NSURL *url = PortholeMacURLForLinuxPath(path);
+        BOOL directory = NO;
+        if (!url || ![[NSFileManager defaultManager] fileExistsAtPath:url.path isDirectory:&directory]) return;
+        if (folders) {
+            NSNumber *package = nil;
+            if (!directory || ![url getResourceValue:&package forKey:NSURLIsPackageKey error:NULL] || package.boolValue) return;
+        }
+        [urls addObject:url];
+    }
+    if (!folders) {
+        [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:urls];
+        return;
+    }
+    // Address Finder with an explicit window target. Passing a path to the
+    // normal URL launcher can run the default handler for that path.
+    NSString *script = @"on run paths\n"
+        "tell application id \"com.apple.finder\"\n"
+        "activate\n"
+        "repeat with folderPath in paths\n"
+        "set folderAlias to POSIX file (contents of folderPath) as alias\n"
+        "set folderWindow to make new Finder window\n"
+        "set target of folderWindow to folderAlias\n"
+        "end repeat\n"
+        "end tell\n"
+        "end run";
+    NSMutableArray *arguments = [NSMutableArray arrayWithArray:@[@"/usr/bin/osascript", @"-e", script]];
+    for (NSURL *url in urls) [arguments addObject:url.path];
+    PortholeRunDetached(arguments);
 }
 
 // ---- notification (remote app notification -> Notification Center) ----

@@ -70,7 +70,7 @@ ARG XPRA_VERSION
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl gnupg \
-      dbus dbus-x11 util-linux xdg-desktop-portal \
+      dbus dbus-x11 util-linux xdg-desktop-portal xdg-desktop-portal-gtk \
       qt5-xdgdesktopportal-platformtheme qt6-xdgdesktopportal-platformtheme \
       python3-dbus python3-gi python3-lz4 \
       gnome-keyring libsecret-1-0 \
@@ -138,7 +138,8 @@ RUN chmod 755 /usr/local/bin/porthole-file-chooser \
     && python3 /usr/local/lib/porthole-file-dialog-transport.py --install
 
 COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog
+COPY porthole-folder-open /usr/local/lib/porthole-folder-tools/xdg-open
 COPY file-dialog-connectors/kdialog /usr/local/lib/porthole-command-adapters/kdialog
 COPY file-dialog-connectors/tk-choosers.tcl /usr/local/lib/porthole-tk-choosers.tcl
 COPY --from=file-dialogs /stage/porthole-gtk-symbol-audit.so /stage/porthole-file-dialogs.so /stage/porthole-qt5-chooser.so /stage/porthole-qt6-chooser.so /stage/porthole-java-choosers.jar /stage/porthole-kdialog-format /stage/porthole-qt4-chooser.so /stage/porthole-kio5-chooser.so /stage/porthole-kio6-chooser.so /stage/porthole-qt5-theme.so /stage/porthole-qt6-theme.so /usr/local/lib/
-RUN chmod 755 /usr/local/bin/porthole-file-dialog
+RUN chmod 755 /usr/local/bin/porthole-file-dialog /usr/local/lib/porthole-folder-tools/xdg-open

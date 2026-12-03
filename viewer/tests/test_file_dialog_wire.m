@@ -9,12 +9,16 @@
 - (void)sendPacket:(NSArray *)packet { [self.packets addObject:packet]; }
 - (void)dealloc { [_packets release]; [super dealloc]; }
 @end
-static NSUInteger requests,cancels;
+static NSUInteger requests,cancels,reveals;
 static void request(void *ctx,const char *json) { requests++; }
 static void cancel(void *ctx,const char *token) { cancels++; }
+static void reveal(void *ctx,int folders,const char * const *paths,size_t count) {
+ assert(folders && count == 1 && strcmp(paths[0], "/Mac/Users/test/Folder One") == 0);
+ reveals++;
+}
 static void receive(ChooserClient *c,NSArray *p) { [c transport:nil didReceivePayload:[PortholeProtocol encodeValue:p] rawChunks:@{}]; }
 int main(void) { @autoreleasepool {
- rds_callbacks cb={0}; cb.file_dialog=request; cb.file_dialog_cancel=cancel;
+ rds_callbacks cb={0}; cb.file_dialog=request; cb.file_dialog_cancel=cancel; cb.file_reveal=reveal;
  ChooserClient *client=[[[ChooserClient alloc] initWithSocketPath:@"/unused" callbacks:&cb] autorelease]; client.packets=[NSMutableArray array];
  NSString *token=@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
  NSDictionary *r=@{@"id":token,@"operation":@"SaveFile",@"parent":@"",@"title":@"Save",@"options":@{}};
@@ -32,5 +36,10 @@ int main(void) { @autoreleasepool {
  NSString *encoded=[[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:response options:0 error:NULL] encoding:NSUTF8StringEncoding] autorelease];
  rds_file_dialog_result((rds_session *)client,encoded.UTF8String); assert(client.packets.count==1);
  assert([client.packets[0][0] isEqual:@"porthole-file-dialog-result"]);
+ receive(client,@[@"porthole-file-reveal",@1,@[@"/Mac/Users/test/Folder One"]]); assert(reveals==1);
+ receive(client,@[@"porthole-file-reveal",@1,@[@"/Mac/Users/../test"]]);
+ receive(client,@[@"porthole-file-reveal",@0,@[@"/tmp/other"]]);
+ receive(client,@[@"porthole-file-reveal",@1,@[@"/Mac/Users/test/Folder One",@42]]);
+ receive(client,@[@"porthole-file-reveal",@2,@[@"/Mac/Users/test/Folder One"]]); assert(reveals==1);
  puts("file-dialog wire tests passed");
 } return 0; }

@@ -1,0 +1,57 @@
+#!/usr/bin/python3
+"""Open mapped Mac directories in Finder, preserving the usual xdg-open otherwise."""
+
+import os
+from pathlib import Path
+import shutil
+import sys
+from urllib.parse import unquote, urlsplit
+
+
+def folder_uri(argument):
+    if argument.startswith('file:'):
+        url = urlsplit(argument)
+        if url.netloc not in ('', 'localhost') or url.query or url.fragment:
+            return None
+        path = unquote(url.path, errors='strict')
+    else:
+        if argument.startswith('-') or '://' in argument:
+            return None
+        path = argument
+    absolute = os.path.abspath(path)
+    if not absolute.startswith('/Mac/') or not os.path.isdir(absolute):
+        return None
+    return Path(absolute).as_uri()
+
+
+def main():
+    if len(sys.argv) == 2:
+        try:
+            uri = folder_uri(sys.argv[1])
+        except (ValueError, UnicodeError):
+            uri = None
+        if uri:
+            import dbus
+            try:
+                name = 'org.freedesktop.FileManager1'
+                manager = dbus.SessionBus().get_object(name, '/org/freedesktop/FileManager1', introspect=False)
+                manager.get_dbus_method('ShowFolders', name)([uri], '', timeout=2)
+                return 0
+            except dbus.DBusException:
+                pass
+
+    own_directory = os.path.realpath(os.path.dirname(__file__))
+    environment = os.environ.copy()
+    environment['PATH'] = os.pathsep.join(
+        directory for directory in os.get_exec_path(environment)
+        if os.path.realpath(directory) != own_directory
+    )
+    executable = shutil.which('xdg-open', path=environment['PATH'])
+    if not executable:
+        print('xdg-open: no Linux handler available', file=sys.stderr)
+        return 1
+    os.execve(executable, [executable, *sys.argv[1:]], environment)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

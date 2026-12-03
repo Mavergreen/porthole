@@ -173,6 +173,7 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         @"version": @"6.5.1",
         @"client_type": @"Porthole",
         @"porthole.file-dialogs": @(_cb.file_dialog != NULL),
+        @"porthole.file-reveal": @(_cb.file_reveal != NULL),
         @"uuid": _uuid ?: @"",       // required before the server enables printer forwarding
         // `username` (or user/name) is what triggers the server's ClientInfoMixin,
         // which initializes source.hostname -- the printer subsystem dereferences it.
@@ -507,6 +508,24 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         NSString *url = [self stringFromWire:p[1]];
         NSLog(@"[OPEN-URL] %@", url);
         if (url.length && _cb.open_url) _cb.open_url(_cb.ctx, [url UTF8String]);
+    }
+    else if ([type isEqualToString:@"porthole-file-reveal"]) {
+        if (!_cb.file_reveal || p.count != 3 || ![p[1] isKindOfClass:[NSNumber class]] ||
+            (![p[1] isEqual:@0] && ![p[1] isEqual:@1]) || ![p[2] isKindOfClass:[NSArray class]]) return;
+        NSArray *values = p[2];
+        if (!values.count || values.count > 32) return;
+        const char *paths[32];
+        NSMutableArray *retained = [NSMutableArray arrayWithCapacity:values.count];
+        NSUInteger bytes = 0;
+        for (id value in values) {
+            NSString *path = [self stringFromWire:value];
+            if (!PortholeMacURLForLinuxPath(path)) return;
+            bytes += [path lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+            if (bytes > 65536) return;
+            paths[retained.count] = path.UTF8String;
+            [retained addObject:path];
+        }
+        _cb.file_reveal(_cb.ctx, [p[1] boolValue], paths, values.count);
     }
     else if ([type isEqualToString:@"porthole-file-dialog"]) {
         if (!_fileDialogs || p.count!=2 || !_cb.file_dialog) return;

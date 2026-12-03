@@ -19,3 +19,10 @@ if [ -x /usr/bin/kdialog ]; then
   PATH="/usr/local/lib/porthole-command-adapters:$PATH"
   export PATH
 fi
+
+# Electron can fall back to xdg-open with a relative directory argument.
+# The adapter preserves Xpra's normal URL and file forwarding.
+if [ -x /usr/local/lib/porthole-folder-tools/xdg-open ]; then
+  PATH="/usr/local/lib/porthole-folder-tools:$PATH"
+  export PATH
+fi

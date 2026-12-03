@@ -116,6 +116,11 @@ supported, with synthetic files. GTK, Qt and KDE lifecycle probes also cover
 callback destruction, cancellation and reuse. They are reproducible with
 `tests/base/file_dialog_extended_test.sh` and its disposable probe image.
 
+File manager requests for mapped Mac files reveal the item in Finder. This
+covers the standard FileManager1 interface and the desktop portal's OpenDirectory
+route. A mapped folder passed to `xdg-open` also opens in Finder. Other
+`xdg-open` requests continue through the normal Xpra handler.
+
 GtkFileSelection predates an Open/Save action property. Its default is Open; apps
 can supply GObject data `porthole-file-selection-action` as `open`, `save` or
 `directory`. A preset can instead set `PORTHOLE_GTK_FILE_SELECTION_ACTION` when

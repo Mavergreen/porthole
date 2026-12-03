@@ -86,6 +86,10 @@ typedef struct rds_callbacks {
     void (*file_dialog)(void *ctx, const char *request_json);
     void (*file_dialog_cancel)(void *ctx, const char *request_id);
 
+    /* Show mapped paths in the native file manager. The paths are borrowed
+     * for this callback. If folders is false, select the items in Finder. */
+    void (*file_reveal)(void *ctx, int folders, const char * const *paths, size_t count);
+
     /* The remote app wants a file opened locally (a download/attachment). The
      * backend has already assembled the whole file; (data,len) is its content,
      * `filename` a base name (drives the type/extension), `mimetype` may be

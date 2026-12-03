@@ -5,6 +5,9 @@ import re
 from urllib.parse import urlsplit, unquote
 
 CAPABILITY = 'porthole.file-dialogs'
+REVEAL_CAPABILITY = 'porthole.file-reveal'
+FILE_MANAGER = 'org.freedesktop.FileManager1'
+FILE_MANAGER_PATH = '/org/freedesktop/FileManager1'
 MAX_BYTES = 262144
 BUS_NAME = 'dev.mavergreen.Porthole.FileDialogs'
 OBJECT_PATH = '/dev/mavergreen/Porthole/FileDialogs'
@@ -20,6 +23,18 @@ def valid_uri(value):
                 and path.startswith('/Mac/') and '\0' not in path and '..' not in path.split('/'))
     except (ValueError, UnicodeError):
         return False
+
+
+def forward_reveal(sources, folders, uris):
+    if not 0 < len(uris) <= 32 or any(not valid_uri(uri) for uri in uris):
+        raise ValueError('Expected Mac file URIs')
+    paths = [unquote(urlsplit(uri).path, errors='strict') for uri in uris]
+    if any('.' in path.split('/') for path in paths) or sum(len(p.encode('utf-8')) for p in paths) > 65536:
+        raise ValueError('Invalid Mac file paths')
+    viewers = [source for source in sources if getattr(source, 'porthole_file_reveal', False)]
+    if len(viewers) != 1:
+        raise ValueError('No single Mac viewer supports revealing files')
+    viewers[0].send('porthole-file-reveal', int(folders), paths)
 
 
 def parent_window_id(parent, windows):
@@ -143,12 +158,14 @@ def install_server(namespace):
             print('Porthole file-dialog transport unavailable', flush=True)
 
     def parse_hello(self, ss, c):
+        ss.porthole_file_reveal = c.boolget(REVEAL_CAPABILITY, False)
         ss.porthole_file_dialogs = c.boolget(CAPABILITY, False)
         return originals['parse_hello'](self, ss, c)
 
     def features(self, server_source=None):
         result = originals['get_server_features'](self, server_source)
         result[CAPABILITY] = self.porthole_chooser_service is not None
+        result[REVEAL_CAPABILITY] = bool(getattr(self.porthole_chooser_service, "file_manager", None))
         return result
 
     def handlers(self):
@@ -190,9 +207,31 @@ def create_service(server):
     bus = dbus.SessionBus()
     name = dbus.service.BusName(BUS_NAME, bus=bus, do_not_queue=True)
 
+    class FileManager(dbus.service.Object):
+        def show(self, uris, folders):
+            try:
+                forward_reveal(server._server_sources.values(), folders, uris)
+            except (ValueError, OSError) as error:
+                raise dbus.exceptions.DBusException(str(error)) from None
+
+        @dbus.service.method(FILE_MANAGER, in_signature='ass', out_signature='')
+        def ShowItems(self, uris, startup_id):
+            self.show(uris, False)
+
+        @dbus.service.method(FILE_MANAGER, in_signature='ass', out_signature='')
+        def ShowFolders(self, uris, startup_id):
+            self.show(uris, True)
+
     class Service(dbus.service.Object):
         def __init__(self):
             super().__init__(name, OBJECT_PATH)
+            self.file_manager = None
+            try:
+                file_manager_name = dbus.service.BusName(FILE_MANAGER, bus=bus, do_not_queue=True)
+            except dbus.exceptions.NameExistsException:
+                pass
+            else:
+                self.file_manager = FileManager(file_manager_name, FILE_MANAGER_PATH)
             self.owner_watch = bus.add_signal_receiver(self.owner_changed,
                 signal_name='NameOwnerChanged', dbus_interface='org.freedesktop.DBus')
 

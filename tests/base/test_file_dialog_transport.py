@@ -116,4 +116,28 @@ class XpraDBus(unittest.TestCase):
         self.assertEqual(a.packets[-1],('porthole-file-dialog-cancel','cd'*16))
         server.porthole_chooser_service.remove_from_connection()
 
+class FileRevealTests(unittest.TestCase):
+    def test_delivers_only_to_a_single_capable_viewer(self):
+        viewer, older = Peer(), Peer()
+        viewer.porthole_file_reveal = True
+        m.forward_reveal([older, viewer], False, ['file:///Mac/Users/test/A%20B.pdf'])
+        m.forward_reveal([older, viewer], True, ['file:///Mac/Users/test'])
+        self.assertEqual(viewer.packets, [
+            ('porthole-file-reveal', 0, ['/Mac/Users/test/A B.pdf']),
+            ('porthole-file-reveal', 1, ['/Mac/Users/test']),
+        ])
+
+    def test_rejects_unmapped_paths_and_ambiguous_viewers(self):
+        viewer, other = Peer(), Peer()
+        viewer.porthole_file_reveal = other.porthole_file_reveal = True
+        for value in ['file:///tmp/container-only', 'file://server/Mac/Users/test',
+                      'file:///Mac/Users/%2e%2e/test', 'file:///Mac/Users/%00test',
+                      'https://example.org/Mac/Users/test']:
+            with self.assertRaises(ValueError, msg=value):
+                m.forward_reveal([viewer], False, [value])
+        with self.assertRaises(ValueError):
+            m.forward_reveal([viewer, other], True, ['file:///Mac/Users/test'])
+        self.assertEqual(viewer.packets, [])
+
+
 if __name__ == '__main__': unittest.main()
