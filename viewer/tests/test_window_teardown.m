@@ -12,6 +12,8 @@ int main(void) {
                                                               frame:NSMakeRect(100, 100, 200, 100)
                                                    overrideRedirect:NO parentTopLeft:NSZeroPoint
                                                               title:@"prompt"];
+        assert(w.nativeWindow != nil);    // native sheets attach to the managed window
+        assert(w.nativeWindow.delegate == w);
         [w showFront];
         assert([w isOnScreen]);
         [[w retain] autorelease];   // some reference still pending in the open pool

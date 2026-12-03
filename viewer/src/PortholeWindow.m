@@ -496,6 +496,7 @@ static NSString *PortholeKeyname(unichar c) {
     BOOL _overrideRedirect;
     BOOL _inLiveResize;   // YES between windowWillStart/DidEndLiveResize
 }
+- (NSWindow *)nativeWindow { return _window; }
 - (instancetype)initWithSession:(rds_session *)session wid:(NSInteger)wid frame:(NSRect)frame
                overrideRedirect:(BOOL)overrideRedirect parentTopLeft:(NSPoint)parentTopLeft
                           title:(NSString *)title {
