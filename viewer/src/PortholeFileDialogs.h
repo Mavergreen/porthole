@@ -7,6 +7,8 @@
 @protocol PortholeFileDialogsDelegate <NSObject>
 - (NSWindow *)fileDialogs:(PortholeFileDialogs *)dialogs parentForRequest:(NSDictionary *)request;
 - (void)fileDialogs:(PortholeFileDialogs *)dialogs completed:(NSDictionary *)result;
+@optional
+- (BOOL)fileDialogs:(PortholeFileDialogs *)dialogs canPresentWithParent:(NSWindow *)parent;
 @end
 @interface PortholeFileDialogs : NSObject
 @property(assign,nonatomic) id<PortholeFileDialogsDelegate> delegate;
@@ -14,5 +16,6 @@
 - (void)enqueue:(NSDictionary *)request;
 - (void)cancel:(NSString *)requestID;
 - (void)cancelParentWid:(long)wid;
+- (BOOL)blocksParent:(NSWindow *)parent applicationModal:(BOOL)application;
 - (void)stop;
 @end

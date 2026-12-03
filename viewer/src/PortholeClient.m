@@ -33,7 +33,7 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
     NSMutableSet *_navigationRequests;
     BOOL _notificationNavigation;
     BOOL _notificationReplies;
-    BOOL _fileDialogs;
+    BOOL _fileDialogs, _nativeUI;
     BOOL _disconnected;              // transport failure already reported to the shell (fire-once)
 }
 // operations invoked by the remote_display C functions at the bottom of the file
@@ -173,6 +173,7 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         @"version": @"6.5.1",
         @"client_type": @"Porthole",
         @"porthole.file-dialogs": @(_cb.file_dialog != NULL),
+        @"porthole.native-ui.v1": _cb.native_ui ? @[@"form", @"alert", @"popup"] : @[],
         @"porthole.file-reveal": @(_cb.file_reveal != NULL),
         @"uuid": _uuid ?: @"",       // required before the server enables printer forwarding
         // `username` (or user/name) is what triggers the server's ClientInfoMixin,
@@ -352,6 +353,8 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         _notificationNavigation = [navCap isKindOfClass:[NSNumber class]] && [navCap isEqual:@YES];
         id chooserCap = [self wireDict:caps get:@"porthole.file-dialogs"];
         _fileDialogs = [chooserCap isKindOfClass:[NSNumber class]] && [chooserCap isEqual:@YES];
+        id nativeUICap = [self wireDict:caps get:@"porthole.native-ui.v1"];
+        _nativeUI = [nativeUICap isKindOfClass:[NSArray class]] && [nativeUICap count] > 0;
         NSLog(@"server hello ok");
         // The server defaults XPRA_DELAY_KEYBOARD_DATA=True, so a keymap sent in
         // `hello` is parsed but NEVER applied -- set_keymap only runs on a
@@ -526,6 +529,17 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
             [retained addObject:path];
         }
         _cb.file_reveal(_cb.ctx, [p[1] boolValue], paths, values.count);
+    }
+    else if ([type isEqualToString:@"porthole-native-ui-request"]) {
+        if (!_nativeUI || p.count != 2 || !_cb.native_ui) return;
+        NSString *json = [self stringFromWire:p[1]];
+        if (json && [json lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 262144)
+            _cb.native_ui(_cb.ctx, json.UTF8String);
+    }
+    else if ([type isEqualToString:@"porthole-native-ui-cancel"]) {
+        if (!_nativeUI || p.count != 2 || !_cb.native_ui_cancel) return;
+        NSString *token = [self stringFromWire:p[1]];
+        if (token.length == 32) _cb.native_ui_cancel(_cb.ctx, token.UTF8String);
     }
     else if ([type isEqualToString:@"porthole-file-dialog"]) {
         if (!_fileDialogs || p.count!=2 || !_cb.file_dialog) return;
@@ -865,6 +879,16 @@ void rds_notification_navigate(rds_session *s, const char *request, const char *
     if (!s || !request || !target) return;
     [(PortholeClient *)s navigateRequest:[NSString stringWithUTF8String:request]
                                 target:[NSString stringWithUTF8String:target]];
+}
+
+void rds_native_ui_presented(rds_session *s, const char *request_id) {
+    if (s && request_id)
+        [(PortholeClient *)s sendPacket:@[@"porthole-native-ui-presented", [NSString stringWithUTF8String:request_id]]];
+}
+
+void rds_native_ui_result(rds_session *s, const char *response_json) {
+    if (s && response_json)
+        [(PortholeClient *)s sendPacket:@[@"porthole-native-ui-result", [NSString stringWithUTF8String:response_json]]];
 }
 
 void rds_file_dialog_result(rds_session *s, const char *response_json) {

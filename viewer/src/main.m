@@ -25,6 +25,8 @@
 #import "PortholeReplyRecovery.h"
 #import "PortholeBadgeMonitor.h"
 #import "PortholeFileDialogs.h"
+#import "PortholeNativeUIPresenter.h"
+#import "PortholeNativeUIRequest.h"
 #import "PortholeFileDialogRequest.h"
 #import "PortholeFileDialogPanel.h"
 
@@ -61,6 +63,8 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 - (PortholeNotificationNavigation *)navigationBridge;
 - (NSArray *)restartCommand;
 - (PortholeFileDialogs *)fileDialogs;
+- (void)nativeUIRequest:(const char *)request;
+- (void)cancelNativeUIRequest:(NSString *)token;
 - (void)openFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
 - (void)printFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
 - (void)setCursorWidth:(int)w height:(int)h xhot:(int)xhot yhot:(int)yhot bgra:(NSData *)bgra;
@@ -79,6 +83,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     PortholeNotifications *_notifications;
     PortholeNotificationNavigation *_notificationNavigation;
     PortholeFileDialogs *_fileDialogs;
+    PortholeNativeUIPresenter *_nativeUI;
     PortholeBadgeMonitor *_badgeMonitor;
     NSNumber *_badgeCount;
     NSMutableDictionary *_windows;
@@ -182,6 +187,12 @@ static void cb_notification_navigation_result(void *ctx, const char *request, co
     [[(PortholeAppDelegate *)ctx navigationBridge]
         resultRequest:request ? [NSString stringWithUTF8String:request] : nil
                status:status ? [NSString stringWithUTF8String:status] : nil];
+}
+static void cb_native_ui(void *ctx, const char *request) {
+    [(PortholeAppDelegate *)ctx nativeUIRequest:request];
+}
+static void cb_native_ui_cancel(void *ctx, const char *token) {
+    [(PortholeAppDelegate *)ctx cancelNativeUIRequest:[NSString stringWithUTF8String:token]];
 }
 static void cb_file_dialog(void *ctx, const char *json) {
     NSData *data=[[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding];
@@ -416,6 +427,11 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.notification_navigation_result = cb_notification_navigation_result;
     cb.file_dialog = cb_file_dialog;
     cb.file_dialog_cancel = cb_file_dialog_cancel;
+    const char *nativeUI = getenv("PORTHOLE_NATIVE_UI");
+    if (!nativeUI || strcmp(nativeUI, "0")) {
+        cb.native_ui = cb_native_ui;
+        cb.native_ui_cancel = cb_native_ui_cancel;
+    }
     cb.file_reveal = cb_file_reveal;
     cb.open_file = cb_open_file;
     cb.print_file = cb_print_file;
@@ -625,7 +641,47 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     NSString *json=[[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
     if (json) rds_file_dialog_result(_session,json.UTF8String);
 }
+- (BOOL)fileDialogs:(PortholeFileDialogs *)dialogs canPresentWithParent:(NSWindow *)parent {
+    return ![_nativeUI blocksParent:parent applicationModal:parent == nil];
+}
+- (void)nativeUIRequest:(const char *)json {
+    if (_sessionEnded || !json) return;
+    NSData *data = [[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding];
+    id envelope = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    id request = [envelope isKindOfClass:[NSDictionary class]] ? envelope[@"request"] : nil;
+    NSString *token = [request isKindOfClass:[NSDictionary class]] ? request[@"request_id"] : nil;
+    if (![token isKindOfClass:[NSString class]] || token.length != 32) return;
+    BOOL valid = PortholeValidateNativeUIRequest(request);
+    void (^complete)(NSDictionary *) = ^(NSDictionary *reply) {
+        if (_sessionEnded || !_session) return;
+        NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:reply];
+        payload[@"request_id"] = token;
+        NSData *bytes = [NSJSONSerialization dataWithJSONObject:payload options:0 error:NULL];
+        NSString *wire = [[[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding] autorelease];
+        if (wire) rds_native_ui_result(_session, wire.UTF8String);
+    };
+    id wid = envelope[@"wid"];
+    if (!valid || ![wid isKindOfClass:[NSNumber class]] || [wid doubleValue] < 0 ||
+        [wid doubleValue] > UINT32_MAX || [wid doubleValue] != (double)[wid unsignedLongLongValue]) {
+        complete(@{@"outcome":@"unavailable"});
+        return;
+    }
+    BOOL application = [request[@"scope"] isEqual:@"application"];
+    PortholeWindow *window = application ? nil : _windows[@([wid longValue])];
+    NSWindow *parent = window.nativeWindow;
+    if ([_fileDialogs blocksParent:parent applicationModal:application]) {
+        complete(@{@"outcome":@"cancelled"});
+        return;
+    }
+    if (!_nativeUI) _nativeUI = [PortholeNativeUIPresenter new];
+    [_nativeUI presentRequest:request parent:parent presented:^{
+        if (!_sessionEnded && _session) rds_native_ui_presented(_session, token.UTF8String);
+    } completion:complete];
+}
+- (void)cancelNativeUIRequest:(NSString *)token { [_nativeUI cancelRequest:token]; }
 - (void)lostWid:(long)wid {
+    PortholeWindow *owner = _windows[@(wid)];
+    if (owner.nativeWindow) [_nativeUI cancelForParent:owner.nativeWindow];
     [_fileDialogs cancelParentWid:wid];
     if (wid == _mainWid) _mainWid = 0;
     NSStatusItem *tray = _trays[@(wid)];
@@ -1401,7 +1457,7 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     [_cameraBridge stop];
     [_outputRouteTimer invalidate];
     [_remoteMenu stop];
-    [_fileDialogs stop];
+    [_fileDialogs stop]; [_nativeUI cancelAll];
     [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop];
     NSLog(@"Porthole: session disconnected; terminating");
     // Signal the launcher's watcher that this exit is a lost backend, not a user Quit.
@@ -1421,10 +1477,11 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     return _replyRecoveryWindows.count ? NSTerminateCancel : NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification; [_deviceBridge stop]; [_cameraBridge stop]; [_outputRouteTimer invalidate]; [_fileDialogs stop]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
+    (void)notification; [_deviceBridge stop]; [_cameraBridge stop]; [_outputRouteTimer invalidate]; [_fileDialogs stop]; [_nativeUI cancelAll]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
 }
 - (void)dealloc {
     _fileDialogs.delegate=nil; [_fileDialogs stop]; [_fileDialogs release];
+    [_nativeUI cancelAll]; [_nativeUI release];
     [_hostScreenState stop]; [_hostScreenState release];
     [_notifications stop];
     [[NSNotificationCenter defaultCenter] removeObserver:self];

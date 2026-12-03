@@ -11,6 +11,8 @@ FILE_MANAGER_PATH = '/org/freedesktop/FileManager1'
 MAX_BYTES = 262144
 BUS_NAME = 'dev.mavergreen.Porthole.FileDialogs'
 OBJECT_PATH = '/dev/mavergreen/Porthole/FileDialogs'
+NATIVE_UI_CAPABILITY = 'porthole.native-ui.v1'
+NATIVE_UI_KINDS = ('form', 'alert', 'popup')
 
 
 def valid_uri(value):
@@ -149,6 +151,155 @@ class ChooserRouter:
             self._finish(token, 1, cancel_panel=True)
 
 
+def native_ui_token(token):
+    return isinstance(token, str) and re.fullmatch('[0-9a-f]{32}', token)
+
+
+def native_ui_values_valid(request, action_id, values):
+    actions = request.get('actions')
+    if not isinstance(actions, list) or not any(
+        isinstance(action, dict) and action.get('id') == action_id
+        and action.get('enabled', True) is True and action.get('cancel', False) is False
+        for action in actions
+    ):
+        return False
+    fields = request.get('fields')
+    if not isinstance(fields, list) or not isinstance(values, dict):
+        return False
+    checked = set()
+    for field in fields:
+        if not isinstance(field, dict) or not isinstance(field.get('id'), str):
+            return False
+        key, kind = field['id'], field.get('type')
+        if kind == 'label':
+            continue
+        if key in checked or key not in values:
+            return False
+        checked.add(key)
+        value = values[key]
+        if kind == 'text':
+            if not isinstance(value, str) or '\0' in value or len(value.encode('utf-8')) > 4096:
+                return False
+        elif kind == 'bool':
+            if type(value) is not bool:
+                return False
+        elif kind == 'integer':
+            low, high = field.get('min'), field.get('max')
+            if (type(value) is not int or type(low) is not int or type(high) is not int
+                    or not low <= value <= high or abs(value) > 9007199254740991):
+                return False
+        elif kind in ('choice', 'multi_choice'):
+            dependency = field.get('depends_on')
+            if dependency is not None:
+                parent = values.get(dependency) if isinstance(dependency, str) else None
+                branches = field.get('options_by_value')
+                options = branches.get(parent) if isinstance(parent, str) and isinstance(branches, dict) else None
+            else:
+                options = field.get('options')
+            if not isinstance(options, list):
+                return False
+            candidates = [option.get('id') for option in options
+                          if isinstance(option, dict) and option.get('enabled', True) is True]
+            chosen = [value] if kind == 'choice' else value
+            if (not isinstance(chosen, list) or not all(isinstance(item, str) and item in candidates for item in chosen)
+                    or len(set(chosen)) != len(chosen)):
+                return False
+        else:
+            return False
+    return checked == values.keys()
+
+
+class NativeUIRequest:
+    def __init__(self, viewer, owner, request, current, callback):
+        self.viewer = viewer
+        self.owner = owner
+        self.request = request
+        self.current = current
+        self.callback = callback
+        self.shown = False
+
+
+class NativeUIRouter:
+    def __init__(self, limit=32):
+        self.pending = {}
+        self.limit = limit
+
+    def request(self, viewer, owner, request, wid, current, callback):
+        token = request.get('request_id')
+        if isinstance(token, str) and token in self.pending:
+            callback(dict(request_id=token, outcome='cancelled'))
+            return
+        if (not native_ui_token(token) or request.get('kind') not in NATIVE_UI_KINDS
+                or request.get('kind') not in getattr(viewer, 'porthole_native_ui', ())
+                or len(self.pending) >= self.limit):
+            callback(dict(request_id=token, outcome='unavailable'))
+            return
+        try:
+            encoded = json.dumps({'request': request, 'wid': wid}, ensure_ascii=False)
+            if len(encoded.encode('utf-8')) > MAX_BYTES:
+                raise ValueError('oversized native UI request')
+        except (ValueError, TypeError, UnicodeError):
+            callback(dict(request_id=token, outcome='unavailable'))
+            return
+        self.pending[token] = NativeUIRequest(viewer, owner, request, current, callback)
+        try:
+            viewer.send('porthole-native-ui-request', encoded)
+        except Exception:
+            self.finish(token, 'cancelled')
+
+    def presented(self, viewer, token):
+        record = self.pending.get(token)
+        if record and record.viewer is viewer:
+            record.shown = True
+
+    def result(self, viewer, response):
+        if not isinstance(response, dict) or not native_ui_token(response.get('request_id')):
+            return
+        token = response['request_id']
+        record = self.pending.get(token)
+        if not record or record.viewer is not viewer:
+            return
+        status = response.get('outcome')
+        if status == 'accepted' and not record.shown:
+            return
+        if status == 'accepted':
+            try:
+                valid = record.current() and native_ui_values_valid(
+                    record.request, response.get('action_id'), response.get('values'))
+            except (TypeError, UnicodeError, ValueError):
+                valid = False
+            if valid:
+                self.finish(token, 'accepted', action_id=response['action_id'], values=response['values'])
+                return
+        if status == 'unavailable' and not record.shown:
+            self.finish(token, 'unavailable')
+        else:
+            self.finish(token, 'cancelled')
+
+    def finish(self, token, outcome, **results):
+        record = self.pending.pop(token, None)
+        if record:
+            record.callback(dict(request_id=token, outcome=outcome, **results))
+
+    def cancel(self, token, owner):
+        record = self.pending.get(token)
+        if record and record.owner == owner:
+            try:
+                record.viewer.send('porthole-native-ui-cancel', token)
+            except Exception:
+                pass
+            self.finish(token, 'cancelled')
+
+    def owner_lost(self, owner):
+        for token in tuple(self.pending):
+            self.cancel(token, owner)
+
+    def disconnected(self, peer):
+        for token, record in tuple(self.pending.items()):
+            if record.viewer is peer:
+                self.finish(token, 'cancelled')
+
+
 def install_server(namespace):
     """Patch the generic server base, independently of notification settings."""
     import inspect
@@ -168,6 +319,7 @@ def install_server(namespace):
     def init(self):
         originals['__init__'](self)
         self.porthole_choosers = ChooserRouter()
+        self.porthole_native_ui = NativeUIRouter()
         self.porthole_chooser_service = None
 
     def setup(self):
@@ -181,17 +333,21 @@ def install_server(namespace):
     def parse_hello(self, ss, c):
         ss.porthole_file_reveal = c.boolget(REVEAL_CAPABILITY, False)
         ss.porthole_file_dialogs = c.boolget(CAPABILITY, False)
+        ss.porthole_native_ui = c.strtupleget(NATIVE_UI_CAPABILITY, ())
         return originals['parse_hello'](self, ss, c)
 
     def features(self, server_source=None):
         result = originals['get_server_features'](self, server_source)
         result[CAPABILITY] = self.porthole_chooser_service is not None
+        if self.porthole_chooser_service is not None:
+            result[NATIVE_UI_CAPABILITY] = NATIVE_UI_KINDS
         result[REVEAL_CAPABILITY] = bool(getattr(self.porthole_chooser_service, "file_manager", None))
         return result
 
     def handlers(self):
         originals['init_packet_handlers'](self)
-        self.add_packets('porthole-file-dialog-result', main_thread=True)
+        self.add_packets('porthole-file-dialog-result', 'porthole-native-ui-presented',
+                         'porthole-native-ui-result', main_thread=True)
 
     def process_result(self, protocol, packet):
         source = self.get_server_source(protocol)
@@ -206,16 +362,42 @@ def install_server(namespace):
             return
         self.porthole_choosers.result(source, payload)
 
+    def process_ui_presented(self, protocol, packet):
+        source = self.get_server_source(protocol)
+        if source is None or len(packet) != 2:
+            return
+        token = packet[1]
+        if isinstance(token, bytes):
+            token = token.decode('ascii', errors='ignore')
+        if native_ui_token(token):
+            self.porthole_native_ui.presented(source, token)
+
+    def process_ui_result(self, protocol, packet):
+        source = self.get_server_source(protocol)
+        if source is None or len(packet) != 2:
+            return
+        raw = packet[1]
+        if not isinstance(raw, (str, bytes)) or len(raw) > MAX_BYTES:
+            return
+        try:
+            response = json.loads(raw)
+        except (ValueError, UnicodeError):
+            return
+        self.porthole_native_ui.result(source, response)
+
     def cleanup_protocol(self, protocol):
         source = self.get_server_source(protocol)
         if source is not None:
             self.porthole_choosers.disconnected(source)
+            self.porthole_native_ui.disconnected(source)
         return originals['cleanup_protocol'](self, protocol)
 
     cls.__init__, cls.setup = init, setup
     cls.parse_hello, cls.get_server_features = parse_hello, features
     cls.init_packet_handlers, cls.cleanup_protocol = handlers, cleanup_protocol
     cls._process_porthole_file_dialog_result = process_result
+    cls._process_porthole_native_ui_presented = process_ui_presented
+    cls._process_porthole_native_ui_result = process_ui_result
     cls._porthole_file_dialogs_installed = True
     return True
 
@@ -227,6 +409,10 @@ def create_service(server):
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     name = dbus.service.BusName(BUS_NAME, bus=bus, do_not_queue=True)
+
+    ui = getattr(server, 'porthole_native_ui', None)
+    if ui is None:
+        ui = server.porthole_native_ui = NativeUIRouter()
 
     class FileManager(dbus.service.Object):
         def show(self, uris, folders):
@@ -259,6 +445,7 @@ def create_service(server):
         def owner_changed(self, owner, old, new):
             if old and not new:
                 server.porthole_choosers.owner_lost(str(owner))
+                ui.owner_lost(str(owner))
 
         @dbus.service.method(BUS_NAME, in_signature='s', out_signature='s',
                              sender_keyword='sender', async_callbacks=('reply', 'error'))
@@ -284,9 +471,35 @@ def create_service(server):
             except (ValueError, TypeError, UnicodeError):
                 error(dbus.exceptions.DBusException('Invalid chooser request'))
 
+        @dbus.service.method(BUS_NAME, in_signature='s', out_signature='s',
+                             sender_keyword='sender', async_callbacks=('reply', 'error'))
+        def PresentUI(self, raw, sender, reply, error):
+            try:
+                if len(raw.encode('utf-8')) > MAX_BYTES:
+                    raise ValueError('oversized native UI request')
+                request = json.loads(str(raw))
+                if not isinstance(request, dict) or not native_ui_token(request.get('request_id')):
+                    raise ValueError('invalid native UI request')
+                windows = getattr(server, '_id_to_window', {})
+                wid = parent_window_id(request.get('owner'), windows)
+                window = windows.get(wid)
+                kind = request.get('kind')
+                candidates = [source for source in server._server_sources.values()
+                              if kind in getattr(source, 'porthole_native_ui', ())]
+                viewer = candidates[0] if len(candidates) == 1 else None
+                if request.get('scope') == 'window' and not window:
+                    viewer = None
+                def current():
+                    return not wid or getattr(server, '_id_to_window', {}).get(wid) is window
+                ui.request(viewer, str(sender), request, wid, current,
+                           lambda result: reply(json.dumps(result, ensure_ascii=False)))
+            except (TypeError, ValueError, UnicodeError):
+                error(dbus.exceptions.DBusException('Invalid native UI request'))
+
         @dbus.service.method(BUS_NAME, in_signature='s', out_signature='', sender_keyword='sender')
         def Cancel(self, token, sender=None):
             server.porthole_choosers.cancel(str(token), str(sender))
+            ui.cancel(str(token), str(sender))
 
     return Service()
 

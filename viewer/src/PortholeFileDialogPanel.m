@@ -30,7 +30,14 @@ BOOL PortholeFileDialogFilterMatchesURL(NSArray *filter, NSURL *url) {
  return NO;
 }
 
-NSSavePanel *PortholeCreateFileDialogPanel(NSDictionary *request) {
+@interface PortholeManagedPathMapper : NSObject <PortholePathMapper>
+@end
+@implementation PortholeManagedPathMapper
+- (NSURL *)nativeURLForClientLocation:(NSString *)location { return PortholeMacURLForLinuxPath(location); }
+- (NSString *)clientLocationForNativeURL:(NSURL *)url { return PortholeLinuxFileURI(url); }
+@end
+
+static NSSavePanel *createPanel(NSDictionary *request, id<PortholePathMapper> mapper) {
  NSDictionary *options=request[@"options"]?:@{};
  BOOL save=[request[@"operation"] isEqual:@"SaveFile"];
  NSSavePanel *panel=save ? [NSSavePanel savePanel] : [NSOpenPanel openPanel];
@@ -50,19 +57,22 @@ NSSavePanel *PortholeCreateFileDialogPanel(NSDictionary *request) {
  panel.canCreateDirectories=YES; panel.showsTagField=NO;
  panel.title=request[@"title"]?:@"";
  if ([options[@"accept_label"] length]) panel.prompt=[options[@"accept_label"] stringByReplacingOccurrencesOfString:@"_" withString:@""];
- NSURL *current=PortholeMacURLForLinuxPath(options[@"current_file"]);
- NSURL *folder=PortholeMacURLForLinuxPath(options[@"current_folder"]);
+ NSURL *current=[mapper nativeURLForClientLocation:options[@"current_file"]];
+ NSURL *folder=[mapper nativeURLForClientLocation:options[@"current_folder"]];
  if (current) { panel.directoryURL=[current URLByDeletingLastPathComponent]; if (save) panel.nameFieldStringValue=current.lastPathComponent; }
  else if (folder) panel.directoryURL=folder;
  if (save && [options[@"current_name"] length]) panel.nameFieldStringValue=options[@"current_name"];
  return panel;
 }
-NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
+NSSavePanel *PortholeCreateFileDialogPanel(NSDictionary *request) {
+ return createPanel(request, [[[PortholeManagedPathMapper alloc] init] autorelease]);
+}
+NSArray *PortholeFileDialogLocations(NSDictionary *request, NSArray *urls, id<PortholePathMapper> mapper) {
  if (!urls.count) return nil;
  NSMutableArray *uris=[NSMutableArray array];
  if ([request[@"operation"] isEqual:@"SaveFiles"]) {
   if (urls.count!=1) return nil;
-  NSURL *folder=urls[0]; if (!PortholeLinuxFileURI(folder)) return nil;
+  NSURL *folder=urls[0]; if (![mapper clientLocationForNativeURL:folder]) return nil;
   NSNumber *caseSensitive=nil;
   [folder getResourceValue:&caseSensitive forKey:NSURLVolumeSupportsCaseSensitiveNamesKey error:NULL];
   NSString *(^key)(NSString *)=^NSString *(NSString *value) {
@@ -79,13 +89,16 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
     candidate=[NSString stringWithFormat:@"%@ (%lu)%@%@",base,(unsigned long)counter,ext.length?@".":@"",ext];
    }
    [reserved addObject:key(candidate)];
-   NSString *uri=PortholeLinuxFileURI([folder URLByAppendingPathComponent:candidate]); if (!uri) return nil;
+   NSString *uri=[mapper clientLocationForNativeURL:[folder URLByAppendingPathComponent:candidate]]; if (!uri) return nil;
    [uris addObject:uri];
   }
  } else {
-  for (NSURL *url in urls) { NSString *uri=PortholeLinuxFileURI(url); if (!uri) return nil; [uris addObject:uri]; }
+  for (NSURL *url in urls) { NSString *uri=[mapper clientLocationForNativeURL:url]; if (!uri) return nil; [uris addObject:uri]; }
  }
  return uris;
+}
+NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
+ return PortholeFileDialogLocations(request, urls, [[[PortholeManagedPathMapper alloc] init] autorelease]);
 }
 @interface PortholeSheetScrim : NSView
 @end
@@ -97,6 +110,7 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
 @end
 
 @interface PortholeFileDialogPanel () {
+ id<PortholePathMapper> _mapper;
  NSSavePanel *_panel;
  NSAlert *_choiceAlert;
  NSView *_scrim;
@@ -109,6 +123,13 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
 }
 @end
 @implementation PortholeFileDialogPanel
+- (instancetype)init {
+ return [self initWithPathMapper:[[[PortholeManagedPathMapper alloc] init] autorelease]];
+}
+- (instancetype)initWithPathMapper:(id<PortholePathMapper>)mapper {
+ if ((self = [super init])) _mapper = [mapper retain];
+ return self;
+}
 - (void)addLabel:(NSString *)title view:(NSView *)view y:(CGFloat)y {
  NSTextField *label=[[[NSTextField alloc] initWithFrame:NSMakeRect(0,y,140,24)] autorelease];
  label.stringValue=title; label.editable=NO; label.selectable=NO; label.bordered=NO; label.drawsBackground=NO;
@@ -166,7 +187,7 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
 }
 - (NSDictionary *)results {
  NSArray *urls=[_panel isKindOfClass:[NSOpenPanel class]]?[(NSOpenPanel *)_panel URLs]:@[_panel.URL];
- NSArray *uris=PortholeFileDialogURIs(_request,urls); if (!uris.count) return nil;
+ NSArray *uris=PortholeFileDialogLocations(_request,urls,_mapper); if (!uris.count) return nil;
  NSMutableDictionary *result=[NSMutableDictionary dictionaryWithObject:uris forKey:@"uris"];
  NSMutableArray *choices=[NSMutableArray array]; NSArray *options=_request[@"options"][@"choices"]?:@[];
  for (NSUInteger i=0;i<options.count;i++) {
@@ -252,7 +273,7 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
   return;
  }
  _request=[request retain]; _completion=[completion copy];
- _panel=[PortholeCreateFileDialogPanel(request) retain]; _panel.delegate=self; [self configureAccessories];
+ _panel=[createPanel(request,_mapper) retain]; _panel.delegate=self; [self configureAccessories];
  NSSavePanel *expected=_panel;
  void (^done)(NSInteger)=^(NSInteger response) {
   if (!_completion || _panel!=expected) return;
@@ -281,5 +302,5 @@ NSArray *PortholeFileDialogURIs(NSDictionary *request, NSArray *urls) {
  if (panel.sheetParent) [panel.sheetParent endSheet:panel returnCode:NSFileHandlingPanelCancelButton];
  else [panel cancel:nil]; [panel orderOut:nil]; [panel release];
 }
-- (void)dealloc { [self cancel]; [super dealloc]; }
+- (void)dealloc { [self cancel]; [_mapper release]; [super dealloc]; }
 @end

@@ -44,7 +44,13 @@
  if (_stopped || _active || !_queue.count) return;
  _active=[_queue[0] retain]; [_queue removeObjectAtIndex:0];
  NSString *token=_active[@"id"]; PortholeFileDialogGate *gate=_gate;
- [_presenter beginRequest:_active parent:[_delegate fileDialogs:self parentForRequest:_active] completion:^(NSUInteger response,NSDictionary *results) {
+ NSWindow *parent = [_delegate fileDialogs:self parentForRequest:_active];
+ if ([_delegate respondsToSelector:@selector(fileDialogs:canPresentWithParent:)] &&
+     ![_delegate fileDialogs:self canPresentWithParent:parent]) {
+  [self finish:token response:1 results:nil];
+  return;
+ }
+ [_presenter beginRequest:_active parent:parent completion:^(NSUInteger response,NSDictionary *results) {
   [gate.owner finish:token response:response results:results];
  }];
 }
@@ -65,6 +71,11 @@
   [_queue removeObjectIdenticalTo:request];
   [_delegate fileDialogs:self completed:@{@"id":token,@"response":@1,@"results":@{}}]; return;
  }
+}
+- (BOOL)blocksParent:(NSWindow *)parent applicationModal:(BOOL)application {
+ if (!_active) return NO;
+ NSWindow *originalParent = [_delegate fileDialogs:self parentForRequest:_active];
+ return application || !originalParent || originalParent == parent;
 }
 - (void)cancelParentWid:(long)wid {
  if (wid<=0) return;

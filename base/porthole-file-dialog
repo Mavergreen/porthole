@@ -51,6 +51,39 @@ def select_pair():
     return 0
 
 
+
+def native_ui():
+    import dbus
+    raw = sys.stdin.buffer.read(262145)
+    token = None
+    outcome = 'unavailable'
+    if len(raw) <= 262144 and os.environ.get('PORTHOLE_NATIVE_UI') != '0':
+        try:
+            request = json.loads(raw)
+            if not isinstance(request, dict):
+                raise ValueError('invalid request')
+            token = request.setdefault('request_id', secrets.token_hex(16))
+            name = 'dev.mavergreen.Porthole.FileDialogs'
+            bus = dbus.SessionBus()
+            proxy = bus.get_object(name, '/dev/mavergreen/Porthole/FileDialogs', introspect=False)
+            outcome = 'cancelled'
+            reply = json.loads(str(proxy.get_dbus_method('PresentUI', name)(
+                json.dumps(request, ensure_ascii=False), timeout=2147483)))
+            if isinstance(reply, dict) and reply.get('request_id') == token:
+                print(json.dumps(reply, ensure_ascii=False), flush=True)
+                return 0
+        except dbus.DBusException as error:
+            if error.get_dbus_name() in ('org.freedesktop.DBus.Error.UnknownMethod',
+                                        'org.freedesktop.DBus.Error.UnknownObject',
+                                        'org.freedesktop.DBus.Error.ServiceUnknown',
+                                        'org.freedesktop.DBus.Error.NameHasNoOwner'):
+                outcome = 'unavailable'
+        except (TypeError, ValueError, UnicodeError):
+            pass
+    print(json.dumps({'request_id': token, 'outcome': outcome}), flush=True)
+    return 0
+
+
 def main():
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
@@ -162,7 +195,8 @@ def main():
     return 1 if state['status']==2 else 0
 
 if __name__=='__main__':
-    try: raise SystemExit(select_pair() if sys.argv[1:] == ['--select-pair'] else main())
+    handlers = {'--select-pair': select_pair, '--native-ui': native_ui}
+    try: raise SystemExit(handlers.get(sys.argv[1], main)() if len(sys.argv) == 2 else main())
     except (ValueError,TypeError,KeyError,UnicodeError):
         print('{"response":2,"files":[]}',flush=True)
         raise SystemExit(1)

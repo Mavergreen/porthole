@@ -135,6 +135,9 @@ tar -C "$ROOT" -cf - tests/base/file_dialog_session_probe.py tests/base/file_dia
     tar -xf - -C /tmp/porthole-chooser-test
     exec sh /tmp/porthole-chooser-test/tests/base/file_dialog_xpra_test.sh'
 
+# Verify typed native controls through the same installed Xpra and private session bus.
+sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" transport
+
 # Prove the bridges' relay, in the image: binary bytes (a NUL, a 0xff) through a real Unix socket and
 # back, and the relay EXITING (status 0, not timeout's 124) once the far side closes -- the server
 # echoes only after the client's EOF, then closes. A relay that compiled but mangles bytes or hangs

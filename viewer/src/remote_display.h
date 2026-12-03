@@ -85,6 +85,8 @@ typedef struct rds_callbacks {
     /* Validated JSON native chooser request and explicit cancellation. */
     void (*file_dialog)(void *ctx, const char *request_json);
     void (*file_dialog_cancel)(void *ctx, const char *request_id);
+    void (*native_ui)(void *ctx, const char *request_json);
+    void (*native_ui_cancel)(void *ctx, const char *request_id);
 
     /* Show mapped paths in the native file manager. The paths are borrowed
      * for this callback. If folders is false, select the items in Finder. */
@@ -187,5 +189,7 @@ void rds_notification_reply(rds_session *s, uint32_t nid, const char *token, con
 void rds_notification_navigate(rds_session *s, const char *request, const char *target);
 
 void rds_file_dialog_result(rds_session *s, const char *response_json);
+void rds_native_ui_presented(rds_session *s, const char *request_id);
+void rds_native_ui_result(rds_session *s, const char *response_json);
 
 #endif /* REMOTE_DISPLAY_H */

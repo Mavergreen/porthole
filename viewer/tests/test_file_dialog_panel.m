@@ -2,8 +2,26 @@
 #import "PortholeFileDialogPanel.h"
 #include <sys/stat.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); return 1; } } while(0)
+@interface LocalPathMapper : NSObject <PortholePathMapper>
+@end
+@implementation LocalPathMapper
+- (NSURL *)nativeURLForClientLocation:(NSString *)location {
+ return [location isEqual:@"local://fixture"] ? [NSURL fileURLWithPath:@"/private/tmp"] : nil;
+}
+- (NSString *)clientLocationForNativeURL:(NSURL *)url {
+ return [url.path hasPrefix:@"/private/tmp/"] ?
+     [@"local://fixture/" stringByAppendingString:url.lastPathComponent] : nil;
+}
+@end
 int main(void) { @autoreleasepool {
  [NSApplication sharedApplication];
+ LocalPathMapper *mapper=[[[LocalPathMapper alloc] init] autorelease];
+ NSArray *local=PortholeFileDialogLocations(@{@"operation":@"OpenFile"},
+     @[[NSURL fileURLWithPath:@"/private/tmp/document"]],mapper);
+ CHECK([local isEqual:@[@"local://fixture/document"]]);
+ CHECK(PortholeFileDialogLocations(@{@"operation":@"OpenFile"},
+     @[[NSURL fileURLWithPath:@"/private/var/document"]],mapper)==nil);
+
  NSDictionary *r=@{@"operation":@"SaveFile",@"options":@{@"current_name":@"report.pdf",@"current_folder":@"/Mac/private/tmp"}};
  NSSavePanel *save=PortholeCreateFileDialogPanel(r);
  CHECK(![save isKindOfClass:[NSOpenPanel class]]); CHECK([save.nameFieldStringValue isEqual:@"report.pdf"]);
