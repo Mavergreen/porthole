@@ -14,7 +14,7 @@ widgets and any arguments the adapter cannot reproduce faithfully.
 | Toolkit | Native route | Stock route observed |
 | --- | --- | --- |
 | GTK 2.24 and GTK 3 | Standard modal `GtkMessageDialog`. Public GTK 3 `GtkComboBoxText` popup calls. | Custom dialog content. Internally bound GTK popup paths can bypass the hook. |
-| GTK 4 | Modal `GtkAlertDialog` and public popup calls on flat `GtkMenuButton` action models. Opt-in `GtkColorDialog`. | Custom `GtkDialog`, custom popovers, and internally bound pointer-driven popup paths. |
+| GTK 4 | Modal `GtkAlertDialog` and public popup calls on flat `GtkMenuButton` action models. Opt-in `GtkColorDialog` and exact-face `GtkFontDialog` selection. | Custom `GtkDialog`, custom popovers, modeless font dialogs, and internally bound pointer-driven popup paths. |
 | wxGTK 3.2 | `wxMessageDialog` through GTK 3. | `wxSingleChoiceDialog` uses wx's custom dialog and list control. |
 | Qt Widgets 4.8, 5.15 and 6.8 | Standard static `QMessageBox` and supported `QInputDialog` methods. Tested direct widget execution on Qt 4 and 6. Opt-in Qt 6 `QColorDialog::getColor`. | Direct calls through the tested Qt 5 distribution's internally bound vtables, asynchronous `open()`, custom subclasses, and Qt 5 color. |
 | Qt Quick 5.15 and 6.8 | The separate Open/Save bridge still supports standard file and folder dialogs. | Stock `MessageDialog` and custom QML controls use their own presentation. |
@@ -31,9 +31,33 @@ Set `PORTHOLE_NATIVE_UI=0` in a preset's application environment to bypass
 the semantic adapters. Color forwarding additionally requires
 `PORTHOLE_NATIVE_UI_COLOR=1`. The AppKit color sheet uses explicit acceptance,
 returns sRGB and alpha, and restores the picker's previous state on cancellation.
-Font and print setup remain separate operations. Font forwarding needs a face
-that the Linux renderer resolves exactly. Print setup still needs an AppKit
-settings exchange before the app generates the job.
+### Font and print pilots
+
+Enable font forwarding with `PORTHOLE_NATIVE_UI_FONT=1`. If the initial face
+is missing from either renderer, GTK keeps its chooser. For a useful shared
+set, point `PORTHOLE_NATIVE_UI_FONT_DIR` at an absolute Mac directory containing
+font files you can use on both systems. The viewer registers those fonts in
+its own process. Linux fontconfig reads the same directory through the managed
+Mac share. The sheet shows compatible PostScript faces and previews at the
+selected point size. A dedicated directory of shared fonts also adds those
+faces to the app's Fontconfig search path for that session. Signal's bundled
+typography remains unchanged.
+
+Enable prepared printing with `PORTHOLE_NATIVE_UI_PRINT=1`. A compatible
+portal client opens the Mac Print sheet and renders the chosen pages and paper
+size. A single-use token pairs its PDF with the Mac's selected printer and
+copies. Cancelling the sheet creates no job. The prepared PDF route accepts
+jobs up to 8 MiB. The Mac owns copies and collation. Print-to-file, modeless
+requests, noncontiguous page ranges, and explicit Linux printer, color or duplex
+settings require the stock portal. Once the PDF has been transferred for
+printing, a missing acknowledgement cannot safely be retried. Existing Xpra completed-job forwarding is available.
+
+Pass the pilot environment variables to the viewer when launching a freshly
+materialized test app with its own container. The print backend is selected
+at container creation. Use a fresh test container with the flag unset to
+return to GTK. When relaunching a font trial, use the same environment and a
+flat directory of shared font files. A launch through Finder need not inherit
+environment variables from an earlier terminal launch.
 
 ## Carrier and window ownership
 
