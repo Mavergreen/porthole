@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import struct
 import sys
-contents={'package.json':b'{"name":"porthole-chooser-probe","version":"1.0.0","main":"index.js"}', 'index.js':Path(__file__).with_name('electron.js').read_bytes()}
+contents={'package.json':b'{"name":"porthole-chooser-probe","version":"1.0.0","main":"index.js"}', 'index.js':(Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).with_name('electron.js')).read_bytes()}
 files={}; offset=0
 for name,data in contents.items():
     files[name]={'size':len(data),'offset':str(offset)}; offset+=len(data)
