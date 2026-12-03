@@ -1,6 +1,7 @@
 """Run a real Linux client against a synthetic native peer in an isolated Xpra session."""
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -24,6 +25,7 @@ class Session:
         self.print_token = None
         self.font_test = os.environ.get('PORTHOLE_NATIVE_UI_PROBE_FONT') == '1'
         self.print_test = os.environ.get('PORTHOLE_NATIVE_UI_PROBE_PRINT') == '1'
+        self.print_page_count = int(os.environ.get('PORTHOLE_NATIVE_UI_PROBE_PDF_PAGES', '2'))
         self.errors = []
         self.command = command
         self.pending_termination = None
@@ -121,10 +123,17 @@ class Session:
             self.send('porthole-native-ui-result', json.dumps(result))
         elif name == 'send-file' and self.print_test:
             _, _, mime, printing, opening, size, data, options, _ = packet
-            if (as_text(mime) != 'application/pdf' or printing or opening or size != len(data)
-                    or not data.startswith(b'%PDF-') or b'/Count 2' not in data
-                    or options['porthole-print-token'] != self.print_token):
-                raise AssertionError('invalid prepared PDF packet')
+            if as_text(mime) != 'application/pdf' or printing or opening:
+                raise AssertionError('invalid private PDF route')
+            if size != len(data) or not data.startswith(b'%PDF-'):
+                raise AssertionError(f'prepared PDF length mismatch: expected {size}, got {len(data)}')
+            if options['porthole-print-token'] != self.print_token:
+                raise AssertionError('prepared token was not preserved')
+            info = subprocess.run(['pdfinfo', '-'], input=data, capture_output=True,
+                                  check=True, timeout=5, env={**os.environ, 'LC_ALL': 'C'}).stdout
+            pages = re.search(rb'^Pages:[ \t]+([0-9]+)$', info, re.MULTILINE)
+            if not pages or int(pages[1]) != self.print_page_count:
+                raise AssertionError('unexpected number of pages in synthetic PDF')
             self.print_packets += 1
             self.send('porthole-print-result', options['porthole-print-request'], 'accepted')
         elif name == 'porthole-native-ui-cancel':

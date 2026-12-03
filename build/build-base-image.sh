@@ -146,6 +146,7 @@ sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk-export-cancel
 sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk3-alert
 sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk3-alert-cancel
 sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" print-xpra
+sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" print-gtk
 
 # Prove the bridges' relay, in the image: binary bytes (a NUL, a 0xff) through a real Unix socket and
 # back, and the relay EXITING (status 0, not timeout's 124) once the far side closes -- the server

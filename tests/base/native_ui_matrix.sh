@@ -17,7 +17,7 @@ fi
 if [ -n "${PORTHOLE_FIREFOX_TEST_SOURCE:-}" ]; then
     set -- "$@" --mount "type=bind,src=$PORTHOLE_FIREFOX_TEST_SOURCE,dst=/opt/porthole-firefox-fixture,readonly"
 fi
-tar -C "$repo" -cf - base/native-ui/electron.cjs base/porthole-print-portal.py tests/base/native_ui_session_probe.py tests/base/toolkit-probes |
+tar -C "$repo" -cf - base/native-ui/electron.cjs base/porthole-print-portal.py base/print/portal/porthole-portals.conf tests/base/native_ui_session_probe.py tests/base/toolkit-probes |
     docker run --rm --network none --tmpfs /tmp:exec,size=512m --tmpfs /run:size=32m \
         --tmpfs /root:size=64m "$@" -i --entrypoint sh "$image" -ec '
         mkdir /tmp/native-ui-fixture
