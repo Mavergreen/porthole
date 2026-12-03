@@ -3,6 +3,8 @@
 # setup, and enable_testing()). Configure/build from the repo root.
 
 find_library(COCOA_LIBRARY Cocoa REQUIRED)
+find_library(QUARTZ_LIBRARY Quartz REQUIRED)
+find_library(CORETEXT_LIBRARY CoreText REQUIRED)
 find_library(CORESERVICES_LIBRARY CoreServices REQUIRED)
 find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
 find_library(IOKIT_LIBRARY IOKit REQUIRED)
@@ -61,6 +63,8 @@ set(PORTHOLE_VIEWER_SOURCES
   src/PortholeFileDialogPanel.m
   src/PortholeNativeUIRequest.m
   src/PortholeNativeUIPresenter.m
+  src/PortholePrintSetup.m
+  src/PortholeFontDirectory.m
   src/PortholeReplyRecovery.m
   src/PortholeNotificationNavigation.m
   src/PortholeNotifications.m
@@ -87,7 +91,7 @@ set(PORTHOLE_VIEWER_SOURCES
   ${PORTHOLE_SCREEN_STATE_SOURCES})
 add_executable(Porthole MACOSX_BUNDLE src/main.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(Porthole PRIVATE src)
-target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${QUARTZ_LIBRARY} ${CORETEXT_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 # Per-app menu manifest (apps/<slug>.menu.json) -> Resources/menu.json; Porthole reads it at
 # launch and inserts the app's menus. Absent = the default App/Edit/Window only.
@@ -174,7 +178,7 @@ add_test(NAME notification_navigation COMMAND test_notification_navigation)
 
 add_executable(test_notifications tests/test_notifications.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_notifications PRIVATE src)
-target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${QUARTZ_LIBRARY} ${CORETEXT_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 add_test(NAME notifications COMMAND test_notifications)
 
@@ -184,7 +188,7 @@ target_link_libraries(test_host_screen_state PRIVATE ${COCOA_LIBRARY} ${IOKIT_LI
 add_test(NAME host_screen_state COMMAND test_host_screen_state)
 add_executable(test_host_screen_integration tests/test_host_screen_integration.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_host_screen_integration PRIVATE src)
-target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
+target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${QUARTZ_LIBRARY} ${CORETEXT_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 add_test(NAME host_screen_integration COMMAND test_host_screen_integration)
 add_executable(test_host_screen_regressions tests/test_host_screen_regressions.m
@@ -344,3 +348,13 @@ add_executable(test_window_raise_wire tests/test_window_raise_wire.m ${RDS_XPRA_
 target_include_directories(test_window_raise_wire PRIVATE src)
 target_link_libraries(test_window_raise_wire PRIVATE ${COCOA_LIBRARY})
 add_test(NAME window_raise_wire COMMAND test_window_raise_wire)
+
+add_executable(test_print_setup tests/test_print_setup.m src/PortholePrintSetup.m)
+target_include_directories(test_print_setup PRIVATE src)
+target_link_libraries(test_print_setup PRIVATE ${COCOA_LIBRARY} ${QUARTZ_LIBRARY})
+add_test(NAME print_setup COMMAND test_print_setup)
+
+add_executable(test_native_ui_font tests/test_native_ui_font.m src/PortholeNativeUIPresenter.m src/PortholeNativeUIRequest.m)
+target_include_directories(test_native_ui_font PRIVATE src)
+target_link_libraries(test_native_ui_font PRIVATE ${COCOA_LIBRARY})
+add_test(NAME native_ui_font COMMAND test_native_ui_font)

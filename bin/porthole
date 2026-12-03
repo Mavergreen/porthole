@@ -361,7 +361,7 @@ cmd_up() {
   docker run -d --name "$CONTAINER" --label "$SLUG_LABEL=$SLUG" --hostname "${HOSTNAME:-$IMAGE}" \
     --restart unless-stopped --init --shm-size 512m \
     --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-    -e "PORTHOLE_TZ=$_tz" -e PORTHOLE_MAC_FILES=1 \
+    -e "PORTHOLE_TZ=$_tz" -e PORTHOLE_MAC_FILES=1 -e PORTHOLE_NATIVE_UI_PRINT -e PORTHOLE_NATIVE_UI_FONT -e PORTHOLE_NATIVE_UI_FONT_DIR \
     $_cap_args \
     -v "$VOLUME:$DATADIR" -v "$_mac_source:/Mac" $_mount_args $_vol_args \
     "$IMAGE" >/dev/null || { echo "porthole up: cannot create container $CONTAINER" >&2; exit 1; }

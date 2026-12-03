@@ -20,6 +20,10 @@ class Session:
         self.buffer = bytearray()
         self.requests = 0
         self.child = None
+        self.print_packets = 0
+        self.print_token = None
+        self.font_test = os.environ.get('PORTHOLE_NATIVE_UI_PROBE_FONT') == '1'
+        self.print_test = os.environ.get('PORTHOLE_NATIVE_UI_PROBE_PRINT') == '1'
         self.errors = []
         self.command = command
         self.pending_termination = None
@@ -93,7 +97,12 @@ class Session:
             if phase != 'unavailable':
                 self.send('porthole-native-ui-presented', token)
             result = dict(request_id=token, outcome=phase)
-            if phase == 'accepted':
+            if phase == 'accepted' and request['kind'] == 'print':
+                self.print_token = token
+                result.update(prepare_id=token, settings={'print-pages': 'ranges', 'page-ranges': '1',
+                                                        'n-copies': '1', 'collate': 'false'},
+                              page_setup={'Name': 'na_letter', 'Width': 215.9, 'Height': 279.4})
+            elif phase == 'accepted':
                 actions = [action['id'] for action in request['actions']
                            if action.get('enabled', True) and not action.get('cancel')]
                 result['action_id'] = actions[-1] if os.environ.get('PORTHOLE_NATIVE_UI_PROBE_ACTION') == 'last' else actions[0]
@@ -105,7 +114,19 @@ class Session:
                     result['values'].update(json.loads(os.environ['PORTHOLE_NATIVE_UI_PROBE_FIRST_VALUES']))
                 elif 'PORTHOLE_NATIVE_UI_PROBE_VALUES' in os.environ:
                     result['values'].update(json.loads(os.environ['PORTHOLE_NATIVE_UI_PROBE_VALUES']))
+                if self.font_test:
+                    face = next(id for id, name in request['postscript_names'].items()
+                                if name == 'NimbusSans-BoldItalic')
+                    result['values'].update(face=face, size=14848)
             self.send('porthole-native-ui-result', json.dumps(result))
+        elif name == 'send-file' and self.print_test:
+            _, _, mime, printing, opening, size, data, options, _ = packet
+            if (as_text(mime) != 'application/pdf' or printing or opening or size != len(data)
+                    or not data.startswith(b'%PDF-') or b'/Count 2' not in data
+                    or options['porthole-print-token'] != self.print_token):
+                raise AssertionError('invalid prepared PDF packet')
+            self.print_packets += 1
+            self.send('porthole-print-result', options['porthole-print-request'], 'accepted')
         elif name == 'porthole-native-ui-cancel':
             if as_text(packet[1]) != self.pending_termination:
                 raise AssertionError('unexpected request cancellation')
@@ -148,6 +169,8 @@ class Session:
             expected = int(os.environ.get('PORTHOLE_NATIVE_UI_PROBE_REQUESTS', '1'))
             if self.child.returncode or self.requests != expected:
                 return self.fail(f'probe exit {self.child.returncode}; requests {self.requests}, expected {expected}')
+            if self.print_test and self.print_packets != 1:
+                return self.fail('the prepared print job was not transferred exactly once')
             self.loop.quit()
             return False
         if self.pending_termination:
@@ -171,7 +194,8 @@ class Session:
                             'username': 'fixture', 'uuid': 'native-ui-test', 'rencodeplus': True,
                             'compressors': [], 'encodings': ['rgb'], 'windows': False,
                             'keyboard': False, 'clipboard': False, 'notifications': False,
-                            'porthole.native-ui.v1': ['form', 'alert', 'popup', 'color']})
+                            'porthole.native-ui.v1': ['form', 'alert', 'popup', 'color', 'font'] +
+                            (['print'] if self.print_test else [])})
         try:
             self.loop.run()
             if self.errors:

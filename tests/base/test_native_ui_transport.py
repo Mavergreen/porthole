@@ -57,6 +57,12 @@ class NativeUIRouterTests(unittest.TestCase):
         self.router.result(self.viewer, self.answer)
         self.assertEqual(self.responses, [self.answer])
 
+    def test_nonfinite_input_is_unavailable_before_dispatch(self):
+        self.request['fields'][0]['initial'] = float('nan')
+        self.start()
+        self.assertEqual(self.responses[0]['outcome'], 'unavailable')
+        self.assertFalse(self.viewer.packets)
+
     def test_out_of_contract_values_cancel(self):
         self.start()
         self.router.presented(self.viewer, self.token)
@@ -100,3 +106,39 @@ class NativeUIRouterTests(unittest.TestCase):
         self.router.owner_lost(':1.23')
         self.assertEqual(self.viewer.packets[-1], ('porthole-native-ui-cancel', self.token))
         self.assertEqual(self.responses[0]['outcome'], 'cancelled')
+
+
+class PrintRouterTests(unittest.TestCase):
+    def test_print_acknowledges_only_the_viewer_that_prepared_the_job(self):
+        router = transport.PrintRouter()
+        peer, stranger = Peer(), Peer()
+        answer = []
+        token = 'cd' * 16
+        request = {'request_id': 'ef' * 16, 'prepare_id': token}
+        self.assertTrue(router.record(peer, ':1.11', token))
+        router.submit(':1.12', request, b'%PDF-1.4', answer.append, lambda *_: None)
+        self.assertEqual(answer.pop()['outcome'], 'unavailable')
+        router.submit(':1.11', request, b'%PDF-1.4', answer.append, lambda *_: None)
+        self.assertEqual(peer.packets[0][0], 'send-file')
+        self.assertEqual(peer.packets[0][7]['porthole-print-token'], token)
+        router.result(stranger, request['request_id'], 'accepted')
+        self.assertFalse(answer)
+        router.result(peer, request['request_id'], 'accepted')
+        self.assertEqual(answer.pop()['outcome'], 'accepted')
+        router.submit(':1.11', request, b'%PDF-1.4', answer.append, lambda *_: None)
+        self.assertEqual(answer.pop()['outcome'], 'unavailable')
+        self.assertEqual(len(peer.packets), 1)
+
+    def test_lost_print_acknowledgement_never_replays_a_job(self):
+        router = transport.PrintRouter()
+        peer = Peer()
+        answer, timeout = [], []
+        token = 'cd' * 16
+        request = {'request_id': 'ef' * 16, 'prepare_id': token}
+        self.assertTrue(router.record(peer, ':1.11', token))
+        router.submit(':1.11', request, b'%PDF-1.4', answer.append,
+                      lambda seconds, callback: timeout.append(callback))
+        timeout[0]()
+        router.result(peer, request['request_id'], 'accepted')
+        self.assertEqual([value['outcome'] for value in answer], ['unknown'])
+        self.assertEqual(len(peer.packets), 1)

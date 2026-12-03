@@ -1,5 +1,8 @@
 """Generic native chooser transport. No app or notification dependencies."""
 import json
+import os
+import stat
+import time
 import secrets
 import re
 from urllib.parse import urlsplit, unquote
@@ -12,7 +15,10 @@ MAX_BYTES = 262144
 BUS_NAME = 'dev.mavergreen.Porthole.FileDialogs'
 OBJECT_PATH = '/dev/mavergreen/Porthole/FileDialogs'
 NATIVE_UI_CAPABILITY = 'porthole.native-ui.v1'
-NATIVE_UI_KINDS = ('form', 'alert', 'popup', 'color')
+NATIVE_UI_KINDS = ('form', 'alert', 'popup', 'color', 'font')
+PRINT_KIND = 'print'
+MAX_PDF_BYTES = 8 * 1024 * 1024
+
 
 
 def valid_uri(value):
@@ -236,13 +242,13 @@ class NativeUIRouter:
         if isinstance(token, str) and token in self.pending:
             callback(dict(request_id=token, outcome='cancelled'))
             return
-        if (not native_ui_token(token) or request.get('kind') not in NATIVE_UI_KINDS
+        if (not native_ui_token(token) or request.get('kind') not in (*NATIVE_UI_KINDS, PRINT_KIND)
                 or request.get('kind') not in getattr(viewer, 'porthole_native_ui', ())
                 or len(self.pending) >= self.limit):
             callback(dict(request_id=token, outcome='unavailable'))
             return
         try:
-            encoded = json.dumps({'request': request, 'wid': wid}, ensure_ascii=False)
+            encoded = json.dumps({'request': request, 'wid': wid}, ensure_ascii=False, allow_nan=False)
             if len(encoded.encode('utf-8')) > MAX_BYTES:
                 raise ValueError('oversized native UI request')
         except (ValueError, TypeError, UnicodeError):
@@ -270,6 +276,14 @@ class NativeUIRouter:
             self.finish(token, 'cancelled')
             return
         status = response.get('outcome')
+        if status == 'accepted' and record.shown and record.request['kind'] == PRINT_KIND:
+            if (response.get('prepare_id') == token and isinstance(response.get('settings'), dict)
+                    and isinstance(response.get('page_setup'), dict)):
+                self.finish(token, 'accepted', prepare_id=token, settings=response['settings'],
+                            page_setup=response['page_setup'])
+            else:
+                self.finish(token, 'cancelled')
+            return
         if status == 'accepted' and record.shown:
             try:
                 valid = native_ui_values_valid(
@@ -308,6 +322,65 @@ class NativeUIRouter:
                 self.finish(token, 'cancelled')
 
 
+class PrintRouter:
+    def __init__(self):
+        self.prepared = {}
+        self.pending = {}
+
+    def record(self, peer, owner, token):
+        now = time.monotonic()
+        self.prepared = {key: value for key, value in self.prepared.items() if value[2] > now}
+        if token in self.prepared or len(self.prepared) >= 16:
+            return False
+        self.prepared[token] = peer, owner, now + 300
+        return True
+
+    def submit(self, owner, request, pdf, reply, after):
+        token, request_id = request.get('prepare_id'), request.get('request_id')
+        record = self.prepared.get(token) if native_ui_token(token) else None
+        if (not native_ui_token(request_id) or request_id in self.pending or not record or record[1] != owner):
+            reply(dict(request_id=request_id, outcome='unavailable'))
+            return
+        del self.prepared[token]
+        viewer, _, expires = record
+        if expires <= time.monotonic() or not pdf.startswith(b'%PDF-') or len(pdf) > MAX_PDF_BYTES:
+            reply(dict(request_id=request_id, outcome='cancelled'))
+            return
+        pending = (viewer, owner, reply)
+        self.pending[request_id] = pending
+        try:
+            viewer.send('send-file', 'document.pdf', 'application/pdf', False, False, len(pdf), pdf,
+                        {'porthole-print-token': token, 'porthole-print-request': request_id}, request_id)
+        except Exception:
+            self.finish(request_id, 'unknown', pending)
+            return
+        after(60, lambda: self.finish(request_id, 'unknown', pending))
+
+    def result(self, viewer, request, outcome):
+        record = self.pending.get(request)
+        if record and record[0] is viewer:
+            self.finish(request, 'accepted' if outcome == 'accepted' else 'unknown', record)
+
+    def finish(self, request, outcome, record):
+        if self.pending.get(request) is record:
+            self.pending.pop(request)
+            record[2](dict(request_id=request, outcome=outcome))
+        return False
+
+    def cancel(self, request, owner):
+        record = self.pending.get(request)
+        if record and record[1] == owner:
+            self.finish(request, 'unknown', record)
+
+    def remove(self, matches):
+        for token, (peer, owner, _) in list(self.prepared.items()):
+            if matches(peer, owner):
+                del self.prepared[token]
+        for request, record in list(self.pending.items()):
+            if matches(record[0], record[1]):
+                self.finish(request, 'unknown', record)
+
+
 def install_server(namespace):
     """Patch the generic server base, independently of notification settings."""
     import inspect
@@ -328,6 +401,7 @@ def install_server(namespace):
         originals['__init__'](self)
         self.porthole_choosers = ChooserRouter()
         self.porthole_native_ui = NativeUIRouter()
+        self.porthole_print = PrintRouter()
         self.porthole_chooser_service = None
 
     def setup(self):
@@ -348,14 +422,15 @@ def install_server(namespace):
         result = originals['get_server_features'](self, server_source)
         result[CAPABILITY] = self.porthole_chooser_service is not None
         if self.porthole_chooser_service is not None:
-            result[NATIVE_UI_CAPABILITY] = NATIVE_UI_KINDS
+            result[NATIVE_UI_CAPABILITY] = NATIVE_UI_KINDS + ((PRINT_KIND,) if
+                os.environ.get('PORTHOLE_NATIVE_UI_PRINT') == '1' else ())
         result[REVEAL_CAPABILITY] = bool(getattr(self.porthole_chooser_service, "file_manager", None))
         return result
 
     def handlers(self):
         originals['init_packet_handlers'](self)
         self.add_packets('porthole-file-dialog-result', 'porthole-native-ui-presented',
-                         'porthole-native-ui-result', main_thread=True)
+                         'porthole-native-ui-result', 'porthole-print-result', main_thread=True)
 
     def process_result(self, protocol, packet):
         source = self.get_server_source(protocol)
@@ -393,11 +468,24 @@ def install_server(namespace):
             return
         self.porthole_native_ui.result(source, response)
 
+    def process_print_result(self, protocol, packet):
+        source = self.get_server_source(protocol)
+        if source is None or len(packet) != 3:
+            return
+        token, outcome = packet[1:3]
+        if isinstance(token, bytes):
+            token = token.decode('ascii', errors='replace')
+        if isinstance(outcome, bytes):
+            outcome = outcome.decode('ascii', errors='replace')
+        if native_ui_token(token):
+            self.porthole_print.result(source, token, outcome)
+
     def cleanup_protocol(self, protocol):
         source = self.get_server_source(protocol)
         if source is not None:
             self.porthole_choosers.disconnected(source)
             self.porthole_native_ui.disconnected(source)
+            self.porthole_print.remove(lambda peer, owner: peer is source)
         return originals['cleanup_protocol'](self, protocol)
 
     cls.__init__, cls.setup = init, setup
@@ -406,6 +494,7 @@ def install_server(namespace):
     cls._process_porthole_file_dialog_result = process_result
     cls._process_porthole_native_ui_presented = process_ui_presented
     cls._process_porthole_native_ui_result = process_ui_result
+    cls._process_porthole_print_result = process_print_result
     cls._porthole_file_dialogs_installed = True
     return True
 
@@ -414,6 +503,7 @@ def create_service(server):
     import dbus
     import dbus.service
     from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
     name = dbus.service.BusName(BUS_NAME, bus=bus, do_not_queue=True)
@@ -421,6 +511,10 @@ def create_service(server):
     ui = getattr(server, 'porthole_native_ui', None)
     if ui is None:
         ui = server.porthole_native_ui = NativeUIRouter()
+
+    printing = getattr(server, 'porthole_print', None)
+    if printing is None:
+        printing = server.porthole_print = PrintRouter()
 
     class FileManager(dbus.service.Object):
         def show(self, uris, folders):
@@ -454,6 +548,7 @@ def create_service(server):
             if old and not new:
                 server.porthole_choosers.owner_lost(str(owner))
                 ui.owner_lost(str(owner))
+                printing.remove(lambda peer, requester: requester == str(owner))
 
         @dbus.service.method(BUS_NAME, in_signature='s', out_signature='s',
                              sender_keyword='sender', async_callbacks=('reply', 'error'))
@@ -482,12 +577,27 @@ def create_service(server):
         @dbus.service.method(BUS_NAME, in_signature='s', out_signature='s',
                              sender_keyword='sender', async_callbacks=('reply', 'error'))
         def PresentUI(self, raw, sender, reply, error):
+            self.present(raw, sender, reply, error, allow_print=False)
+
+        @dbus.service.method(BUS_NAME, in_signature='s', out_signature='s',
+                             sender_keyword='sender', async_callbacks=('reply', 'error'))
+        def PreparePrint(self, raw, sender, reply, error):
+            self.present(raw, sender, reply, error, allow_print=True)
+
+        def present(self, raw, sender, reply, error, allow_print):
             try:
                 if len(raw.encode('utf-8')) > MAX_BYTES:
                     raise ValueError('oversized native UI request')
                 request = json.loads(str(raw))
                 if not isinstance(request, dict) or not native_ui_token(request.get('request_id')):
                     raise ValueError('invalid native UI request')
+                if allow_print:
+                    if os.environ.get('PORTHOLE_NATIVE_UI_PRINT') != '1':
+                        reply(json.dumps(dict(request_id=request['request_id'], outcome='unavailable')))
+                        return
+                    request['kind'] = PRINT_KIND
+                elif request.get('kind') == PRINT_KIND:
+                    raise ValueError('invalid native UI kind')
                 windows = getattr(server, '_id_to_window', {})
                 wid = parent_window_id(request.get('owner'), windows)
                 window = windows.get(wid)
@@ -497,17 +607,45 @@ def create_service(server):
                 viewer = candidates[0] if len(candidates) == 1 else None
                 if request.get('scope') == 'window' and not window:
                     viewer = None
+
                 def current():
                     return not wid or getattr(server, '_id_to_window', {}).get(wid) is window
-                ui.request(viewer, str(sender), request, wid, current,
-                           lambda result: reply(json.dumps(result, ensure_ascii=False)))
+
+                def finished(result):
+                    if (allow_print and result['outcome'] == 'accepted'
+                            and not printing.record(viewer, str(sender), result['prepare_id'])):
+                        result = dict(request_id=request['request_id'], outcome='cancelled')
+                    reply(json.dumps(result, ensure_ascii=False))
+
+                ui.request(viewer, str(sender), request, wid, current, finished)
             except (TypeError, ValueError, UnicodeError):
                 error(dbus.exceptions.DBusException('Invalid native UI request'))
+
+        @dbus.service.method(BUS_NAME, in_signature='sh', out_signature='s',
+                             sender_keyword='sender', async_callbacks=('reply', 'error'))
+        def PrintPDF(self, raw, descriptor, sender, reply, error):
+            try:
+                with os.fdopen(descriptor.take(), 'rb') as stream:
+                    if os.environ.get('PORTHOLE_NATIVE_UI_PRINT') != '1' or len(raw.encode('utf-8')) > MAX_BYTES:
+                        raise ValueError('print disabled or invalid request')
+                    request = json.loads(str(raw))
+                    file_stat = os.fstat(stream.fileno())
+                    if (not isinstance(request, dict) or not stat.S_ISREG(file_stat.st_mode)
+                            or not 0 < file_stat.st_size <= MAX_PDF_BYTES):
+                        raise ValueError('invalid print data')
+                    pdf = os.pread(stream.fileno(), file_stat.st_size, 0)
+                    if len(pdf) != file_stat.st_size:
+                        raise ValueError('incomplete PDF')
+                printing.submit(str(sender), request, pdf, lambda result: reply(json.dumps(result)),
+                                GLib.timeout_add_seconds)
+            except (OSError, TypeError, ValueError, UnicodeError):
+                error(dbus.exceptions.DBusException('Invalid PDF submission'))
 
         @dbus.service.method(BUS_NAME, in_signature='s', out_signature='', sender_keyword='sender')
         def Cancel(self, token, sender=None):
             server.porthole_choosers.cancel(str(token), str(sender))
             ui.cancel(str(token), str(sender))
+            printing.cancel(str(token), str(sender))
 
     return Service()
 

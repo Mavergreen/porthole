@@ -9,7 +9,17 @@
 - (void)sendPacket:(NSArray *)packet { [self.packets addObject:packet]; }
 - (void)dealloc { [_packets release]; [super dealloc]; }
 @end
-static NSUInteger requests,cancels,reveals;
+static NSUInteger requests,cancels,reveals,preparedPrints,legacyPrints;
+static int preparedPrint(void *ctx,const char *token,const void *pdf,size_t length) {
+ (void)ctx;
+ assert(!strcmp(token,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") && length==8 && !memcmp(pdf,"%PDF-1.4",8));
+ ++preparedPrints;
+ return 1;
+}
+static void legacyPrint(void *ctx,const char *name,const char *mime,const void *pdf,size_t length) {
+ (void)ctx; (void)name; (void)mime; (void)pdf; (void)length;
+ ++legacyPrints;
+}
 static void request(void *ctx,const char *json) { requests++; }
 static void cancel(void *ctx,const char *token) { cancels++; }
 static void reveal(void *ctx,int folders,const char * const *paths,size_t count) {
@@ -18,7 +28,7 @@ static void reveal(void *ctx,int folders,const char * const *paths,size_t count)
 }
 static void receive(ChooserClient *c,NSArray *p) { [c transport:nil didReceivePayload:[PortholeProtocol encodeValue:p] rawChunks:@{}]; }
 int main(void) { @autoreleasepool {
- rds_callbacks cb={0}; cb.file_dialog=request; cb.file_dialog_cancel=cancel; cb.file_reveal=reveal;
+ rds_callbacks cb={0}; cb.file_dialog=request; cb.file_dialog_cancel=cancel; cb.file_reveal=reveal; cb.prepared_print=preparedPrint; cb.print_file=legacyPrint;
  ChooserClient *client=[[[ChooserClient alloc] initWithSocketPath:@"/unused" callbacks:&cb] autorelease]; client.packets=[NSMutableArray array];
  NSString *token=@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
  NSDictionary *r=@{@"id":token,@"operation":@"SaveFile",@"parent":@"",@"title":@"Save",@"options":@{}};
@@ -41,5 +51,18 @@ int main(void) { @autoreleasepool {
  receive(client,@[@"porthole-file-reveal",@0,@[@"/tmp/other"]]);
  receive(client,@[@"porthole-file-reveal",@1,@[@"/Mac/Users/test/Folder One",@42]]);
  receive(client,@[@"porthole-file-reveal",@2,@[@"/Mac/Users/test/Folder One"]]); assert(reveals==1);
+ NSData *pdf=[@"%PDF-1.4" dataUsingEncoding:NSASCIIStringEncoding];
+ NSDictionary *ticket=@{@"porthole-print-token":token,@"porthole-print-request":token};
+ receive(client,@[@"send-file",@"synthetic.pdf",@"application/pdf",@NO,@NO,@8,pdf,ticket]);
+ assert(preparedPrints==0 && legacyPrints==0);
+ receive(client,@[@"hello",@{@"porthole.native-ui.v1":@[@"print"]}]);
+ receive(client,@[@"send-file",@"synthetic.pdf",@"application/pdf",@NO,@NO,@8,pdf,ticket]);
+ assert(preparedPrints==1 && legacyPrints==0);
+ assert([client.packets.lastObject[0] isEqual:@"porthole-print-result"]);
+ assert([client.packets.lastObject[2] isEqual:@"accepted"]);
+ receive(client,@[@"send-file",@"synthetic.pdf",@"application/pdf",@YES,@NO,@8,pdf,ticket]);
+ assert(preparedPrints==1 && legacyPrints==0);
+ receive(client,@[@"send-file",@"synthetic.pdf",@"application/pdf",@YES,@NO,@8,pdf,@{}]);
+ assert(preparedPrints==1 && legacyPrints==1);
  puts("file-dialog wire tests passed");
 } return 0; }

@@ -87,6 +87,7 @@ typedef struct rds_callbacks {
     void (*file_dialog_cancel)(void *ctx, const char *request_id);
     void (*native_ui)(void *ctx, const char *request_json);
     void (*native_ui_cancel)(void *ctx, const char *request_id);
+    int (*prepared_print)(void *ctx, const char *token, const void *pdf, size_t length);
 
     /* Show mapped paths in the native file manager. The paths are borrowed
      * for this callback. If folders is false, select the items in Finder. */

@@ -134,6 +134,9 @@ RUN chmod 755 /usr/local/bin/porthole-standin-ctl
 # Shared native Open/Save infrastructure; independent of notification options.
 COPY porthole-file-dialog-transport.py /usr/local/lib/porthole-file-dialog-transport.py
 COPY porthole-file-chooser /usr/local/bin/porthole-file-chooser
+COPY porthole-print-portal.py /usr/local/bin/porthole-print-portal
+COPY print/portal/porthole-print.portal /usr/share/xdg-desktop-portal/portals/
+COPY print/portal/org.freedesktop.impl.portal.desktop.porthole_print.service /usr/share/dbus-1/services/
 COPY file-dialogs/porthole.portal /usr/share/xdg-desktop-portal/portals/porthole.portal
 COPY file-dialogs/org.freedesktop.impl.portal.desktop.porthole.service /usr/share/dbus-1/services/
 COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/porthole-portals.conf
@@ -141,7 +144,7 @@ COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/porthole-por
 COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/xpra-portals.conf
 COPY file-dialogs/environment.sh /usr/local/lib/porthole-file-dialog-env.sh
 COPY file-dialogs/ready.py /usr/local/lib/porthole-file-dialog-ready.py
-RUN chmod 755 /usr/local/bin/porthole-file-chooser \
+RUN chmod 755 /usr/local/bin/porthole-file-chooser /usr/local/bin/porthole-print-portal \
     && python3 /usr/local/lib/porthole-file-dialog-transport.py --install
 
 COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog

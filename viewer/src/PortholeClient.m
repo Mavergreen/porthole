@@ -33,7 +33,7 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
     NSMutableSet *_navigationRequests;
     BOOL _notificationNavigation;
     BOOL _notificationReplies;
-    BOOL _fileDialogs, _nativeUI;
+    BOOL _fileDialogs, _nativeUI, _nativePrinting;
     BOOL _disconnected;              // transport failure already reported to the shell (fire-once)
 }
 // operations invoked by the remote_display C functions at the bottom of the file
@@ -173,7 +173,9 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         @"version": @"6.5.1",
         @"client_type": @"Porthole",
         @"porthole.file-dialogs": @(_cb.file_dialog != NULL),
-        @"porthole.native-ui.v1": _cb.native_ui ? @[@"form", @"alert", @"popup", @"color"] : @[],
+        @"porthole.native-ui.v1": _cb.native_ui ?
+            (_cb.prepared_print ? @[@"form", @"alert", @"popup", @"color", @"font", @"print"] :
+                                  @[@"form", @"alert", @"popup", @"color", @"font"]) : @[],
         @"porthole.file-reveal": @(_cb.file_reveal != NULL),
         @"uuid": _uuid ?: @"",       // required before the server enables printer forwarding
         // `username` (or user/name) is what triggers the server's ClientInfoMixin,
@@ -355,6 +357,10 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         _fileDialogs = [chooserCap isKindOfClass:[NSNumber class]] && [chooserCap isEqual:@YES];
         id nativeUICap = [self wireDict:caps get:@"porthole.native-ui.v1"];
         _nativeUI = [nativeUICap isKindOfClass:[NSArray class]] && [nativeUICap count] > 0;
+        _nativePrinting = NO;
+        if (_nativeUI)
+            for (id operation in nativeUICap)
+                if ([[self stringFromWire:operation] isEqual:@"print"]) _nativePrinting = YES;
         NSLog(@"server hello ok");
         // The server defaults XPRA_DELAY_KEYBOARD_DATA=True, so a keymap sent in
         // `hello` is parsed but NEVER applied -- set_keymap only runs on a
@@ -627,6 +633,20 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         BOOL printit = [p[3] boolValue];
         BOOL openit = [p[4] boolValue];
         NSDictionary *opts = (p.count > 7 && [p[7] isKindOfClass:[NSDictionary class]]) ? p[7] : nil;
+        id printToken = [self wireDict:opts get:@"porthole-print-token"];
+        id printRequest = [self wireDict:opts get:@"porthole-print-request"];
+        if (printToken || printRequest) {
+            NSString *token = [self stringFromWire:printToken];
+            NSString *requestID = [self stringFromWire:printRequest];
+            NSData *pdf = [p[6] isKindOfClass:[NSData class]] ? p[6] : nil;
+            if (requestID.length != 32) return;
+            BOOL accepted = _nativePrinting && _cb.prepared_print && !printit && !openit &&
+                [mime isEqual:@"application/pdf"] && token.length == 32 && [p[5] isKindOfClass:[NSNumber class]] &&
+                pdf.length && pdf.length == [p[5] unsignedLongLongValue] &&
+                !opts[@"file-chunk-id"] && _cb.prepared_print(_cb.ctx, token.UTF8String, pdf.bytes, pdf.length);
+            [self sendPacket:@[@"porthole-print-result", requestID, accepted ? @"accepted" : @"cancelled"]];
+            return;
+        }
         // We advertised no chunk support, so the whole file should be inline. If a
         // chunked transfer arrives anyway we can't assemble it -- drop cleanly.
         if (opts[@"file-chunk-id"]) { NSLog(@"[SEND-FILE] chunked transfer unsupported, dropping %@", fname); return; }

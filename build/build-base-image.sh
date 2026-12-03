@@ -57,6 +57,8 @@ cp "$ROOT/base/porthole-folder-open" "$CTX/porthole-folder-open"
 cp -R "$ROOT/base/file-dialog-connectors" "$CTX/file-dialog-connectors"
 cp -R "$ROOT/base/file-dialogs" "$CTX/file-dialogs"
 cp -R "$ROOT/base/native-ui" "$CTX/native-ui"
+cp -R "$ROOT/base/print" "$CTX/print"
+cp "$ROOT/base/porthole-print-portal.py" "$CTX/porthole-print-portal.py"
 
 TAGS=""
 for t in "$@"; do TAGS="$TAGS -t $t"; done
@@ -143,6 +145,7 @@ sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk-export
 sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk-export-cancel
 sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk3-alert
 sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" gtk3-alert-cancel
+sh "$ROOT/tests/base/native_ui_matrix.sh" "$1" print-xpra
 
 # Prove the bridges' relay, in the image: binary bytes (a NUL, a 0xff) through a real Unix socket and
 # back, and the relay EXITING (status 0, not timeout's 124) once the far side closes -- the server

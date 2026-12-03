@@ -26,6 +26,8 @@
 #import "PortholeBadgeMonitor.h"
 #import "PortholeFileDialogs.h"
 #import "PortholeNativeUIPresenter.h"
+#import "PortholePrintSetup.h"
+#import "PortholeFontDirectory.h"
 #import "PortholeNativeUIRequest.h"
 #import "PortholeFileDialogRequest.h"
 #import "PortholeFileDialogPanel.h"
@@ -64,6 +66,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 - (NSArray *)restartCommand;
 - (PortholeFileDialogs *)fileDialogs;
 - (void)nativeUIRequest:(const char *)request;
+- (BOOL)submitPreparedPrint:(NSString *)token pdf:(NSData *)pdf;
 - (void)cancelNativeUIRequest:(NSString *)token;
 - (void)openFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
 - (void)printFileNamed:(NSString *)filename mimetype:(NSString *)mimetype data:(NSData *)data;
@@ -84,6 +87,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     PortholeNotificationNavigation *_notificationNavigation;
     PortholeFileDialogs *_fileDialogs;
     PortholeNativeUIPresenter *_nativeUI;
+    PortholePrintSetup *_printSetup;
     PortholeBadgeMonitor *_badgeMonitor;
     NSNumber *_badgeCount;
     NSMutableDictionary *_windows;
@@ -190,6 +194,11 @@ static void cb_notification_navigation_result(void *ctx, const char *request, co
 }
 static void cb_native_ui(void *ctx, const char *request) {
     [(PortholeAppDelegate *)ctx nativeUIRequest:request];
+}
+static int cb_prepared_print(void *ctx, const char *token, const void *pdf, size_t length) {
+    if (!token || !pdf || !length || length > 8 * 1024 * 1024) return 0;
+    return [(PortholeAppDelegate *)ctx submitPreparedPrint:[NSString stringWithUTF8String:token]
+                                                    pdf:[NSData dataWithBytes:pdf length:length]];
 }
 static void cb_native_ui_cancel(void *ctx, const char *token) {
     [(PortholeAppDelegate *)ctx cancelNativeUIRequest:[NSString stringWithUTF8String:token]];
@@ -428,9 +437,14 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     cb.file_dialog = cb_file_dialog;
     cb.file_dialog_cancel = cb_file_dialog_cancel;
     const char *nativeUI = getenv("PORTHOLE_NATIVE_UI");
+    const char *nativeFonts = getenv("PORTHOLE_NATIVE_UI_FONT");
+    const char *sharedFonts = getenv("PORTHOLE_NATIVE_UI_FONT_DIR");
+    if ((!nativeUI || strcmp(nativeUI, "0")) && nativeFonts && !strcmp(nativeFonts, "1") && sharedFonts)
+        PortholeRegisterSharedFonts([NSString stringWithUTF8String:sharedFonts]);
     if (!nativeUI || strcmp(nativeUI, "0")) {
         cb.native_ui = cb_native_ui;
         cb.native_ui_cancel = cb_native_ui_cancel;
+        cb.prepared_print = cb_prepared_print;
     }
     cb.file_reveal = cb_file_reveal;
     cb.open_file = cb_open_file;
@@ -642,7 +656,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     if (json) rds_file_dialog_result(_session,json.UTF8String);
 }
 - (BOOL)fileDialogs:(PortholeFileDialogs *)dialogs canPresentWithParent:(NSWindow *)parent {
-    return ![_nativeUI blocksParent:parent applicationModal:parent == nil];
+    return ![_nativeUI blocksParent:parent applicationModal:parent == nil] &&
+           ![_printSetup blocksParent:parent applicationModal:parent == nil];
 }
 - (void)nativeUIRequest:(const char *)json {
     if (_sessionEnded || !json) return;
@@ -651,7 +666,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     id request = [envelope isKindOfClass:[NSDictionary class]] ? envelope[@"request"] : nil;
     NSString *token = [request isKindOfClass:[NSDictionary class]] ? request[@"request_id"] : nil;
     if (![token isKindOfClass:[NSString class]] || token.length != 32) return;
-    BOOL valid = PortholeValidateNativeUIRequest(request);
+    BOOL printing = [request[@"kind"] isEqual:@"print"];
+    BOOL valid = printing || PortholeValidateNativeUIRequest(request);
     void (^complete)(NSDictionary *) = ^(NSDictionary *reply) {
         if (_sessionEnded || !_session) return;
         NSMutableDictionary *payload = [NSMutableDictionary dictionaryWithDictionary:reply];
@@ -672,19 +688,36 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     BOOL application = [request[@"scope"] isEqual:@"application"];
     PortholeWindow *window = application ? nil : _windows[@([wid longValue])];
     NSWindow *parent = window.nativeWindow;
-    if ([_fileDialogs blocksParent:parent applicationModal:application]) {
+    if ([_fileDialogs blocksParent:parent applicationModal:application] ||
+        [_printSetup blocksParent:parent applicationModal:application] ||
+        (printing && [_nativeUI blocksParent:parent applicationModal:application])) {
         complete(@{@"outcome":@"cancelled"});
         return;
     }
-    if (!_nativeUI) _nativeUI = [PortholeNativeUIPresenter new];
-    [_nativeUI presentRequest:request parent:parent presented:^{
+    void (^presented)(void) = ^{
         if (!_sessionEnded && _session) rds_native_ui_presented(_session, token.UTF8String);
-    } completion:complete];
+    };
+    if (printing) {
+        if (!_printSetup) _printSetup = [[PortholePrintSetup alloc] initWithSpooler:nil];
+        [_printSetup presentRequest:request parent:parent presented:presented completion:complete];
+    } else {
+        if (!_nativeUI) _nativeUI = [PortholeNativeUIPresenter new];
+        [_nativeUI presentRequest:request parent:parent presented:presented completion:complete];
+    }
 }
-- (void)cancelNativeUIRequest:(NSString *)token { [_nativeUI cancelRequest:token]; }
+- (BOOL)submitPreparedPrint:(NSString *)token pdf:(NSData *)pdf {
+    return !_sessionEnded && [_printSetup submitPDF:pdf token:token];
+}
+- (void)cancelNativeUIRequest:(NSString *)token {
+    [_nativeUI cancelRequest:token];
+    [_printSetup cancelRequest:token];
+}
 - (void)lostWid:(long)wid {
     PortholeWindow *owner = _windows[@(wid)];
-    if (owner.nativeWindow) [_nativeUI cancelForParent:owner.nativeWindow];
+    if (owner.nativeWindow) {
+        [_nativeUI cancelForParent:owner.nativeWindow];
+        [_printSetup cancelForParent:owner.nativeWindow];
+    }
     [_fileDialogs cancelParentWid:wid];
     if (wid == _mainWid) _mainWid = 0;
     NSStatusItem *tray = _trays[@(wid)];
@@ -1460,7 +1493,7 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     [_cameraBridge stop];
     [_outputRouteTimer invalidate];
     [_remoteMenu stop];
-    [_fileDialogs stop]; [_nativeUI cancelAll];
+    [_fileDialogs stop]; [_nativeUI cancelAll]; [_printSetup invalidate];
     [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop];
     NSLog(@"Porthole: session disconnected; terminating");
     // Signal the launcher's watcher that this exit is a lost backend, not a user Quit.
@@ -1480,11 +1513,11 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     return _replyRecoveryWindows.count ? NSTerminateCancel : NSTerminateNow;
 }
 - (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification; [_deviceBridge stop]; [_cameraBridge stop]; [_outputRouteTimer invalidate]; [_fileDialogs stop]; [_nativeUI cancelAll]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
+    (void)notification; [_deviceBridge stop]; [_cameraBridge stop]; [_outputRouteTimer invalidate]; [_fileDialogs stop]; [_nativeUI cancelAll]; [_printSetup invalidate]; [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop]; [_notificationNavigation stop];
 }
 - (void)dealloc {
     _fileDialogs.delegate=nil; [_fileDialogs stop]; [_fileDialogs release];
-    [_nativeUI cancelAll]; [_nativeUI release];
+    [_nativeUI cancelAll]; [_printSetup invalidate]; [_nativeUI release]; [_printSetup release];
     [_hostScreenState stop]; [_hostScreenState release];
     [_notifications stop];
     [[NSNotificationCenter defaultCenter] removeObserver:self];

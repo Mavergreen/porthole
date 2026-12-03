@@ -38,6 +38,14 @@ mkdir -p /run/cups
 _i=0
 while [ "$_i" -lt 20 ] && ! lpstat -r >/dev/null 2>&1; do sleep 0.3; _i=$((_i + 1)); done
 #@ENDIF
+# Select the experimental print backend before Xpra activates the portal.
+if [ "${PORTHOLE_NATIVE_UI_PRINT:-0}" = 1 ]; then
+  for _portal in /etc/xdg/xdg-desktop-portal/porthole-portals.conf /etc/xdg/xdg-desktop-portal/xpra-portals.conf; do
+    sed -i '/^org\.freedesktop\.impl\.portal\.Print=/d' "$_portal" || exit 1
+    printf '%s\n' 'org.freedesktop.impl.portal.Print=porthole-print' >> "$_portal" || exit 1
+  done
+fi
+
 # Let the child inherit Xpra's session bus: starting a second bus around the app
 # hides Xpra's org.freedesktop.Notifications service from it.
 # --encodings matches the Porthole client (rgb is alpha-preserving; no jpeg black
