@@ -49,12 +49,15 @@ int main(void) {
         assert(strstr(buf, "\"hello\"") != NULL);
 
         // Producer sends a menu snapshot.
-        writeLine(sv[0], @"{\"t\":\"menu\",\"root\":[{\"id\":1,\"role\":\"submenu\","
+        writeLine(sv[0], @"{\"t\":\"menu\",\"revision\":7,\"root\":[{\"id\":1,\"role\":\"submenu\","
                           "\"label\":\"File\",\"children\":[{\"id\":2,\"role\":\"item\","
                           "\"label\":\"Save\",\"enabled\":true}]}]}");
         pump(^BOOL{ return del.snapshot != nil; });
         assert(del.snapshot.count == 1);
         assert([[del.snapshot[0] label] isEqualToString:@"File"]);
+
+        n = read(sv[0], buf, sizeof(buf)-1); assert(n > 0); buf[n] = 0;
+        assert(strstr(buf, "\"presented\"") && strstr(buf, "\"revision\":7"));
 
         // Producer sends a delta.
         writeLine(sv[0], @"{\"t\":\"delta\",\"changes\":[{\"id\":2,\"enabled\":false}]}");
@@ -64,7 +67,7 @@ int main(void) {
         // Client invoke -> a line the producer can read.
         [rp invokeNode:2];
         n = read(sv[0], buf, sizeof(buf)-1); assert(n > 0); buf[n] = 0;
-        assert(strstr(buf, "\"invoke\"") && strstr(buf, "\"id\":2"));
+        assert(strstr(buf, "\"invoke\"") && strstr(buf, "\"id\":2") && strstr(buf, "\"revision\":7"));
 
         // EOF -> producerDidEnd.
         close(sv[0]);

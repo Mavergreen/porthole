@@ -24,6 +24,7 @@
     PortholeMenuNode *n = [[[PortholeMenuNode alloc] init] autorelease];
     n.nodeId = [d[@"id"] integerValue];
     n.role   = d[@"role"] ?: @"item";
+    if ([d[@"slot"] isKindOfClass:[NSString class]]) n.slot = d[@"slot"];
     n.label  = d[@"label"] ?: @"";
     if (d[@"enabled"]) n.enabled = [d[@"enabled"] boolValue];
     if (d[@"visible"]) n.visible = [d[@"visible"] boolValue];
@@ -52,7 +53,7 @@
 }
 
 - (void)dealloc {
-    [_role release]; [_label release]; [_accelKey release]; [_children release];
+    [_slot release]; [_role release]; [_label release]; [_accelKey release]; [_children release];
     [super dealloc];
 }
 @end

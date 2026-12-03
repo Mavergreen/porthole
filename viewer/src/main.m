@@ -1179,6 +1179,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)sessionDisconnected {
     if (_sessionEnded) return;
     _sessionEnded = YES;
+    [_remoteMenu stop];
     [_fileDialogs stop];
     [_hostScreenState stop]; [_notifications stop]; [_badgeMonitor stop];
     NSLog(@"Porthole: session disconnected; terminating");
@@ -1221,6 +1222,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     rds_destroy(_session);
     [_windows release];
     [_titles release];
+    _remoteMenu.delegate = nil; [_remoteMenu stop];
     [_menuController release];
     [_staticMenu release];
     [_remoteMenu release];

@@ -11,6 +11,9 @@
     NSThread *_reader;
     NSLock *_writeLock;
     BOOL _stopped;
+    NSUInteger _attempts;
+    NSUInteger _revision;
+    BOOL _revisioned;
 }
 @synthesize delegate = _delegate;
 
@@ -24,6 +27,7 @@
 }
 
 - (void)start {
+    if (_stopped) return;
     if (_fd < 0 && _path) {
         int fd = socket(AF_UNIX, SOCK_STREAM, 0);
         struct sockaddr_un a; memset(&a, 0, sizeof(a));
@@ -38,7 +42,10 @@
         _fd = fd;
     }
     if (_fd < 0) { [self performSelectorOnMainThread:@selector(deliverEnd) withObject:nil waitUntilDone:NO]; return; }
+    int one = 1;
+    setsockopt(_fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
     [self writeJSON:@{@"t": @"hello", @"v": @1}];
+    [_reader release];
     _reader = [[NSThread alloc] initWithTarget:self selector:@selector(readLoop) object:nil];
     [_reader start];
 }
@@ -59,6 +66,7 @@
         ssize_t n = read(_fd, buf, sizeof(buf));
         if (n <= 0) break;
         [acc appendBytes:buf length:n];
+        if (acc.length > 262144) break;
         // Split complete lines.
         const char *bytes = acc.bytes; NSUInteger start = 0;
         for (NSUInteger i = 0; i < acc.length; i++) {
@@ -81,9 +89,21 @@
 
 // --- main thread ---
 - (void)deliver:(NSDictionary *)msg {
+    if (_stopped) return;
     NSString *t = msg[@"t"];
-    if ([t isEqualToString:@"menu"])
-        [_delegate producer:self didSnapshot:[PortholeMenuNode nodesFromArray:msg[@"root"]]];
+    if ([t isEqualToString:@"menu"]) {
+        if (![msg[@"root"] isKindOfClass:[NSArray class]]) return;
+        NSArray *nodes = [PortholeMenuNode nodesFromArray:msg[@"root"]];
+        NSNumber *revision = msg[@"revision"];
+        if (revision) {
+            if (![revision isKindOfClass:[NSNumber class]] || revision.integerValue <= 0 ||
+                revision.unsignedIntegerValue <= _revision || !nodes.count) return;
+            _revisioned = YES;
+            _revision = revision.unsignedIntegerValue;
+        }
+        [_delegate producer:self didSnapshot:nodes];
+        if (revision && _delegate) [self writeJSON:@{@"t":@"presented", @"revision":revision}];
+    }
     else if ([t isEqualToString:@"delta"])
         [_delegate producer:self didDelta:msg[@"changes"]];
     else if ([t isEqualToString:@"subtree"])
@@ -92,15 +112,24 @@
     else if ([t isEqualToString:@"bye"])
         [self deliverEnd];
 }
-- (void)deliverEnd { [_delegate producerDidEnd:self]; }
+- (void)deliverEnd {
+    _revision = 0;
+    [_delegate producerDidEnd:self];
+    if (!_stopped && _path && (_revisioned || ++_attempts <= 90))
+        [self performSelector:@selector(start) withObject:nil afterDelay:1];
+}
 
 - (void)openNode:(NSInteger)nodeId   { [self writeJSON:@{@"t": @"open",   @"id": @(nodeId)}]; }
-- (void)invokeNode:(NSInteger)nodeId { [self writeJSON:@{@"t": @"invoke", @"id": @(nodeId)}]; }
+- (void)invokeNode:(NSInteger)nodeId {
+    if (_revision) [self writeJSON:@{@"t":@"invoke", @"id":@(nodeId), @"revision":@(_revision)}];
+    else [self writeJSON:@{@"t":@"invoke", @"id":@(nodeId)}];
+}
 
 - (void)stop {
     _stopped = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [_writeLock lock];
-    if (_fd >= 0) { close(_fd); _fd = -1; }
+    if (_fd >= 0) shutdown(_fd, SHUT_RDWR);
     [_writeLock unlock];
 }
 

@@ -7,6 +7,7 @@
 @property(assign, nonatomic) NSInteger nodeId;
 @property(copy,   nonatomic) NSString *role;    // item|submenu|separator|checkbox|radio
 @property(copy,   nonatomic) NSString *label;
+@property(copy,   nonatomic) NSString *slot; // optional native destination
 @property(assign, nonatomic) BOOL enabled;
 @property(assign, nonatomic) BOOL visible;
 @property(assign, nonatomic) BOOL hasChecked;   // whether `checked` is meaningful

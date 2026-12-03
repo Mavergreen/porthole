@@ -8,6 +8,8 @@
     id<PortholeMenuProducer> _static;    // weak
     id<PortholeMenuProducer> _remote;    // weak
     NSArray *_lastStaticSnapshot;  // to restore on revert
+    NSMutableArray *_placedItems;  // items merged into existing Mac menus
+    NSMenuItem *_originalAbout;   // retained while remote About owns its position
     NSMutableArray *_appHolders;    // NSMenuItem* top-level menus we inserted
     NSMapTable *_itemById;          // nodeId -> NSMenuItem (strong values; flushed by removeAllObjects in rebuildTopLevel before the menu tears items down)
     NSMapTable *_nodeById;          // nodeId -> PortholeMenuNode (for lazy/open)
@@ -18,6 +20,7 @@
     if ((self = [super init])) {
         _mainMenu = mainMenu;
         _windowHolder = windowHolder;
+        _placedItems = [[NSMutableArray alloc] init];
         _appHolders = [[NSMutableArray alloc] init];
         _itemById = [[NSMapTable strongToStrongObjectsMapTable] retain];
         _nodeById = [[NSMapTable strongToStrongObjectsMapTable] retain];
@@ -75,13 +78,38 @@
 }
 
 - (void)rebuildTopLevel:(NSArray *)topLevelNodes {
-    for (NSMenuItem *h in _appHolders) [_mainMenu removeItem:h];
+    for (NSMenuItem *item in _placedItems) [[item menu] removeItem:item];
+    [_placedItems removeAllObjects];
+    NSMenu *application = [[_mainMenu itemAtIndex:0] submenu];
+    if (_originalAbout) {
+        [application insertItem:_originalAbout atIndex:0];
+        [_originalAbout release]; _originalAbout = nil;
+    }
+    for (NSMenuItem *h in _appHolders) {
+        if ([NSApp helpMenu] == h.submenu) [NSApp setHelpMenu:nil];
+        [_mainMenu removeItem:h];
+    }
+    [_nodeIdByMenu removeAllObjects];
     [_appHolders removeAllObjects];
     [_itemById removeAllObjects];
     [_nodeById removeAllObjects];
     NSInteger insertAt = [_mainMenu indexOfItem:_windowHolder];
     if (insertAt < 0) insertAt = [_mainMenu numberOfItems];
+    NSMenuItem *edit = [_mainMenu itemWithTitle:@"Edit"];
     for (PortholeMenuNode *top in topLevelNodes) {
+        NSMenu *destination = nil;
+        if ([top.slot isEqual:@"edit"]) destination = edit.submenu;
+        else if ([top.slot isEqual:@"window"]) destination = _windowHolder.submenu;
+        if (destination) {
+            NSMenuItem *separator = [NSMenuItem separatorItem];
+            [destination addItem:separator];
+            [_placedItems addObject:separator];
+            for (PortholeMenuNode *child in top.children) {
+                [self buildItem:child intoMenu:destination];
+                [_placedItems addObject:[destination itemAtIndex:destination.numberOfItems-1]];
+            }
+            continue;
+        }
         NSMenuItem *holder = [[[NSMenuItem alloc] initWithTitle:(top.label ?: @"")
             action:NULL keyEquivalent:@""] autorelease];   // a submenu holder isn't itself invoked
         NSMenu *sub = [self appMenuTitled:top.label];
@@ -89,15 +117,38 @@
         [_nodeIdByMenu setObject:@(top.nodeId) forKey:sub];
         [_itemById setObject:holder forKey:@(top.nodeId)];
         [_nodeById setObject:top forKey:@(top.nodeId)];
-        for (PortholeMenuNode *c in top.children) [self buildItem:c intoMenu:sub];
-        [_mainMenu insertItem:holder atIndex:insertAt++];
+        for (PortholeMenuNode *c in top.children) {
+            BOOL about = [c.slot isEqual:@"about"];
+            BOOL settings = [c.slot isEqual:@"settings"];
+            if (application && (about || settings)) {
+                if (about && !_originalAbout && application.numberOfItems) {
+                    _originalAbout = [[application itemAtIndex:0] retain];
+                    [application removeItemAtIndex:0];
+                }
+                NSMenuItem *placed = [self buildItem:c intoMenu:application];
+                if (placed) {
+                    [application removeItem:placed];
+                    [application insertItem:placed atIndex:about ? 0 : MIN(1,application.numberOfItems)];
+                    [_placedItems addObject:placed];
+                }
+            } else [self buildItem:c intoMenu:sub];
+        }
+        while ([sub numberOfItems] && [[sub itemAtIndex:sub.numberOfItems-1] isSeparatorItem])
+            [sub removeItemAtIndex:sub.numberOfItems-1];
+        if ([top.slot isEqual:@"help"]) {
+            [_mainMenu addItem:holder];
+            [NSApp setHelpMenu:sub];
+        } else if ([top.slot isEqual:@"file"] && edit) {
+            [_mainMenu insertItem:holder atIndex:[_mainMenu indexOfItem:edit]];
+            insertAt++;
+        } else [_mainMenu insertItem:holder atIndex:insertAt++];
         [_appHolders addObject:holder];
     }
 }
 
 - (void)menuInvoke:(NSMenuItem *)sender {
     NSNumber *nid = [sender representedObject];
-    if (nid && _active) [_active invokeNode:[nid integerValue]];
+    if (nid && [_itemById objectForKey:nid] == sender && [sender isEnabled] && ![sender isHidden] && _active) [_active invokeNode:[nid integerValue]];
 }
 
 // --- PortholeMenuProducerDelegate (main thread) ---
@@ -155,6 +206,7 @@
 
 - (void)dealloc {
     [_lastStaticSnapshot release];
+    [_placedItems release]; [_originalAbout release];
     [_appHolders release]; [_itemById release]; [_nodeById release]; [_nodeIdByMenu release];
     [super dealloc];
 }

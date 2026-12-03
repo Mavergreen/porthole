@@ -122,6 +122,34 @@ int main(void) {
         assert([main2 indexOfItemWithTitle:@"StaticMenu"] >= 0);
         assert([main2 indexOfItemWithTitle:@"LiveMenu"] < 0);
 
+        // A remote native placement merges into the App and Edit menus, with Help last.
+        NSMenu *app = [[[NSMenu alloc] initWithTitle:@"App"] autorelease];
+        [[main2 itemAtIndex:0] setSubmenu:app];
+        NSMenuItem *fallback = [app addItemWithTitle:@"Generic About" action:NULL keyEquivalent:@""];
+        NSMenu *edit = [[[NSMenu alloc] initWithTitle:@"Edit"] autorelease];
+        [[main2 itemWithTitle:@"Edit"] setSubmenu:edit];
+        [edit addItemWithTitle:@"Copy" action:NULL keyEquivalent:@"c"];
+        PortholeMenuNode *help = mk(20, @"submenu", @"Help"); help.slot = @"help";
+        PortholeMenuNode *about = mk(21, @"item", @"About Signal"); about.slot = @"about";
+        PortholeMenuNode *guide = mk(22, @"item", @"User Guide");
+        [help.children addObjectsFromArray:@[guide, about]];
+        PortholeMenuNode *remoteEdit = mk(23, @"submenu", @"Bearbeiten"); remoteEdit.slot = @"edit";
+        [remoteEdit.children addObject:mk(24, @"item", @"Paste and Match Style")];
+        [c2 producer:remoteP didSnapshot:@[remoteEdit,help]];
+        assert([main2 itemAtIndex:main2.numberOfItems-1].submenu == [NSApp helpMenu]);
+        assert([main2 indexOfItemWithTitle:@"Bearbeiten"] < 0 && edit.numberOfItems == 3);
+        NSMenuItem *realAbout = [[[c2 itemForNodeId:21] retain] autorelease];
+        assert([app itemAtIndex:0] == realAbout);
+        [realAbout.target performSelector:realAbout.action withObject:realAbout];
+        assert(remoteP.lastInvoked == 21);
+        [c2 producerDidEnd:remoteP];
+        assert([app itemAtIndex:0] == fallback && edit.numberOfItems == 1);
+        [c2 producer:remoteP didSnapshot:@[remoteEdit,help]];
+        remoteP.lastInvoked = 0;
+        [realAbout.target performSelector:realAbout.action withObject:realAbout];
+        assert(remoteP.lastInvoked == 0);
+        [c2 producerDidEnd:remoteP];
+
         printf("test_menu_controller: OK\n");
     }
     return 0;
