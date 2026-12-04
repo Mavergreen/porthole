@@ -92,5 +92,8 @@ until the installed app is explicitly selected for testing.
   Signal and preserve its entire profile before an upgrade trial.
 - Thunderbird 140.16 ESR exported its menu bar and populated the File submenu
   over AT-SPI in an offline profile. After a snapshot refresh, the existing
-  View menu ID still opened View. Moving between windows and relaying live
-  enabled and checked states to AppKit still need a trial.
+  View menu ID still opened View. Switching between the main and compose
+  windows published the active window's menu. The producer relayed changes
+  to Return Receipt and Undo, and replay of those messages through the
+  Mavericks AppKit controller updated both native menu items in place.
+  The test profile retained Thunderbird's in-window menu.

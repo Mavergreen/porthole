@@ -162,11 +162,19 @@ class AtspiView:
         try:
             return self._acc.getState().contains(self._p.STATE_SENSITIVE)
         except Exception:
-            return True
+            return False
+
+    def can_invoke(self):
+        try:
+            self._acc.clear_cache_single()
+        except Exception:
+            return False
+        return self.sensitive
 
     @property
     def checked(self):
         try:
+            self._acc.clear_cache_single()
             return self._acc.getState().contains(self._p.STATE_CHECKED)
         except Exception:
             return False
@@ -200,39 +208,58 @@ class AtspiView:
             act = self._acc.queryAction()
             for i in range(act.nActions):
                 if (act.getName(i) or "").lower() in ("click", "press", ""):
-                    act.doAction(i)
-                    return True
+                    return bool(act.doAction(i))
             if act.nActions:
-                act.doAction(0)
-                return True
+                return bool(act.doAction(0))
         except Exception:
             pass
         return False
 
 
-def find_menu_bar(pyatspi):
-    """Walk the AT-SPI desktop for the first ROLE_MENU_BAR; return its accessible,
-    or None if none found."""
+def find_menu_bar(pyatspi, allow_inactive=True):
+    """Return the chosen menu bar and whether AT-SPI reported an active window."""
     desk = pyatspi.Registry.getDesktop(0)
-    def find(acc, depth=0):
-        try:
-            if acc.getRoleName() == "menu bar":
-                return acc
-            if depth > 12:
-                return None
-            for i in range(acc.childCount):
-                r = find(acc.getChildAtIndex(i), depth + 1)
-                if r is not None:
-                    return r
-        except Exception:
-            pass
+    def find(root):
+        level = [root]
+        for _ in range(13):
+            children = []
+            for acc in level:
+                try:
+                    if acc.getRoleName() == "menu bar":
+                        return acc
+                    children.extend(acc.getChildAtIndex(i) for i in range(acc.childCount))
+                except Exception:
+                    continue
+            level = children
+            if not level:
+                break
         return None
-    for i in range(desk.childCount):
-        app = desk.getChildAtIndex(i)
-        bar = find(app) if app is not None else None
-        if bar is not None:
-            return bar
-    return None
+    applications = [desk.getChildAtIndex(i) for i in range(desk.childCount)]
+    for app in applications:
+        if app is None:
+            continue
+        try:
+            app.clear_cache_single()
+            count = app.childCount
+        except Exception:
+            continue
+        for i in range(count):
+            try:
+                window = app.getChildAtIndex(i)
+                if window is None:
+                    continue
+                # Gecko can send activation before AT-SPI updates its cached states.
+                window.clear_cache_single()
+                if window.getState().contains(pyatspi.STATE_ACTIVE):
+                    return find(window), True
+            except Exception:
+                continue
+    if allow_inactive:
+        for app in applications:
+            bar = find(app) if app is not None else None
+            if bar is not None:
+                return bar, False
+    return None, False
 
 
 class MenuServer:
@@ -243,6 +270,8 @@ class MenuServer:
         self._glib = GLib
         self._client = None
         self._idg = None
+        self._bar_key = None
+        self._saw_active_window = False
         self._srv = None
         self._buf = b""
 
@@ -261,6 +290,8 @@ class MenuServer:
         self._p.Registry.registerEventListener(self._on_state, "object:state-changed:sensitive")
         self._p.Registry.registerEventListener(self._on_state, "object:state-changed:checked")
         self._p.Registry.registerEventListener(self._on_children, "object:children-changed")
+        self._p.Registry.registerEventListener(self._on_window, "window:activate",
+                                               "window:deactivate", "window:destroy")
 
     def _on_accept(self, *_):
         conn, _addr = self._srv.accept()
@@ -294,15 +325,21 @@ class MenuServer:
     def _push_menu(self, bar):
         if self._idg is None:
             self._idg = IdGen()
-        tops = AtspiView(bar, self._p).children
-        self._send({"t": "menu", "root": self._idg.snapshot(tops)})
+        view = AtspiView(bar, self._p) if bar is not None else None
+        self._bar_key = view.key if view is not None else None
+        self._send({"t": "menu", "root": self._idg.snapshot(view.children if view else ())})
+
+    def _find_bar(self):
+        bar, active = find_menu_bar(self._p, allow_inactive=not self._saw_active_window)
+        self._saw_active_window = self._saw_active_window or active
+        return bar
 
     def _snapshot(self, attempt=0):
         # Initial snapshot on hello. The app may still be starting, so POLL for the
         # menu bar (up to ~30s) rather than giving up: only bye if it never appears.
         if self._client is None:
             return False
-        bar = find_menu_bar(self._p)
+        bar = self._find_bar()
         if bar is not None:
             self._push_menu(bar)
             return False
@@ -312,6 +349,18 @@ class MenuServer:
         self._send({"t": "bye"})
         return False
 
+    def _on_window(self, _event):
+        if self._client is not None:
+            self._glib.idle_add(self._refresh_window)
+
+    def _refresh_window(self):
+        if self._client is not None:
+            bar = self._find_bar()
+            key = AtspiView(bar, self._p).key if bar is not None else None
+            if key != self._bar_key:
+                self._push_menu(bar)
+        return False
+
     def _refresh(self):
         # Menu structure changed (dynamic items). Re-send IF we can find the bar;
         # if it's transiently gone (app churn), KEEP the current menu -- never bye
@@ -319,7 +368,7 @@ class MenuServer:
         self._pending_refresh = False
         if self._client is None:
             return False
-        bar = find_menu_bar(self._p)
+        bar = self._find_bar()
         if bar is not None:
             self._push_menu(bar)
         return False
@@ -350,12 +399,27 @@ class MenuServer:
         t = msg.get("t")
         if t == "hello":
             self._snapshot()
-        elif t == "open" and self._idg is not None:
-            self._open(msg.get("id"))
-        elif t == "invoke" and self._idg is not None:
-            v = self._idg.view_for_id(msg.get("id"))
-            if v is not None:
-                v.do_click()
+        elif t in ("open", "invoke") and self._idg is not None:
+            self._refresh_window()
+            nid = msg.get("id")
+            v = self._idg.view_for_id(nid)
+            if v is not None and v.can_invoke():
+                if t == "open":
+                    self._open(nid)
+                    return
+                self._invoke(nid, v)
+
+    def _invoke(self, nid, view):
+        if view.do_click() and view.role in ("check menu item", "radio menu item"):
+            # Gecko can change a menu item after closing its popup without a checked event.
+            self._glib.timeout_add(250, lambda: self._read_checked(nid))
+
+    def _read_checked(self, nid):
+        self._refresh_window()
+        view = self._idg.view_for_id(nid)
+        if view is not None:
+            self._send({"t": "delta", "changes": [delta_for(nid, checked=view.checked)]})
+        return False
 
     def _open(self, nid):
         # Lazy submenu: open the menu so the app populates its items, then walk

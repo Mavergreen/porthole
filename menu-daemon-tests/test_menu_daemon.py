@@ -17,6 +17,9 @@ class FakeView:
         self.sensitive, self.checked = sensitive, checked
         self.keybinding, self.children = keybinding, list(children or [])
 
+    def can_invoke(self):
+        return self.sensitive
+
 
 def test_parse_keybinding_primary_letter():
     assert md.parse_keybinding("mnemonic;<Alt>f;<Primary>n") == {"key": "n", "mods": ["cmd"]}
@@ -68,6 +71,86 @@ def test_atspi_identity_survives_a_move_and_distinguishes_applications():
     other_app = md.AtspiView(accessible(":1.21", 3), None)
     assert first.key == moved.key
     assert first.key != other_app.key
+
+
+def test_menu_bar_follows_the_active_window():
+    def accessible(role, children=(), active=False):
+        node = SimpleNamespace(getRoleName=lambda: role, childCount=len(children),
+                               getChildAtIndex=children.__getitem__, cached_active=False)
+        node.clear_cache_single = lambda: setattr(node, "cached_active", active)
+        node.getState = lambda: SimpleNamespace(contains=lambda _: node.cached_active)
+        return node
+
+    main_bar = accessible("menu bar")
+    compose_bar = accessible("menu bar")
+    main = accessible("frame", (main_bar,))
+    compose = accessible("frame", (compose_bar,), active=True)
+    desktop = accessible("desktop", (accessible("application", (main, compose)),))
+    api = SimpleNamespace(STATE_ACTIVE=1, Registry=SimpleNamespace(getDesktop=lambda _: desktop))
+
+    assert md.find_menu_bar(api) == (compose_bar, True)
+    compose.getState = lambda: SimpleNamespace(contains=lambda _: False)
+    compose.clear_cache_single = lambda: None
+    assert md.find_menu_bar(api, allow_inactive=False) == (None, False)
+    assert md.find_menu_bar(api) == (main_bar, False)
+
+
+def test_disabled_menu_action_is_rejected_by_the_producer():
+    menu = md.MenuServer(None, None, None)
+    menu._idg = md.IdGen()
+    view = FakeView("undo", "menu item", "Undo", sensitive=False)
+    view.do_click = Mock()
+    nid = menu._idg.id_for(view)
+
+    menu._handle(md.encode_line({"t": "invoke", "id": nid}))
+    view.do_click.assert_not_called()
+
+
+def test_command_checks_fresh_sensitivity_and_rejects_an_unreadable_accessible():
+    acc = SimpleNamespace(app=None, path=None, clear_cache_single=Mock())
+    acc.getState = Mock(return_value=SimpleNamespace(contains=lambda _: False))
+    view = md.AtspiView(acc, SimpleNamespace(STATE_SENSITIVE=1))
+    assert not view.can_invoke()
+    acc.clear_cache_single.assert_called_once()
+
+    acc.getState.side_effect = RuntimeError
+    assert not view.can_invoke()
+
+
+def test_checkbox_action_reports_the_new_state_even_without_an_atspi_event():
+    loop = Mock()
+    menu = md.MenuServer(None, None, loop)
+    menu._idg = md.IdGen()
+    menu._send = Mock()
+    view = FakeView("receipt", "check menu item", "Return Receipt", checked=False)
+    view.do_click = Mock(side_effect=lambda: (setattr(view, "checked", True) or True))
+    nid = menu._idg.id_for(view)
+
+    menu._handle(md.encode_line({"t": "invoke", "id": nid}))
+    view.do_click.assert_called_once()
+    _, readback = loop.timeout_add.call_args.args
+    readback()
+
+    menu._send.assert_called_once_with({"t": "delta", "changes": [{"id": nid, "checked": True}]})
+
+
+def test_action_for_old_window_is_rejected_before_focus_notification():
+    menu = md.MenuServer(None, None, None)
+    menu._client = object()
+    menu._send = Mock()
+    old = FakeView("old", "menu item", "Close")
+    old.do_click = Mock()
+    main = FakeView("main", "menu bar", children=[old])
+    compose = FakeView("compose", "menu bar")
+
+    with patch.object(md, "AtspiView", side_effect=lambda view, _: view):
+        menu._push_menu(main)
+        nid = menu._send.call_args.args[0]["root"][0]["id"]
+        with patch.object(md, "find_menu_bar", return_value=(compose, True)):
+            menu._handle(md.encode_line({"t": "invoke", "id": nid}))
+
+    old.do_click.assert_not_called()
+    assert menu._send.call_args.args[0]["root"] == []
 
 
 def test_snapshot_and_delta_and_encode():
