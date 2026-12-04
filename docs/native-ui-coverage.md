@@ -86,7 +86,10 @@ until the installed app is explicitly selected for testing.
   A renderer IPC fixture using the packaged Signal timer bridge returned the
   same four-week selection over the generic form protocol and over the legacy
   chooser protocol. Notification Center actions and messaging require a
-  linked-profile trial.
+  linked-profile trial. Signal Desktop 8.37.0 upgraded the test database from
+  schema 1870 to 1890, and 8.36.0 rejected the upgraded profile. Signal
+  8.36.0 started successfully with the preserved pre-upgrade copy. Quit
+  Signal and preserve its entire profile before an upgrade trial.
 - Thunderbird 140.16 ESR exported its menu bar and populated the File submenu
   over AT-SPI in an offline profile. After a snapshot refresh, the existing
   View menu ID still opened View. Moving between windows and relaying live
