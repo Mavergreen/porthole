@@ -16,6 +16,7 @@ class FakeView:
         self.key, self.role, self.name = key, role, name
         self.sensitive, self.checked = sensitive, checked
         self.keybinding, self.children = keybinding, list(children or [])
+        self.dom_id = None
 
     def can_invoke(self):
         return self.sensitive
@@ -163,6 +164,29 @@ def test_snapshot_and_delta_and_encode():
     aid = idg.id_for(a)
     d = md.delta_for(aid, enabled=False)
     assert d == {"id": aid, "enabled": False}
+
+
+def test_thunderbird_edit_replaces_native_edit_by_identity_not_translation():
+    undo = FakeView("undo", "menu item", "Undo", keybinding=";;<Ctrl>z")
+    edit = FakeView("edit", "menu", "Bearbeiten", children=[undo])
+    edit.dom_id = "menu_Edit"
+    other = FakeView("other", "menu", "Edit")
+    bar = FakeView("bar", "menu bar", children=[edit, other])
+    bar.dom_id = "mail-menubar"
+    menu = md.MenuServer(None, None, None)
+    menu._send = Mock()
+
+    with patch.object(md, "AtspiView", side_effect=lambda view, _: view):
+        menu._push_menu(bar)
+        root = menu._send.call_args.args[0]["root"]
+        assert root[0]["slot"] == "replace-edit"
+        assert root[0]["children"][0]["accel"] == {"key": "z", "mods": ["cmd"]}
+        assert "slot" not in root[1]
+        bar.dom_id = "unrelated-menubar"
+        menu._push_menu(bar)
+        node = menu._send.call_args.args[0]["root"][0]
+        assert "slot" not in node
+        assert node["children"][0]["accel"] == {"key": "z", "mods": ["ctrl"]}
 
 
 def test_build_node_empty_menu_is_lazy_submenu():

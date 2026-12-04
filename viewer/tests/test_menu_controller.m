@@ -8,11 +8,13 @@
 @property(assign, nonatomic) id<PortholeMenuProducerDelegate> delegate;
 @property(retain) NSArray *snapshot;
 @property(assign) NSInteger lastInvoked;
+@property(assign) NSInteger lastOpened;
+@property(assign) NSUInteger invocationCount;
 @end
 @implementation FakeProducer
 - (void)start { [_delegate producer:self didSnapshot:_snapshot]; }
-- (void)openNode:(NSInteger)n {}
-- (void)invokeNode:(NSInteger)n { _lastInvoked = n; }
+- (void)openNode:(NSInteger)n { _lastOpened = n; }
+- (void)invokeNode:(NSInteger)n { _lastInvoked = n; _invocationCount++; }
 - (void)stop {}
 - (void)dealloc { [_snapshot release]; [super dealloc]; }
 @end
@@ -149,6 +151,34 @@ int main(void) {
         [realAbout.target performSelector:realAbout.action withObject:realAbout];
         assert(remoteP.lastInvoked == 0);
         [c2 producerDidEnd:remoteP];
+
+        NSMenuItem *nativeEdit = [main2 itemWithTitle:@"Edit"];
+        PortholeMenuNode *liveEdit = mk(30, @"submenu", @"Bearbeiten");
+        liveEdit.slot = @"replace-edit";
+        liveEdit.lazy = YES;
+        [c2 producer:remoteP didSnapshot:@[liveEdit]];
+        assert([c2 itemForNodeId:30] == nativeEdit);
+        assert(nativeEdit.submenu != edit && [main2 indexOfItemWithTitle:@"Bearbeiten"] < 0);
+        [c2 menuNeedsUpdate:nativeEdit.submenu];
+        assert(remoteP.lastOpened == 30);
+        PortholeMenuNode *undo = mk(31, @"item", @"Undo");
+        undo.enabled = NO;
+        undo.accelKey = @"z";
+        undo.accelMods = NSCommandKeyMask;
+        [c2 producer:remoteP didPopulate:30 children:@[undo]];
+        NSMenuItem *undoItem = [c2 itemForNodeId:31];
+        assert(undoItem.menu == nativeEdit.submenu && ![undoItem isEnabled]);
+        NSEvent *cmdZ = [NSEvent keyEventWithType:NSKeyDown location:NSZeroPoint
+            modifierFlags:NSCommandKeyMask timestamp:0 windowNumber:0 context:nil
+            characters:@"z" charactersIgnoringModifiers:@"z" isARepeat:NO keyCode:6];
+        NSUInteger before = remoteP.invocationCount;
+        [nativeEdit.submenu performKeyEquivalent:cmdZ];
+        assert(remoteP.invocationCount == before);
+        [c2 producer:remoteP didDelta:@[@{@"id": @31, @"enabled": @YES}]];
+        assert([nativeEdit.submenu performKeyEquivalent:cmdZ]);
+        assert(remoteP.lastInvoked == 31 && remoteP.invocationCount == before + 1);
+        [c2 producerDidEnd:remoteP];
+        assert(nativeEdit.submenu == edit && edit.numberOfItems == 1);
 
         printf("test_menu_controller: OK\n");
     }

@@ -10,6 +10,8 @@
     NSArray *_lastStaticSnapshot;  // to restore on revert
     NSMutableArray *_placedItems;  // items merged into existing Mac menus
     NSMenuItem *_originalAbout;   // retained while remote About owns its position
+    NSMenuItem *_replacedEditHolder;
+    NSMenu *_originalEdit;
     NSMutableArray *_appHolders;    // NSMenuItem* top-level menus we inserted
     NSMapTable *_itemById;          // nodeId -> NSMenuItem (strong values; flushed by removeAllObjects in rebuildTopLevel before the menu tears items down)
     NSMapTable *_nodeById;          // nodeId -> PortholeMenuNode (for lazy/open)
@@ -91,6 +93,12 @@
         [application insertItem:_originalAbout atIndex:0];
         [_originalAbout release]; _originalAbout = nil;
     }
+    if (_replacedEditHolder) {
+        [_replacedEditHolder setSubmenu:_originalEdit];
+        [_originalEdit release];
+        _originalEdit = nil;
+        _replacedEditHolder = nil;
+    }
     for (NSMenuItem *h in _appHolders) {
         if ([NSApp helpMenu] == h.submenu) [NSApp setHelpMenu:nil];
         [_mainMenu removeItem:h];
@@ -116,8 +124,13 @@
             }
             continue;
         }
-        NSMenuItem *holder = [[[NSMenuItem alloc] initWithTitle:(top.label ?: @"")
+        BOOL replaceEdit = [top.slot isEqual:@"replace-edit"] && edit && !_replacedEditHolder;
+        NSMenuItem *holder = replaceEdit ? edit : [[[NSMenuItem alloc] initWithTitle:(top.label ?: @"")
             action:NULL keyEquivalent:@""] autorelease];   // a submenu holder isn't itself invoked
+        if (replaceEdit) {
+            _replacedEditHolder = edit;
+            _originalEdit = [edit.submenu retain];
+        }
         NSMenu *sub = [self appMenuTitled:top.label];
         [holder setSubmenu:sub];
         [_nodeIdByMenu setObject:@(top.nodeId) forKey:sub];
@@ -141,6 +154,7 @@
         }
         while ([sub numberOfItems] && [[sub itemAtIndex:sub.numberOfItems-1] isSeparatorItem])
             [sub removeItemAtIndex:sub.numberOfItems-1];
+        if (replaceEdit) continue;
         if ([top.slot isEqual:@"help"]) {
             [_mainMenu addItem:holder];
             [NSApp setHelpMenu:sub];
@@ -226,6 +240,7 @@
 - (void)dealloc {
     [_lastStaticSnapshot release];
     [_placedItems release]; [_originalAbout release];
+    [_originalEdit release];
     [_appHolders release]; [_itemById release]; [_nodeById release]; [_nodeIdByMenu release];
     [super dealloc];
 }

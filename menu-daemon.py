@@ -123,6 +123,16 @@ def delta_for(nid, enabled=None, checked=None, label=None):
     return d
 
 
+def use_mac_edit_shortcuts(children):
+    for child in children:
+        accel = child.get("accel")
+        if not accel or accel["key"] not in ("a", "c", "v", "x", "z"):
+            continue
+        mods = accel["mods"]
+        if "ctrl" in mods and set(mods) <= {"ctrl", "shift"}:
+            accel["mods"] = ["cmd" if mod == "ctrl" else mod for mod in mods]
+
+
 def encode_line(obj):
     """JSON object -> newline-terminated UTF-8 bytes (the wire frame)."""
     return (json.dumps(obj) + "\n").encode("utf-8")
@@ -156,6 +166,14 @@ class AtspiView:
             return self._acc.name or ""
         except Exception:
             return ""
+
+    @property
+    def dom_id(self):
+        try:
+            return next((entry[3:] for entry in self._acc.getAttributes()
+                         if entry.startswith("id:")), None)
+        except Exception:
+            return None
 
     @property
     def sensitive(self):
@@ -271,6 +289,7 @@ class MenuServer:
         self._client = None
         self._idg = None
         self._bar_key = None
+        self._native_edit_id = None
         self._saw_active_window = False
         self._srv = None
         self._buf = b""
@@ -327,7 +346,17 @@ class MenuServer:
             self._idg = IdGen()
         view = AtspiView(bar, self._p) if bar is not None else None
         self._bar_key = view.key if view is not None else None
-        self._send({"t": "menu", "root": self._idg.snapshot(view.children if view else ())})
+        tops = view.children if view is not None else ()
+        root = self._idg.snapshot(tops)
+        self._native_edit_id = None
+        if view is not None and view.dom_id == "mail-menubar":
+            # Thunderbird uses the same XUL menu IDs in main and compose windows.
+            for top, node in zip(tops, root):
+                if top.role == "menu" and top.dom_id == "menu_Edit":
+                    node["slot"] = "replace-edit"
+                    self._native_edit_id = node["id"]
+                    use_mac_edit_shortcuts(node.get("children", ()))
+        self._send({"t": "menu", "root": root})
 
     def _find_bar(self):
         bar, active = find_menu_bar(self._p, allow_inactive=not self._saw_active_window)
@@ -439,6 +468,8 @@ class MenuServer:
                                  % (c.role, c.name, len(c.children)))
             sys.stderr.flush()
         children = [build_node(c, self._idg) for c in kids]
+        if nid == self._native_edit_id:
+            use_mac_edit_shortcuts(children)
         self._send({"t": "subtree", "id": nid, "children": children})
 
     def _id_of_source(self, source):
