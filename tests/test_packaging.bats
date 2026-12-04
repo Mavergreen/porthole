@@ -93,9 +93,9 @@ teardown() { [ -n "$WORK" ] && rm -rf "$WORK"; }
 }
 
 # Each materialized app carries its own copy of the engine, so a Porthole upgrade that left them
-# alone would leave every app running the old one. The pkg's postinstall re-materializes every
-# installed preset against the engine it just installed.
-@test "postinstall re-materializes every installed preset with the new engine" {
+# alone would leave every app running the old one. The pkg's postinstall updates a
+# preset once its new Linux base is available.
+@test "postinstall keeps the old preset until the new Linux base is available" {
   command -v pkgutil >/dev/null 2>&1 || skip "pkgutil not available"
   sh "$ENGINE/packaging/macos/build_pkg.sh" 9.9.9 "$WORK/out.pkg" "$FAKEAPP" >/dev/null
   d="$WORK/expand"; pkgutil --expand "$WORK/out.pkg" "$d"
@@ -107,7 +107,19 @@ teardown() { [ -n "$WORK" ] && rm -rf "$WORK"; }
   mkdir -p "$T/Applications/Linux Thunderbird.app/Contents/MacOS"
   printf 'stale\n' > "$T/Applications/Linux Thunderbird.app/Contents/MacOS/Porthole"
 
-  run sh "$d/porthole-component.pkg/Scripts/postinstall" "$WORK/out.pkg" "$T" "$T" "$T"
+  mkdir -p "$WORK/bin"
+  cat > "$WORK/bin/docker" <<'EOF'
+#!/bin/sh
+[ "${TEST_BASE_AVAILABLE:-}" = 1 ] && [ "$*" = 'image inspect ghcr.io/mavergreen/porthole-base:9.9.9' ]
+EOF
+  chmod +x "$WORK/bin/docker"
+  export PATH="$WORK/bin:$PATH"
+
+  run env TEST_BASE_AVAILABLE=0 sh "$d/porthole-component.pkg/Scripts/postinstall" "$WORK/out.pkg" "$T" "$T" "$T"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qx 'stale' "$T/Applications/Linux Thunderbird.app/Contents/MacOS/Porthole"
+
+  run env TEST_BASE_AVAILABLE=1 sh "$d/porthole-component.pkg/Scripts/postinstall" "$WORK/out.pkg" "$T" "$T" "$T"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   cmp -s "$FAKEAPP/Contents/MacOS/Porthole" "$T/Applications/Linux Thunderbird.app/Contents/MacOS/Porthole"
   [ -f "$T/Applications/Linux Thunderbird.app/Contents/Resources/thunderbird.container" ]
