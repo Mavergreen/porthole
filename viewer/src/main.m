@@ -48,7 +48,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 // NSPasteboard. It knows nothing about Xpra beyond asking for that backend.
 @interface PortholeAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate, PortholeMenuStaticInvoker,
                                            PortholeLaunchSessionDelegate, PortholeLaunchFeedbackSink, PortholeNotificationsDelegate, PortholeBadgeMonitorDelegate, PortholeReplyRecoveryDelegate, PortholeNotificationNavigationDelegate, PortholeFileDialogsDelegate>
-- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title;
+- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent;
 - (void)windowWid:(long)wid retitled:(NSString *)title;
 - (void)windowWid:(long)wid resizedTo:(NSSize)size;
 - (void)raiseWindowWid:(long)wid;
@@ -91,6 +91,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     PortholeBadgeMonitor *_badgeMonitor;
     NSNumber *_badgeCount;
     NSMutableDictionary *_windows;
+    NSMutableSet *_hiddenMenuPopups;
     NSMutableDictionary *_trays;   // wid -> NSStatusItem (forwarded system-tray icons)
     NSMutableDictionary *_trayArt; // wid -> its last frame, to redraw when the menu bar's appearance changes
     PortholeMenubarArt *_menubarArt; // the app's own Mac pictures for its tray art, if it has them
@@ -134,10 +135,10 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
 }
 
 // ---- session event callbacks (backend -> shell), bridged from C ----
-static void cb_new_window(void *ctx, long wid, int x, int y, int w, int h, int overrideRedirect, const char *title) {
+static void cb_new_window(void *ctx, long wid, int x, int y, int w, int h, int overrideRedirect, const char *title, long menuPopupParent) {
     NSString *t = title ? [NSString stringWithUTF8String:title] : nil;
     [(PortholeAppDelegate *)ctx newWindowWid:wid frame:NSMakeRect(x, y, w, h)
-                     overrideRedirect:overrideRedirect ? YES : NO title:t];
+                     overrideRedirect:overrideRedirect ? YES : NO title:t menuPopupParent:menuPopupParent];
 }
 static void cb_draw(void *ctx, long wid, int x, int y, int w, int h,
                     const char *encoding, const void *pixels, size_t len, int rowstride) {
@@ -531,7 +532,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)titlesChanged {
     [_staticMenu setAppLocked:!PortholeLockItemEnabled([_titles allValues])];
 }
-- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title {
+- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent {
+    NSWindow *owner = parent ? [_windows[@(parent)] nativeWindow] : nil;
+    NSWindow *soleWindow = _windows.count == 1 ? [_windows[@(_mainWid)] nativeWindow] : nil;
+    if ([_menuController hidesBackingPopupForWindow:owner fallbackOwner:soleWindow] ||
+        [_hiddenMenuPopups containsObject:@(parent)]) {
+        if (!_hiddenMenuPopups) _hiddenMenuPopups = [[NSMutableSet alloc] init];
+        [_hiddenMenuPopups addObject:@(wid)];
+        return;
+    }
     PortholeNewWindowAction action = PortholeNewWindowFor(overrideRedirect, _appShownSomething, [NSApp isActive],
                                                           _launchedAtLogin, _trayPopupPending);
     if (!overrideRedirect) [self appIsUp];
@@ -713,6 +722,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [_printSetup cancelRequest:token];
 }
 - (void)lostWid:(long)wid {
+    if ([_hiddenMenuPopups containsObject:@(wid)]) {
+        [_hiddenMenuPopups removeObject:@(wid)];
+        return;
+    }
     PortholeWindow *owner = _windows[@(wid)];
     if (owner.nativeWindow) {
         [_nativeUI cancelForParent:owner.nativeWindow];
@@ -1540,6 +1553,7 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     [_pbTimer invalidate];
     rds_destroy(_session);
     [_windows release];
+    [_hiddenMenuPopups release];
     [_titles release];
     _remoteMenu.delegate = nil; [_remoteMenu stop];
     [_menuController release];

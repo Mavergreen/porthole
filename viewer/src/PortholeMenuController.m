@@ -15,6 +15,9 @@
     NSMutableArray *_appHolders;    // NSMenuItem* top-level menus we inserted
     NSMapTable *_itemById;          // nodeId -> NSMenuItem (strong values; flushed by removeAllObjects in rebuildTopLevel before the menu tears items down)
     NSMapTable *_nodeById;          // nodeId -> PortholeMenuNode (for lazy/open)
+    NSMenu *_backingPopupMenu;
+    NSWindow *_backingPopupOwner;
+    NSArray *_pendingSnapshot;
     NSMapTable *_nodeIdByMenu;      // NSMenu -> nodeId(NSNumber)
 }
 
@@ -32,6 +35,7 @@
 }
 
 - (void)useProducer:(id<PortholeMenuProducer>)p {
+    [self finishBackingPopup];
     _active = p;
     p.delegate = self;
     [p start];
@@ -81,6 +85,7 @@
         [_nodeIdByMenu setObject:@(n.nodeId) forKey:sub];
         [it setAction:NULL];   // a submenu holder isn't itself invoked
         for (PortholeMenuNode *c in n.children) [self buildItem:c intoMenu:sub];
+        [self addTrackingPlaceholder:sub];
     }
     return it;
 }
@@ -154,6 +159,7 @@
         }
         while ([sub numberOfItems] && [[sub itemAtIndex:sub.numberOfItems-1] isSeparatorItem])
             [sub removeItemAtIndex:sub.numberOfItems-1];
+        [self addTrackingPlaceholder:sub];
         if (replaceEdit) continue;
         if ([top.slot isEqual:@"help"]) {
             [_mainMenu addItem:holder];
@@ -183,7 +189,10 @@
     // A remote snapshot always wins and becomes active (the "upgrade").
     if (p == _remote) _active = _remote;
     else if (p != _active) return;   // stale static snapshot while remote is active
-    [self rebuildTopLevel:topLevelNodes];
+    if (_backingPopupMenu) {
+        [_pendingSnapshot release];
+        _pendingSnapshot = [topLevelNodes copy];
+    } else [self rebuildTopLevel:topLevelNodes];
 }
 - (void)producer:(id<PortholeMenuProducer>)p didDelta:(NSArray *)changes {
     if (p != _active) return;
@@ -208,7 +217,64 @@
             [it setState:([ch[@"checked"] boolValue] ? NSOnState : NSOffState)];
     }
 }
+- (NSMenu *)backingPopupRootForMenu:(NSMenu *)menu {
+    for (NSMenu *candidate = menu; candidate && candidate != _mainMenu; candidate = [candidate supermenu]) {
+        NSNumber *nodeId = [_nodeIdByMenu objectForKey:candidate];
+        if (nodeId && [[_nodeById objectForKey:nodeId] backingPopup]) return candidate;
+    }
+    return nil;
+}
+
+- (void)addTrackingPlaceholder:(NSMenu *)menu {
+    if (!menu.numberOfItems && [self backingPopupRootForMenu:menu]) {
+        NSMenuItem *loading = [menu addItemWithTitle:NSLocalizedString(@"Loading…", nil)
+                                              action:NULL keyEquivalent:@""];
+        [loading setEnabled:NO];
+    }
+}
+
+- (BOOL)hidesBackingPopupForWindow:(NSWindow *)window fallbackOwner:(NSWindow *)fallbackOwner {
+    return _backingPopupMenu && window && window == (_backingPopupOwner ?: fallbackOwner);
+}
+
+- (void)menuWillOpen:(NSMenu *)menu {
+    NSMenu *root = [self backingPopupRootForMenu:menu];
+    if (!root || ![_active respondsToSelector:@selector(openNode:backingPopupRoot:)]) return;
+    NSNumber *nodeId = [_nodeIdByMenu objectForKey:menu];
+    if (!nodeId) return;
+    if (_backingPopupMenu != root) {
+        [_backingPopupMenu release];
+        _backingPopupMenu = [root retain];
+        [_backingPopupOwner release];
+        _backingPopupOwner = [([NSApp keyWindow] ?: [NSApp mainWindow]) retain];
+    }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(finishBackingPopup) object:nil];
+    [_active openNode:nodeId.integerValue backingPopupRoot:[[_nodeIdByMenu objectForKey:root] integerValue]];
+}
+
+- (void)menuDidClose:(NSMenu *)menu {
+    if (menu == _backingPopupMenu)
+        // AppKit delivers a selected menu item's action after menuDidClose.
+        [self performSelector:@selector(finishBackingPopup) withObject:nil afterDelay:0];
+}
+
+- (void)finishBackingPopup {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:_cmd object:nil];
+    if (!_backingPopupMenu) return;
+    if ([_active respondsToSelector:@selector(closeBackingPopup)]) [_active closeBackingPopup];
+    [_backingPopupMenu release];
+    _backingPopupMenu = nil;
+    [_backingPopupOwner release];
+    _backingPopupOwner = nil;
+    if (_pendingSnapshot) {
+        NSArray *snapshot = [_pendingSnapshot autorelease];
+        _pendingSnapshot = nil;
+        [self rebuildTopLevel:snapshot];
+    }
+}
+
 - (void)menuNeedsUpdate:(NSMenu *)menu {
+    if ([self backingPopupRootForMenu:menu]) return;
     NSNumber *nid = [_nodeIdByMenu objectForKey:menu];
     PortholeMenuNode *node = nid ? [_nodeById objectForKey:nid] : nil;
     if (node && node.lazy && menu.numberOfItems == 0 && _active)
@@ -222,11 +288,14 @@
     [sub removeAllItems];
     for (PortholeMenuNode *c in children) [self buildItem:c intoMenu:sub];
     PortholeMenuNode *node = [_nodeById objectForKey:@(nodeId)];
-    node.lazy = NO;   // populated; don't re-request until a fresh snapshot
+    node.lazy = NO;   // populated; legacy producers wait for another snapshot
 }
 - (void)producerDidEnd:(id<PortholeMenuProducer>)p {
     if (p != _remote) return;
     if (_active == _remote) {
+        [_pendingSnapshot release];
+        _pendingSnapshot = nil;
+        [self finishBackingPopup];
         _active = _static;
         if (_lastStaticSnapshot) [self rebuildTopLevel:_lastStaticSnapshot];
         else [self rebuildTopLevel:@[]];
@@ -238,6 +307,8 @@
 - (NSMenuItem *)itemForNodeId:(NSInteger)nodeId { return [_itemById objectForKey:@(nodeId)]; }
 
 - (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [_backingPopupMenu release]; [_backingPopupOwner release]; [_pendingSnapshot release];
     [_lastStaticSnapshot release];
     [_placedItems release]; [_originalAbout release];
     [_originalEdit release];

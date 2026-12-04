@@ -10,11 +10,15 @@
 @property(assign) NSInteger lastInvoked;
 @property(assign) NSInteger lastOpened;
 @property(assign) NSUInteger invocationCount;
+@property(assign) NSInteger popupRoot;
+@property(assign) NSUInteger popupCloseCount;
 @end
 @implementation FakeProducer
 - (void)start { [_delegate producer:self didSnapshot:_snapshot]; }
 - (void)openNode:(NSInteger)n { _lastOpened = n; }
 - (void)invokeNode:(NSInteger)n { _lastInvoked = n; _invocationCount++; }
+- (void)openNode:(NSInteger)n backingPopupRoot:(NSInteger)root { _lastOpened = n; _popupRoot = root; }
+- (void)closeBackingPopup { _popupCloseCount++; }
 - (void)stop {}
 - (void)dealloc { [_snapshot release]; [super dealloc]; }
 @end
@@ -94,6 +98,26 @@ int main(void) {
         assert([[toolsHolder submenu] numberOfItems] == 1);
         assert([c itemForNodeId:11] != nil);
         (void)opened;
+
+        PortholeMenuNode *view = mk(110, @"submenu", @"View");
+        view.backingPopup = YES; view.lazy = YES;
+        fp2.snapshot = @[view];
+        [c useProducer:fp2];
+        NSMenu *viewMenu = [[c itemForNodeId:110] submenu];
+        [c menuNeedsUpdate:viewMenu];
+        assert(fp2.popupRoot == 0);
+        [c menuWillOpen:viewMenu];
+        assert(fp2.lastOpened == 110 && fp2.popupRoot == 110);
+        PortholeMenuNode *toolbars = mk(111, @"submenu", @"Toolbars"); toolbars.lazy = YES;
+        [c producer:fp2 didPopulate:110 children:@[toolbars]];
+        NSMenu *toolbarsMenu = [[c itemForNodeId:111] submenu];
+        [c menuWillOpen:toolbarsMenu];
+        assert(fp2.lastOpened == 111 && fp2.popupRoot == 110);
+        [c menuDidClose:toolbarsMenu];
+        assert(fp2.popupCloseCount == 0);
+        [c menuDidClose:viewMenu];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.04]];
+        assert(fp2.popupCloseCount == 1);
 
         // --- fallback: static shows first; remote upgrades; remote end reverts ---
         NSMenu *main2 = [[[NSMenu alloc] initWithTitle:@""] autorelease];

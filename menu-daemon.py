@@ -198,6 +198,14 @@ class AtspiView:
             return False
 
     @property
+    def expanded(self):
+        try:
+            self._acc.clear_cache_single()
+            return self._acc.getState().contains(self._p.STATE_EXPANDED)
+        except Exception:
+            return False
+
+    @property
     def keybinding(self):
         try:
             act = self._acc.queryAction()
@@ -290,6 +298,9 @@ class MenuServer:
         self._idg = None
         self._bar_key = None
         self._native_edit_id = None
+        self._supports_backing_popups = False
+        self._backing_popup_roots = set()
+        self._backing_popup_root = None
         self._saw_active_window = False
         self._srv = None
         self._buf = b""
@@ -316,10 +327,8 @@ class MenuServer:
         conn, _addr = self._srv.accept()
         conn.setblocking(True)
         if self._client:
-            try:
-                self._client.close()
-            except Exception:
-                pass
+            self._drop_client()
+        self._supports_backing_popups = False
         self._client = conn
         self._buf = b""
         self._glib.io_add_watch(conn.fileno(), self._glib.IO_IN | self._glib.IO_HUP,
@@ -340,6 +349,7 @@ class MenuServer:
         except Exception:
             pass
         self._client = None
+        self._close_backing_popup()
 
     def _push_menu(self, bar):
         if self._idg is None:
@@ -348,11 +358,17 @@ class MenuServer:
         self._bar_key = view.key if view is not None else None
         tops = view.children if view is not None else ()
         root = self._idg.snapshot(tops)
+        self._backing_popup_roots.clear()
         self._native_edit_id = None
         if view is not None and view.dom_id == "mail-menubar":
             # Thunderbird uses the same XUL menu IDs in main and compose windows.
             for top, node in zip(tops, root):
-                if top.role == "menu" and top.dom_id == "menu_Edit":
+                if top.role != "menu":
+                    continue
+                if self._supports_backing_popups:
+                    node["backingPopup"] = True
+                    self._backing_popup_roots.add(node["id"])
+                if top.dom_id == "menu_Edit":
                     node["slot"] = "replace-edit"
                     self._native_edit_id = node["id"]
                     use_mac_edit_shortcuts(node.get("children", ()))
@@ -387,6 +403,7 @@ class MenuServer:
             bar = self._find_bar()
             key = AtspiView(bar, self._p).key if bar is not None else None
             if key != self._bar_key:
+                self._close_backing_popup()
                 self._push_menu(bar)
         return False
 
@@ -395,7 +412,7 @@ class MenuServer:
         # if it's transiently gone (app churn), KEEP the current menu -- never bye
         # on a refresh, or the menu would flicker away during startup storms.
         self._pending_refresh = False
-        if self._client is None:
+        if self._client is None or self._backing_popup_root is not None:
             return False
         bar = self._find_bar()
         if bar is not None:
@@ -403,6 +420,8 @@ class MenuServer:
         return False
 
     def _on_client(self, fd, cond):
+        if self._client is None or fd != self._client.fileno():
+            return False
         if cond & self._glib.IO_HUP:
             self._drop_client()
             return False
@@ -427,14 +446,17 @@ class MenuServer:
             return
         t = msg.get("t")
         if t == "hello":
+            self._supports_backing_popups = msg.get("backingPopups") is True
             self._snapshot()
+        elif t == "close-popup":
+            self._close_backing_popup()
         elif t in ("open", "invoke") and self._idg is not None:
             self._refresh_window()
             nid = msg.get("id")
             v = self._idg.view_for_id(nid)
             if v is not None and v.can_invoke():
                 if t == "open":
-                    self._open(nid)
+                    self._open(nid, msg.get("popupRoot"))
                     return
                 self._invoke(nid, v)
 
@@ -450,7 +472,13 @@ class MenuServer:
             self._send({"t": "delta", "changes": [delta_for(nid, checked=view.checked)]})
         return False
 
-    def _open(self, nid):
+    def _close_backing_popup(self):
+        root, self._backing_popup_root = self._backing_popup_root, None
+        if root is not None and root.expanded and root.can_invoke():
+            # Gecko's top menu toggles the entire popup stack, including submenus.
+            root.do_click()
+
+    def _open(self, nid, root_id=None):
         # Lazy submenu: open the menu so the app populates its items, then walk
         # the now-materialized children and reply with a subtree.
         import os
@@ -458,7 +486,18 @@ class MenuServer:
         v = self._idg.view_for_id(nid)
         if v is None:
             return
-        v.do_click()          # opening a menu is its click/press action
+        if type(root_id) is int and root_id in self._backing_popup_roots:
+            root = self._idg.view_for_id(root_id)
+            if self._backing_popup_root is not None and self._backing_popup_root.key != root.key:
+                self._close_backing_popup()
+            # Adopt a root only when this client actually opened it. A visible
+            # menu opened with the Linux keyboard is owned by that path.
+            if nid == root_id and not root.expanded and v.do_click():
+                self._backing_popup_root = root
+            elif nid != root_id and not v.expanded:
+                v.do_click()
+        else:
+            v.do_click()
         time.sleep(0.35)      # let the app build the popup
         kids = list(v.children)
         if os.environ.get("PORTHOLE_MENU_DEBUG"):

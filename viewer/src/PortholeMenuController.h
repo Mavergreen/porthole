@@ -15,6 +15,7 @@
 // immediately; when the remote sends its first snapshot it "upgrades" to remote;
 // when the remote ends it reverts to static. Either may be nil.
 - (void)useStaticProducer:(id<PortholeMenuProducer>)staticP remoteProducer:(id<PortholeMenuProducer>)remoteP;
+- (BOOL)hidesBackingPopupForWindow:(NSWindow *)window fallbackOwner:(NSWindow *)fallbackOwner;
 // Test seam: the number of top-level app menus currently inserted.
 - (NSUInteger)appMenuCount;
 // Test seam: the NSMenuItem currently bound to a nodeId, or nil.

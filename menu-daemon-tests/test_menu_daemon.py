@@ -226,3 +226,20 @@ def test_refresh_cannot_redirect_a_click_from_the_previous_snapshot():
     view.do_click.assert_called_once()
     menu._handle(md.encode_line({"t": "invoke", "id": current_open_id}))
     open_file.do_click.assert_called_once()
+
+
+def test_close_backing_popup_toggles_only_still_open_root():
+    menu = md.MenuServer("/unused", None, None)
+    root = FakeView("view", "menu", "View")
+    root.expanded = True
+    root.do_click = Mock()
+    menu._backing_popup_root = root
+    menu._handle(md.encode_line({"t": "close-popup"}))
+    root.do_click.assert_called_once_with()
+    menu._handle(md.encode_line({"t": "close-popup"}))
+    root.do_click.assert_called_once_with()
+
+    root.expanded = False
+    menu._backing_popup_root = root
+    menu._handle(md.encode_line({"t": "close-popup"}))
+    root.do_click.assert_called_once_with()

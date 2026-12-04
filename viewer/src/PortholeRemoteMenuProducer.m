@@ -1,3 +1,4 @@
+#import <AppKit/AppKit.h>
 #import "PortholeRemoteMenuProducer.h"
 #import "PortholeMenuModel.h"
 #include <sys/socket.h>
@@ -44,7 +45,7 @@
     if (_fd < 0) { [self performSelectorOnMainThread:@selector(deliverEnd) withObject:nil waitUntilDone:NO]; return; }
     int one = 1;
     setsockopt(_fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-    [self writeJSON:@{@"t": @"hello", @"v": @1}];
+    [self writeJSON:@{@"t": @"hello", @"v": @1, @"backingPopups": @YES}];
     [_reader release];
     _reader = [[NSThread alloc] initWithTarget:self selector:@selector(readLoop) object:nil];
     [_reader start];
@@ -75,7 +76,8 @@
             start = i + 1;
             NSDictionary *msg = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
             if ([msg isKindOfClass:[NSDictionary class]])
-                [self performSelectorOnMainThread:@selector(deliver:) withObject:msg waitUntilDone:NO];
+                [self performSelectorOnMainThread:@selector(deliver:) withObject:msg waitUntilDone:NO
+                    modes:@[NSDefaultRunLoopMode, NSEventTrackingRunLoopMode]];
             bytes = acc.bytes;  // (unchanged, but explicit)
         }
         if (start) [acc replaceBytesInRange:NSMakeRange(0, start) withBytes:NULL length:0];
@@ -120,6 +122,12 @@
 }
 
 - (void)openNode:(NSInteger)nodeId   { [self writeJSON:@{@"t": @"open",   @"id": @(nodeId)}]; }
+- (void)openNode:(NSInteger)nodeId backingPopupRoot:(NSInteger)rootId {
+    [self writeJSON:@{@"t": @"open", @"id": @(nodeId), @"popupRoot": @(rootId)}];
+}
+
+- (void)closeBackingPopup { [self writeJSON:@{@"t": @"close-popup"}]; }
+
 - (void)invokeNode:(NSInteger)nodeId {
     if (_revision) [self writeJSON:@{@"t":@"invoke", @"id":@(nodeId), @"revision":@(_revision)}];
     else [self writeJSON:@{@"t":@"invoke", @"id":@(nodeId)}];

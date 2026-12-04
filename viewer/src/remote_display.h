@@ -30,9 +30,10 @@ typedef struct rds_callbacks {
     /* A new top-level appeared at its server-side (root) position (x,y) with
      * size (w,h). `override_redirect` marks unmanaged surfaces (menus/popovers)
      * that should be borderless and never take focus. `title` is the window's
-     * title (may be NULL/empty; the shell falls back to the app name). */
+     * title (may be NULL/empty; the shell falls back to the app name).
+     * `menu_popup_parent` is the owner of a transient menu popup, or zero. */
     void (*new_window)(void *ctx, long wid, int x, int y, int w, int h,
-                       int override_redirect, const char *title);
+                       int override_redirect, const char *title, long menu_popup_parent);
 
     /* A pixel region for a window. `encoding` is a generic image format name
      * ("jpeg", "png", "rgb24", "rgb32"); (pixels,len) is the payload; rowstride

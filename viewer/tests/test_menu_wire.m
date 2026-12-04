@@ -46,7 +46,7 @@ int main(void) {
         // Client should send hello first.
         char buf[256]; ssize_t n = read(sv[0], buf, sizeof(buf)-1);
         assert(n > 0); buf[n] = 0;
-        assert(strstr(buf, "\"hello\"") != NULL);
+        assert(strstr(buf, "\"hello\"") && strstr(buf, "\"backingPopups\":true"));
 
         // Producer sends a menu snapshot.
         writeLine(sv[0], @"{\"t\":\"menu\",\"revision\":7,\"root\":[{\"id\":1,\"role\":\"submenu\","
@@ -68,6 +68,14 @@ int main(void) {
         [rp invokeNode:2];
         n = read(sv[0], buf, sizeof(buf)-1); assert(n > 0); buf[n] = 0;
         assert(strstr(buf, "\"invoke\"") && strstr(buf, "\"id\":2") && strstr(buf, "\"revision\":7"));
+
+        [rp openNode:2 backingPopupRoot:1];
+        n = read(sv[0], buf, sizeof(buf)-1); assert(n > 0); buf[n] = 0;
+        assert(strstr(buf, "\"open\"") && strstr(buf, "\"popupRoot\":1"));
+
+        [rp closeBackingPopup];
+        n = read(sv[0], buf, sizeof(buf)-1); assert(n > 0); buf[n] = 0;
+        assert(strstr(buf, "\"close-popup\""));
 
         // EOF -> producerDidEnd.
         close(sv[0]);

@@ -395,10 +395,19 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         BOOL isOR = [type isEqualToString:@"new-override-redirect"];
         if (isOR) [_orWids addObject:@(wid)];
         // Window metadata (title etc.) rides at index 6 as a dict.
-        NSString *title = p.count > 6 ? PortholeTitleFromMetadata(p[6]) : nil;
+        id metadata = p.count > 6 ? p[6] : nil;
+        NSString *title = PortholeTitleFromMetadata(metadata);
+        long menuParent = 0;
+        if (isOR && [metadata isKindOfClass:[NSDictionary class]]) {
+            NSArray *types = metadata[@"window-type"];
+            NSNumber *parent = metadata[@"transient-for"];
+            if ([types isKindOfClass:[NSArray class]] && [types containsObject:@"POPUP_MENU"] &&
+                [parent isKindOfClass:[NSNumber class]] && parent.longValue > 0 &&
+                parent.doubleValue == (double)parent.longValue) menuParent = parent.longValue;
+        }
         NSLog(@"[WIN] %@ wid=%ld frame=(%d,%d %dx%d) title=%@", type, wid, x, y, w, h, title);
         if (_cb.new_window) _cb.new_window(_cb.ctx, wid, x, y, w, h, isOR ? 1 : 0,
-                                           title ? [title UTF8String] : NULL);
+                                           title ? [title UTF8String] : NULL, menuParent);
         // Tell the server the window is mapped so it starts sending draws.
         [self sendPacket:@[@"map-window", @(wid), @(x), @(y), @(w), @(h), @{}]];
     }

@@ -14,6 +14,7 @@
 @property(assign, nonatomic) BOOL checked;
 @property(copy,   nonatomic) NSString *accelKey;   // display key char, or nil
 @property(assign, nonatomic) NSUInteger accelMods; // NSEventModifierFlags (display)
+@property(assign, nonatomic) BOOL backingPopup;    // root menu has a remote popup while tracked
 @property(assign, nonatomic) BOOL lazy;            // children load on open
 @property(retain, nonatomic) NSMutableArray *children; // of PortholeMenuNode
 

@@ -16,4 +16,7 @@
 - (void)openNode:(NSInteger)nodeId;
 - (void)invokeNode:(NSInteger)nodeId;
 - (void)stop;
+@optional
+- (void)openNode:(NSInteger)nodeId backingPopupRoot:(NSInteger)rootId;
+- (void)closeBackingPopup;
 @end
