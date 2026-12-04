@@ -25,7 +25,7 @@ ENGINE=$(cd "$(dirname "${PORTHOLE_SELF:-$0}")/.." && pwd)   # engine root: bin/
 usage() {
   cat >&2 <<'EOF'
 usage:
-  porthole materialize <conf-path> [--apps-dir DIR]
+  porthole materialize <conf-path> [--apps-dir DIR] [--keep-existing-if-base-unavailable]
   porthole up [--rebuild] [--image-only] <container-spec>
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
   porthole forget <slug> [--keep-data | --delete-data]
@@ -501,9 +501,11 @@ esac
 CONF_ARG="${1:-}"; [ -n "$CONF_ARG" ] || usage
 shift
 APPS_DIR="/Applications"
+KEEP_EXISTING_IF_BASE_UNAVAILABLE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --apps-dir) APPS_DIR="${2:?--apps-dir needs a dir}"; shift 2 ;;
+    --keep-existing-if-base-unavailable) KEEP_EXISTING_IF_BASE_UNAVAILABLE=1; shift ;;
     *) echo "porthole materialize: unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -532,6 +534,19 @@ trap 'rm -rf "$STAGE"' EXIT
 #    intact: it lives at Contents/Resources/bin/<slug>, so its `_root` resolves to
 #    Contents/Resources and its `$_root/<slug>` recipe path is satisfied.
 BUNDLE="$APPS_DIR/$NAME.app"
+# During an engine install, keep the working launcher if a new recipe would
+# depend on a base the host cannot currently obtain.
+if [ "$KEEP_EXISTING_IF_BASE_UNAVAILABLE" -eq 1 ] && [ -d "$BUNDLE" ]; then
+  _base=$(sed -n 's/^FROM[[:space:]][[:space:]]*\([^[:space:]]*\).*/\1/p' "$STAGE/$SLUG/Dockerfile" | head -1)
+  if [ -n "$_base" ] && ! (
+    PATH="$PATH:/usr/local/mavergreen/bin"
+    bounded 10 docker image inspect "$_base" >/dev/null ||
+      bounded 10 docker manifest inspect "$_base" >/dev/null
+  ); then
+    echo "porthole: kept $NAME because its new Linux base is unavailable ($_base)" >&2
+    exit 0
+  fi
+fi
 rm -rf "$BUNDLE"
 install -d "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources/bin"
 install -m 0755 "$STAGE/bin/$SLUG" "$BUNDLE/Contents/Resources/bin/$SLUG"

@@ -20,6 +20,40 @@ teardown() {
   [ -d "$APPS/Linux Thunderbird.app" ]
 }
 
+@test "installer materialization keeps the old app until the new base is available" {
+  export PORTHOLE_MATERIALIZE_NO_ICON=1 PORTHOLE_LSREGISTER=/usr/bin/true
+  bundle="$APPS/Linux Thunderbird.app"
+  recipe="$bundle/Contents/Resources/thunderbird/Dockerfile"
+  mkdir -p "$APPS/bin"
+  cat > "$APPS/bin/docker" <<'EOF'
+#!/bin/sh
+case "$*" in
+  'image inspect fixture/base:next') [ "${FIXTURE_BASE:-}" = local ] ;;
+  'manifest inspect fixture/base:next') [ "${FIXTURE_BASE:-}" = registry ] ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$APPS/bin/docker"
+  export PATH="$APPS/bin:$PATH"
+  conf="$ENGINE/examples/thunderbird.conf"
+
+  for source in local registry; do
+    PORTHOLE_BASE_REF=fixture/base:previous "$ENGINE/bin/porthole" materialize "$conf" --apps-dir "$APPS"
+    touch "$bundle/keep-me"
+    run env PORTHOLE_BASE_REF=fixture/base:next "$ENGINE/bin/porthole" materialize "$conf" \
+      --apps-dir "$APPS" --keep-existing-if-base-unavailable
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ -f "$bundle/keep-me" ]
+    grep -qx 'FROM fixture/base:previous' "$recipe"
+
+    run env FIXTURE_BASE="$source" PORTHOLE_BASE_REF=fixture/base:next "$ENGINE/bin/porthole" \
+      materialize "$conf" --apps-dir "$APPS" --keep-existing-if-base-unavailable
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ ! -e "$bundle/keep-me" ]
+    grep -qx 'FROM fixture/base:next' "$recipe"
+  done
+}
+
 @test "the stub starts the viewer first, handing it the launcher" {
   fake="$APPS/fake-engine"; printf '#!/bin/sh\necho "VIEWER $*"\n' > "$fake"; chmod +x "$fake"
   PORTHOLE_ENGINE_BIN="$fake" "$ENGINE/bin/porthole" materialize "$ENGINE/examples/thunderbird.conf" --apps-dir "$APPS" >/dev/null
