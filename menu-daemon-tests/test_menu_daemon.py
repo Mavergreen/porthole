@@ -1,6 +1,10 @@
 # platform: host-agnostic
-import importlib.util, os, sys
-_path = os.path.join(os.path.dirname(__file__), "..", "porthole-menu-daemon.py")
+import importlib.util
+import os
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+_path = os.path.join(os.path.dirname(__file__), "..", "menu-daemon.py")
 _spec = importlib.util.spec_from_file_location("menudaemon", _path)
 md = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(md)
 
@@ -54,11 +58,23 @@ def test_ids_are_stable_per_view_and_reversible():
     i1 = idg.id_for(a); i2 = idg.id_for(a)
     assert i1 == i2 and idg.view_for_id(i1) is a
 
+def test_atspi_identity_survives_a_move_and_distinguishes_applications():
+    def accessible(bus_name, position):
+        return SimpleNamespace(app=SimpleNamespace(bus_name=bus_name),
+                               path="/accessible/1", position=position)
+
+    first = md.AtspiView(accessible(":1.20", 2), None)
+    moved = md.AtspiView(accessible(":1.20", 3), None)
+    other_app = md.AtspiView(accessible(":1.21", 3), None)
+    assert first.key == moved.key
+    assert first.key != other_app.key
+
+
 def test_snapshot_and_delta_and_encode():
     a = FakeView("ka", "menu item", "A", sensitive=True)
     root = FakeView("kr", "menu bar", "", children=[FakeView("km", "menu", "M", children=[a])])
     idg = md.IdGen()
-    snap = md.build_snapshot([root_child for root_child in root.children], idg)
+    snap = idg.snapshot(root.children)
     line = md.encode_line({"t": "menu", "root": snap})
     assert line.endswith(b"\n") and b'"t": "menu"' in line
     aid = idg.id_for(a)
@@ -71,3 +87,35 @@ def test_build_node_empty_menu_is_lazy_submenu():
     v = FakeView("kz", "menu", "File", children=[])
     n = md.build_node(v, md.IdGen())
     assert n["role"] == "submenu" and n.get("lazy") is True and "children" not in n
+
+
+def test_refresh_cannot_redirect_a_click_from_the_previous_snapshot():
+    menu = md.MenuServer(None, None, None)
+    menu._send = Mock()
+    view = FakeView("view", "menu item", "View")
+    view.do_click = Mock()
+    removed = FakeView("removed", "menu item", "Removed")
+    removed.do_click = Mock()
+    open_file = FakeView("open", "menu item", "Open")
+    open_file.do_click = Mock()
+    file = FakeView("file", "menu", "File", children=[removed])
+    bar = FakeView("bar", "menu bar", children=[file, view])
+
+    with patch.object(md, "AtspiView", side_effect=lambda view, _: view):
+        menu._push_menu(bar)
+        previous = menu._send.call_args.args[0]["root"]
+        previous_view_id = previous[1]["id"]
+        removed_id = previous[0]["children"][0]["id"]
+        another = FakeView("another", "menu item", "Another")
+        file.children = [open_file, another]
+        menu._push_menu(bar)
+        current_open_id = menu._send.call_args.args[0]["root"][0]["children"][0]["id"]
+
+    menu._handle(md.encode_line({"t": "invoke", "id": removed_id}))
+    removed.do_click.assert_not_called()
+    open_file.do_click.assert_not_called()
+    menu._handle(md.encode_line({"t": "invoke", "id": previous_view_id}))
+    open_file.do_click.assert_not_called()
+    view.do_click.assert_called_once()
+    menu._handle(md.encode_line({"t": "invoke", "id": current_open_id}))
+    open_file.do_click.assert_called_once()

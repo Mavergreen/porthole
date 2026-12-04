@@ -61,6 +61,14 @@ class IdGen:
     def view_for_id(self, nid):
         return self._view_by_id.get(nid)
 
+    def snapshot(self, top_views):
+        # Refresh the live views and drop absent IDs. Keep IDs for objects that
+        # are still present so actions in flight can reach those same objects.
+        self._view_by_id.clear()
+        root = [build_node(view, self) for view in top_views]
+        self._by_key = {view.key: nid for nid, view in self._view_by_id.items()}
+        return root
+
 
 def _is_separator(role):
     return role == "separator"
@@ -103,11 +111,6 @@ def build_node(view, idg):
     return node
 
 
-def build_snapshot(top_views, idg):
-    """List of top-level menu views -> list of node dicts (the wire `root`)."""
-    return [build_node(v, idg) for v in top_views]
-
-
 def delta_for(nid, enabled=None, checked=None, label=None):
     """Build one delta change dict; only include keys that were passed."""
     d = {"id": nid}
@@ -136,20 +139,9 @@ class AtspiView:
     def __init__(self, acc, pyatspi):
         self._acc = acc
         self._p = pyatspi
-        self.key = self._path(acc)
-
-    def _path(self, acc):
-        # stable identity: app name + index-path from the app root
-        parts = []
-        a = acc
-        try:
-            while a is not None and a.getRoleName() != "application":
-                parts.append(str(a.getIndexInParent()))
-                a = a.parent
-            appname = (a.name if a is not None else "") or ""
-        except Exception:
-            appname = ""
-        return appname + "/" + "/".join(reversed(parts))
+        # The bus and object path identify the accessible even when its
+        # position changes as a sibling is inserted or a menu populates.
+        self.key = (acc.app.bus_name, acc.path) if acc.app and acc.path else acc
 
     @property
     def role(self):
@@ -300,9 +292,10 @@ class MenuServer:
         self._client = None
 
     def _push_menu(self, bar):
-        self._idg = IdGen()
+        if self._idg is None:
+            self._idg = IdGen()
         tops = AtspiView(bar, self._p).children
-        self._send({"t": "menu", "root": build_snapshot(tops, self._idg)})
+        self._send({"t": "menu", "root": self._idg.snapshot(tops)})
 
     def _snapshot(self, attempt=0):
         # Initial snapshot on hello. The app may still be starting, so POLL for the
