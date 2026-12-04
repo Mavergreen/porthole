@@ -61,14 +61,14 @@ nid = notifications.Notify('Porthole test', dbus.UInt32(0), '',
 assert nid > 0, 'notification was not accepted'
 print('shared notification and keyring session works', flush=True)
 PY
-  "$BATS_TEST_DIRNAME/../bin/generate-viewer" "$WORK/notification-probe.conf" --out "$WORK" >/dev/null
+  "$BATS_TEST_DIRNAME/../../bin/generate-viewer" "$WORK/notification-probe.conf" --out "$WORK" >/dev/null
   PROBE_CONTAINER=$(docker create --network none \
     --entrypoint /test/notification-probe/start-notification-probe-gui.sh \
     "$PORTHOLE_NOTIFICATION_TEST_IMAGE")
   docker cp "$WORK/." "$PROBE_CONTAINER:/test"
   docker cp "$WORK/notification-probe/notification-probe-child.sh" \
     "$PROBE_CONTAINER:/usr/local/bin/notification-probe-child.sh"
-  docker cp "$BATS_TEST_DIRNAME/../base/porthole-desktop-state" "$PROBE_CONTAINER:/usr/local/bin/porthole-desktop-state"
+  docker cp "$BATS_TEST_DIRNAME/../../base/porthole-desktop-state" "$PROBE_CONTAINER:/usr/local/bin/porthole-desktop-state"
   run docker start -a "$PROBE_CONTAINER"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *'shared notification and keyring session works'* ]] || { echo "$output"; return 1; }

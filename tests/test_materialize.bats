@@ -78,6 +78,14 @@ EOF
   [ -f "$APPS/Linux Thunderbird.app/Contents/Resources/thunderbird/Dockerfile" ]
 }
 
+@test "the materialized app retains its preset assets" {
+  cp "$ENGINE/examples/thunderbird.conf" "$APPS/probe.conf"
+  mkdir -p "$APPS/probe.assets"
+  printf adapter > "$APPS/probe.assets/adapter.js"
+  PORTHOLE_MATERIALIZE_NO_ICON=1 "$ENGINE/bin/porthole" materialize "$APPS/probe.conf" --apps-dir "$APPS"
+  cmp "$APPS/probe.assets/adapter.js" "$APPS/Linux Thunderbird.app/Contents/Resources/probe/preset-assets/adapter.js"
+}
+
 @test "Info.plist names the app and the per-app bundle id" {
   "$ENGINE/bin/porthole" materialize "$ENGINE/examples/thunderbird.conf" --apps-dir "$APPS" >/dev/null
   P="$APPS/Linux Thunderbird.app/Contents/Info.plist"

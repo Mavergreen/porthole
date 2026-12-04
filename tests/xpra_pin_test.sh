@@ -29,8 +29,15 @@ grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?-r[0-9]+-[0-9]+$' "$V" \
 # Debian base: digest-pinned, numeric tag. A bare moving tag rots silently -- and an aged-out Debian
 # fails apt-get update outright (container-tools' iso build died exactly that way when bullseye left
 # LTS). The numeric tag is what lets Renovate propose the next Debian major, not just a digest refresh.
-grep -qE '^FROM debian:[0-9]+-slim@sha256:[0-9a-f]{64}$' "$DF" \
-  || fail "base/Dockerfile: FROM must be debian:<N>-slim@sha256:<64 hex> (Renovate-trackable, digest-pinned)"
+debian='debian:[0-9]+-slim@sha256:[0-9a-f]{64}'
+grep -qE "^FROM $debian AS s6\$" "$DFI" \
+  || fail "base/Dockerfile: the s6 builder must use digest-pinned Debian"
+for stage in FILE_DIALOG_BUILD_IMAGE PORTHOLE_RUNTIME_BASE; do
+  grep -qE "^ARG $stage=$debian\$" "$DFI" \
+    || fail "base/Dockerfile: $stage must default to digest-pinned Debian"
+  grep -qF "FROM \${$stage}" "$DFI" \
+    || fail "base/Dockerfile: no stage uses $stage"
+done
 
 # The version itself must NOT be repeated in the Dockerfile's INSTRUCTIONS: it arrives as a build
 # arg from XPRA_VERSION. A second literal is a second thing to bump, and the one left behind wins
