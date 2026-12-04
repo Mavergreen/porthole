@@ -79,3 +79,15 @@ Publish the matching Porthole viewer and shared base before updating a dependent
 preset such as Signal. Validate legacy Open/Save with the same pair and exercise
 an older peer's unavailable path. A Signal trial requires an isolated profile
 until the installed app is explicitly selected for testing.
+
+### Application trials
+
+- Signal Desktop 8.37.0 reached its main window with a new unlinked profile.
+  A renderer IPC fixture using the packaged Signal timer bridge returned the
+  same four-week selection over the generic form protocol and over the legacy
+  chooser protocol. Notification Center actions and messaging require a
+  linked-profile trial.
+- Thunderbird 140.16 ESR exported its menu bar and populated the File submenu
+  over AT-SPI in an offline profile. After a snapshot refresh, the existing
+  View menu ID still opened View. Moving between windows and relaying live
+  enabled and checked states to AppKit still need a trial.
