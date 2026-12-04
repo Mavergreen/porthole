@@ -62,9 +62,11 @@ assert nid > 0, 'notification was not accepted'
 print('shared notification and keyring session works', flush=True)
 PY
   "$BATS_TEST_DIRNAME/../../bin/generate-viewer" "$WORK/notification-probe.conf" --out "$WORK" >/dev/null
-  PROBE_CONTAINER=$(docker create --network none \
-    --entrypoint /test/notification-probe/start-notification-probe-gui.sh \
-    "$PORTHOLE_NOTIFICATION_TEST_IMAGE")
+  PROBE_CONTAINER=$(docker create --network none --tmpfs /Mac \
+    --entrypoint sh "$PORTHOLE_NOTIFICATION_TEST_IMAGE" -ec '
+      mkdir -p /Mac/Users /Mac/Volumes /Mac/private/tmp
+      exec /test/notification-probe/start-notification-probe-gui.sh
+    ')
   docker cp "$WORK/." "$PROBE_CONTAINER:/test"
   docker cp "$WORK/notification-probe/notification-probe-child.sh" \
     "$PROBE_CONTAINER:/usr/local/bin/notification-probe-child.sh"
