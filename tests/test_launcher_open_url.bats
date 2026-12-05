@@ -8,9 +8,9 @@ load test_helper
   run env DOCKER_HOST=tcp://192.0.2.1:2376 THUNDERBIRD_NO_RECOVER=1 \
     "${BATS_TEST_DIRNAME}/../examples/bin/thunderbird" --open-url 'mailto:a b@example.com?x=$y'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  grep -qxF 'docker exec -d -u thunderbird -e DISPLAY=:100 -e HOME=/home/thunderbird -e XDG_RUNTIME_DIR=/run/user/1000 thunderbird-gui thunderbird mailto:a b@example.com?x=$y' "$STUB_LOG" \
+  grep -qxF 'docker exec -d -u thunderbird -e DISPLAY=:100 -e HOME=/home/thunderbird -e XDG_RUNTIME_DIR=/run/user/1000 -e MOZ_ACCESSIBILITY_ATSPI_FORCE_ENABLED=1 thunderbird-gui /usr/local/bin/porthole-thunderbird mailto:a b@example.com?x=$y' "$STUB_LOG" \
     || { cat "$STUB_LOG"; return 1; }
-  ! grep -q 'porthole' "$STUB_LOG" || false
+  ! grep -Eq '^porthole( |$)' "$STUB_LOG" || false
   [ "$(grep -c '^docker exec' "$STUB_LOG")" -eq 1 ]
 }
 
@@ -28,6 +28,6 @@ load test_helper
     "${BATS_TEST_DIRNAME}/../bin/generate-viewer" "$WORK/conf/demo.conf" --out "$WORK/out" >/dev/null
   run env DOCKER_HOST=tcp://192.0.2.1:2376 "$WORK/out/bin/demo" --open-url 'x-demo:hi'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  grep -qxF 'docker exec -d -u thunderbird -e DISPLAY=:100 -e HOME=/home/thunderbird -e XDG_RUNTIME_DIR=/run/user/1000 -e A=1 -e B=two demo-gui thunderbird x-demo:hi' "$STUB_LOG" \
+  grep -qxF 'docker exec -d -u thunderbird -e DISPLAY=:100 -e HOME=/home/thunderbird -e XDG_RUNTIME_DIR=/run/user/1000 -e A=1 -e B=two demo-gui /usr/local/bin/porthole-thunderbird x-demo:hi' "$STUB_LOG" \
     || { cat "$STUB_LOG"; return 1; }
 }

@@ -1,0 +1,1 @@
+Use CLion’s bundled Mac keymap in the example, build its menu bridge with the bundled compiler, and decode Xpra pixel formats correctly.
