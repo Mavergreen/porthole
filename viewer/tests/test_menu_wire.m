@@ -82,6 +82,22 @@ int main(void) {
         pump(^BOOL{ return del.ended; });
         assert(del.ended);
 
+        // An AT-SPI producer can send bye on a startup timeout without closing
+        // its end. Retire that socket before attempting another connection.
+        int pending[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pending) == 0);
+        PortholeRemoteMenuProducer *waiting = [[[PortholeRemoteMenuProducer alloc]
+            initWithFileDescriptor:pending[1]] autorelease];
+        WireDelegate *waitingDelegate = [[[WireDelegate alloc] init] autorelease];
+        waiting.delegate = waitingDelegate;
+        [waiting start];
+        assert(read(pending[0], buf, sizeof(buf)) > 0);
+        writeLine(pending[0], @"{\"t\":\"bye\"}");
+        pump(^BOOL{ return waitingDelegate.ended; });
+        assert(waitingDelegate.ended);
+        assert(recv(pending[0], buf, sizeof(buf), MSG_DONTWAIT) == 0);
+        close(pending[0]);
+
         printf("test_menu_wire: OK\n");
     }
     return 0;

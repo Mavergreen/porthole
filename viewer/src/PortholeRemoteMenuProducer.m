@@ -63,7 +63,8 @@
 - (void)readLoop {
     NSMutableData *acc = [[NSMutableData alloc] init];
     char buf[4096];
-    while (!_stopped) {
+    BOOL producerEnded = NO;
+    while (!_stopped && !producerEnded) {
         ssize_t n = read(_fd, buf, sizeof(buf));
         if (n <= 0) break;
         [acc appendBytes:buf length:n];
@@ -75,9 +76,15 @@
             NSData *line = [NSData dataWithBytes:bytes + start length:i - start];
             start = i + 1;
             NSDictionary *msg = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
-            if ([msg isKindOfClass:[NSDictionary class]])
-                [self performSelectorOnMainThread:@selector(deliver:) withObject:msg waitUntilDone:NO
-                    modes:@[NSDefaultRunLoopMode, NSEventTrackingRunLoopMode]];
+            if (![msg isKindOfClass:[NSDictionary class]]) continue;
+            if ([msg[@"t"] isEqual:@"bye"]) {
+                // The producer can send bye before closing its side. End this
+                // reader and close the socket before scheduling a reconnect.
+                producerEnded = YES;
+                break;
+            }
+            [self performSelectorOnMainThread:@selector(deliver:) withObject:msg waitUntilDone:NO
+                modes:@[NSDefaultRunLoopMode, NSEventTrackingRunLoopMode]];
             bytes = acc.bytes;  // (unchanged, but explicit)
         }
         if (start) [acc replaceBytesInRange:NSMakeRange(0, start) withBytes:NULL length:0];
@@ -111,8 +118,6 @@
     else if ([t isEqualToString:@"subtree"])
         [_delegate producer:self didPopulate:[msg[@"id"] integerValue]
                    children:[PortholeMenuNode nodesFromArray:msg[@"children"]]];
-    else if ([t isEqualToString:@"bye"])
-        [self deliverEnd];
 }
 - (void)deliverEnd {
     _revision = 0;
