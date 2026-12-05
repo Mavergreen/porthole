@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 
 SCHEMA = 1
@@ -37,6 +38,7 @@ TOOLKITS = {
 GTK = {"gtk2", "gtk3", "gtk4", "gecko", "wxgtk"}
 QT = {"qt4", "qt5", "qt6"}
 CHECKS = {
+    "launch": (set(), "Launch with an empty profile and check that an application window appears."),
     "open-save": (GTK | QT | {"electron", "jetbrains", "java", "tk", "fltk"},
                   "Exercise a document Open and Save As. Check cancel, ownership and the returned Mac path."),
     "menus": (GTK | {"electron", "jetbrains"},
@@ -509,11 +511,118 @@ def draft_preset(args):
     print(args.out / (conf or "draft.json"))
 
 
+AUTOMATED_SCENARIOS = {"launch", "menus"}
+
+
+def remove_probe_container(docker, name):
+    try:
+        cleanup = subprocess.run([docker, "rm", "-fv", name], capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return not cleanup.returncode or b"No such container" in cleanup.stderr
+
+
+def run_guest_probe(args, report):
+    if args.scenario not in AUTOMATED_SCENARIOS:
+        raise ValueError("automated guest probes currently cover launch and menus")
+    if args.observe or args.base or args.viewer or args.evidence or args.scope != "app":
+        raise ValueError("use --image separately from manual observation options")
+    if not args.app_bin or not literal_path(args.app_bin, absolute=args.app_bin.startswith("/")):
+        raise ValueError("--image requires a reviewed --app-bin")
+    if "/" in args.app_bin and not args.app_bin.startswith("/"):
+        raise ValueError("--app-bin must use an absolute path or an executable name on PATH")
+    if args.menu_label and args.scenario != "menus":
+        raise ValueError("--menu-label requires the menus scenario")
+    if not args.report or not args.report.parent.is_dir():
+        raise ValueError("--image requires --report in an existing directory")
+    if args.report.exists() or args.report.is_symlink():
+        raise FileExistsError(f"report already exists: {args.report}")
+    if not 2 <= args.timeout <= 120:
+        raise ValueError("--timeout must be 2 through 120 seconds")
+
+    docker = required_tool("docker")
+    image = subprocess.check_output(
+        [docker, "image", "inspect", "--format", "{{.Id}}", "--", args.image],
+        text=True, timeout=15,
+    ).strip()
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("Docker did not resolve the requested local image to a single image ID")
+
+    package = report.get("package") or {}
+    identity = [package["package"], package["version"]] if package.get("package") and package.get("version") else None
+    config = {
+        "scenario": args.scenario, "command": [args.app_bin, *args.app_arg],
+        "menu_label": args.menu_label, "timeout": args.timeout, "package": identity,
+    }
+    script = Path(__file__).with_name("porthole-guest-probe.py").read_text(encoding="utf-8")
+    name = "porthole-probe-" + uuid4().hex
+    command = [
+        docker, "run", "--rm", "--name", name, "--pull", "never", "--network", "none",
+        "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", "1000:1000", "--tmpfs", "/tmp:exec,mode=1777", "--tmpfs", "/run:mode=1777",
+        "--no-healthcheck", "--workdir", "/tmp",
+        "--env", "HOME=/tmp/porthole-probe-home", "--env", "DISPLAY=:199",
+        "--env", "XDG_CONFIG_HOME=/tmp/porthole-probe-home/config",
+        "--env", "XDG_DATA_HOME=/tmp/porthole-probe-home/data",
+        "--env", "XDG_CACHE_HOME=/tmp/porthole-probe-home/cache",
+        "--env", "XDG_STATE_HOME=/tmp/porthole-probe-home/state",
+        "--env", "XDG_RUNTIME_DIR=/tmp/porthole-probe-home/runtime",
+        "-i", "--entrypoint", "/usr/bin/dbus-run-session",
+        image, "--", "/usr/bin/python3", "-", json.dumps(config),
+    ]
+    try:
+        result = subprocess.run(command, input=script, text=True, errors="replace",
+                                capture_output=True, timeout=args.timeout + 15)
+    except subprocess.TimeoutExpired:
+        evidence = {"reason": "Docker exceeded the probe deadline"}
+        if not remove_probe_container(docker, name):
+            evidence["cleanup"] = f"could not confirm removal of {name}"
+        result_data = {"outcome": "unreproduced", "evidence": evidence}
+    except KeyboardInterrupt:
+        if not remove_probe_container(docker, name):
+            print(f"porthole probe: could not confirm removal of {name}", file=sys.stderr)
+        raise
+    else:
+        if result.returncode:
+            reason = result.stderr.strip().splitlines()[-1:] or [f"Docker exited with {result.returncode}"]
+            result_data = {"outcome": "unreproduced", "evidence": {"reason": reason[0][:300]}}
+        else:
+            prefix = "PORTHOLE_PROBE_RESULT "
+            records = [line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)]
+            if len(records) == 1:
+                try:
+                    result_data = json.loads(records[0])
+                except ValueError:
+                    result_data = None
+            else:
+                result_data = None
+            if (not isinstance(result_data, dict)
+                    or result_data.get("outcome") not in ("observed", "unreproduced", "identity-mismatch")
+                    or not isinstance(result_data.get("evidence"), dict)):
+                result_data = {"outcome": "unreproduced",
+                               "evidence": {"reason": "guest probe did not return a valid result record"}}
+    return {"scope": "guest", "image": image, "executable": args.app_bin,
+            "menu_label": args.menu_label, "outcome": result_data["outcome"],
+            "evidence": result_data["evidence"]}
+
+
 def probe(args):
     report = read_report(args.input)
     check = next((item for item in report["checks"] if item["id"] == args.scenario), None)
+    if check is None and args.scenario == "launch":
+        check = {"id": "launch", "status": "unknown", "toolkits": [], "scenario": CHECKS["launch"][1]}
+        report["checks"].insert(0, check)
     if check is None:
         raise ValueError(f"inspection report has no {args.scenario} scenario")
+    if args.image:
+        observation = run_guest_probe(args, report)
+        check.setdefault("observations", []).append(observation)
+        write_json(report, args.report)
+        if args.require_observed and observation["outcome"] != "observed":
+            raise ValueError(f"guest probe did not observe {args.scenario}; see {args.report}")
+        return
+    if args.app_bin or args.app_arg or args.menu_label or args.require_observed or args.timeout != 45:
+        raise ValueError("guest probe options require --image")
     if not args.observe:
         print(check["scenario"])
         return
@@ -558,6 +667,13 @@ def main():
     observed.add_argument("--observe", choices=OUTCOMES)
     observed.add_argument("--scope", choices=("app", "toolkit"), default="app",
                           help="use toolkit for a fixture that did not exercise the app itself")
+    observed.add_argument("--image", help="run an automated guest probe in this local Docker image")
+    observed.add_argument("--app-bin", help="reviewed guest executable for --image")
+    observed.add_argument("--app-arg", default=[], action="append", help="repeat for each guest argument")
+    observed.add_argument("--menu-label", help="open this top-level menu instead of the first enabled submenu")
+    observed.add_argument("--require-observed", action="store_true",
+                          help="fail after saving the report if the automated check was not observed")
+    observed.add_argument("--timeout", type=int, default=45, help="guest observation deadline in seconds")
     observed.add_argument("--base")
     observed.add_argument("--viewer")
     observed.add_argument("--evidence")

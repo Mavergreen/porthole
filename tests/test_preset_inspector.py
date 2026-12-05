@@ -173,6 +173,74 @@ class PresetInspectorTest(unittest.TestCase):
         self.assertEqual(checks['dialogs']['status'], 'static-candidate')
         self.assertEqual(checks['dialogs']['observations'][0]['scope'], 'toolkit')
 
+    def test_automatic_probe_records_guest_menu_evidence_and_uses_isolation(self):
+        inspected = self.directory / 'report.json'
+        self.cli('inspect', self.make_deb(), '--report', inspected)
+        self.make_docker_stub()
+        output = self.directory / 'observed.json'
+        self.cli('probe', inspected, '--scenario', 'menus', '--image', 'draft:trial',
+                 '--app-bin', '/usr/bin/draft-mail', '--menu-label', 'File',
+                 '--report', output)
+        checks = {item['id']: item for item in json.loads(output.read_text())['checks']}
+        result = checks['menus']['observations'][0]
+        self.assertEqual(checks['menus']['status'], 'static-candidate')
+        self.assertEqual(result['scope'], 'guest')
+        self.assertEqual(result['image'], 'sha256:' + 'a' * 64)
+        self.assertEqual(result['evidence']['submenu_items'], 4)
+        run = json.loads((self.directory / 'docker-run.json').read_text())
+        self.assertEqual(run[run.index('--network') + 1], 'none')
+        self.assertEqual(run[run.index('--cap-drop') + 1], 'ALL')
+        self.assertIn('--read-only', run)
+        self.assertIn('--rm', run)
+        self.assertNotIn('--volume', run)
+        self.assertNotIn('--mount', run)
+        self.assertEqual(json.loads(run[-1])['package'], ['draft-mail', '4.2-1'])
+
+    def test_automatic_probe_refuses_to_overwrite_before_starting_docker(self):
+        inspected = self.directory / 'report.json'
+        self.cli('inspect', self.make_deb(), '--report', inspected)
+        self.make_docker_stub()
+        self.cli('probe', inspected, '--scenario', 'launch', '--image', 'draft:trial',
+                 '--app-bin', 'draft-mail', '--report', inspected, success=False)
+        self.assertFalse((self.directory / 'docker-run.json').exists())
+
+    def test_automation_gate_keeps_the_report_when_a_probe_is_unreproduced(self):
+        inspected = self.directory / 'report.json'
+        self.cli('inspect', self.make_deb(), '--report', inspected)
+        self.make_docker_stub()
+        output = self.directory / 'observed.json'
+        result = self.cli('probe', inspected, '--scenario', 'launch', '--image', 'draft:trial',
+                          '--app-bin', 'missing', '--require-observed', '--report', output,
+                          success=False)
+        self.assertIn('guest probe did not observe', result.stderr)
+        checks = {item['id']: item for item in json.loads(output.read_text())['checks']}
+        self.assertEqual(checks['launch']['observations'][0]['outcome'], 'unreproduced')
+
+    def make_docker_stub(self):
+        docker = self.directory / 'docker'
+        docker.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ['image', 'inspect']:
+    print('sha256:' + 'a' * 64)
+elif args[0] == 'run':
+    assert 'def main(' in sys.stdin.read()
+    Path('docker-run.json').write_text(json.dumps(args))
+    print('A desktop service wrote to stdout.')
+    if json.loads(args[-1])['command'][0] == 'missing':
+        result = {'outcome': 'unreproduced', 'evidence': {'reason': 'command missing'}}
+    else:
+        result = {'outcome': 'observed', 'evidence': {'submenu_items': 4}}
+    print('PORTHOLE_PROBE_RESULT ' + json.dumps(result))
+else:
+    raise RuntimeError(args)
+""")
+        docker.chmod(0o755)
+        original = os.environ.get('PATH', '')
+        os.environ['PATH'] = str(self.directory) + os.pathsep + original
+        self.addCleanup(os.environ.__setitem__, 'PATH', original)
+
     def test_vendor_tree_ignores_outside_symlinks_and_detects_java_metadata(self):
         bundle = self.directory / 'demo-ide'
         (bundle / 'bin').mkdir(parents=True)

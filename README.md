@@ -79,6 +79,28 @@ fixture result. Only an app observation changes the app check’s status. See th
 [native UI coverage matrix](docs/native-ui-coverage.md) for bridge behavior
 and limitations by toolkit.
 
+
+### Run disposable guest checks
+
+Use a local app image built from a reviewed preset. Run `launch` for a mapped
+X11 window and `menus` for the Porthole AT-SPI producer's menu snapshot and
+submenu response. Each run starts its own non-root container with a fresh
+profile, a private display, and networking disabled. The report records the
+immutable image ID. For inspected Debian packages, the guest checks the
+installed version before starting the app.
+
+```sh
+porthole probe inspection.json --scenario launch --image my-app:trial \
+  --app-bin /usr/bin/my-app --require-observed --report launch.json
+porthole probe launch.json --scenario menus --image my-app:trial \
+  --app-bin /usr/bin/my-app --menu-label File --report menus.json
+```
+
+Use `--app-arg=VALUE` once for each launcher argument. `--require-observed`
+returns a failing exit status after saving the report if the scenario could
+not be observed. These results have guest scope. An app can export a menu in
+the guest while still needing a separate check of its Mac menu presentation.
+
 ## Audio and cameras
 
 Presets with `AUDIO=yes` expose named Mac audio devices in the Linux app's

@@ -34,6 +34,7 @@ ENGDIR="$ROOT/Applications/Porthole.app/Contents/Resources/engine"
 install -d "$ENGDIR/bin" "$ENGDIR/templates" "$ENGDIR/viewer/cmake"
 install -m 0755 "$REPO/bin/porthole"                     "$ENGDIR/bin/porthole"
 install -m 0644 "$REPO/bin/porthole-preset-inspector.py" "$ENGDIR/bin/porthole-preset-inspector.py"
+install -m 0644 "$REPO/bin/porthole-guest-probe.py"       "$ENGDIR/bin/porthole-guest-probe.py"
 # Porthole's viewer transport (skarnet s6-ipcserver), cross-built for 10.9; the CMake `transport`
 # target passes its dir. A dev build without it still packages -- the launcher then falls back to a
 # PATH s6-ipcserver -- mirroring the ENGINE_BIN handling elsewhere.
