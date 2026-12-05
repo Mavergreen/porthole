@@ -3,6 +3,9 @@
 
 @implementation PortholeMenuController {
     NSMenu *_mainMenu;              // weak (owned by NSApp)
+    NSMenuItem *_windowClose;
+    NSString *_windowCloseKey;
+    NSUInteger _windowCloseModifiers;
     NSMenuItem *_windowHolder;      // weak (lives in _mainMenu)
     id<PortholeMenuProducer> _active;     // weak (owned by the app delegate)
     id<PortholeMenuProducer> _static;    // weak
@@ -25,6 +28,14 @@
     if ((self = [super init])) {
         _mainMenu = mainMenu;
         _windowHolder = windowHolder;
+        for (NSMenuItem *item in [_windowHolder.submenu itemArray]) {
+            if (item.action == @selector(performClose:) && item.keyEquivalent.length) {
+                _windowClose = [item retain];
+                _windowCloseKey = [item.keyEquivalent copy];
+                _windowCloseModifiers = item.keyEquivalentModifierMask;
+                break;
+            }
+        }
         _placedItems = [[NSMutableArray alloc] init];
         _appHolders = [[NSMutableArray alloc] init];
         _itemById = [[NSMapTable strongToStrongObjectsMapTable] retain];
@@ -88,6 +99,22 @@
         [self addTrackingPlaceholder:sub];
     }
     return it;
+}
+
+// AppKit can prefer the Window menu when both it and an app action own Cmd-W.
+- (void)updateWindowCloseShortcut {
+    if (!_windowClose) return;
+    NSString *key = _windowCloseKey;
+    for (NSMenuItem *item in [_itemById objectEnumerator]) {
+        if (item.menu && item.isEnabled && !item.isHidden &&
+            item.keyEquivalentModifierMask == _windowCloseModifiers &&
+            [item.keyEquivalent isEqualToString:_windowCloseKey]) {
+            key = @"";
+            break;
+        }
+    }
+    [_windowClose setKeyEquivalent:key];
+    [_windowClose setKeyEquivalentModifierMask:_windowCloseModifiers];
 }
 
 - (void)rebuildTopLevel:(NSArray *)topLevelNodes {
@@ -170,6 +197,7 @@
         } else [_mainMenu insertItem:holder atIndex:insertAt++];
         [_appHolders addObject:holder];
     }
+    [self updateWindowCloseShortcut];
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
@@ -216,6 +244,7 @@
         if (ch[@"checked"] != nil)
             [it setState:([ch[@"checked"] boolValue] ? NSOnState : NSOffState)];
     }
+    [self updateWindowCloseShortcut];
 }
 - (NSMenu *)backingPopupRootForMenu:(NSMenu *)menu {
     for (NSMenu *candidate = menu; candidate && candidate != _mainMenu; candidate = [candidate supermenu]) {
@@ -289,6 +318,7 @@
     for (PortholeMenuNode *c in children) [self buildItem:c intoMenu:sub];
     PortholeMenuNode *node = [_nodeById objectForKey:@(nodeId)];
     node.lazy = NO;   // populated; legacy producers wait for another snapshot
+    [self updateWindowCloseShortcut];
 }
 - (void)producerDidEnd:(id<PortholeMenuProducer>)p {
     if (p != _remote) return;
@@ -310,6 +340,7 @@
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [_backingPopupMenu release]; [_backingPopupOwner release]; [_pendingSnapshot release];
     [_lastStaticSnapshot release];
+    [_windowClose release]; [_windowCloseKey release];
     [_placedItems release]; [_originalAbout release];
     [_originalEdit release];
     [_appHolders release]; [_itemById release]; [_nodeById release]; [_nodeIdByMenu release];

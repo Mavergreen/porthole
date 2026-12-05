@@ -119,6 +119,33 @@ int main(void) {
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.04]];
         assert(fp2.popupCloseCount == 1);
 
+        // AppKit prefers the built-in Window shortcut when two items claim Cmd-W.
+        NSMenu *windowMenu = [[[NSMenu alloc] initWithTitle:@"Window"] autorelease];
+        NSMenuItem *closeWindow = [windowMenu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+        [winHolder setSubmenu:windowMenu];
+        PortholeMenuController *browser = [[[PortholeMenuController alloc]
+            initWithMainMenu:main windowHolder:winHolder] autorelease];
+        PortholeMenuNode *browserFile = mk(60, @"submenu", @"File");
+        PortholeMenuNode *closeTab = mk(61, @"item", @"Close Tab");
+        closeTab.accelKey = @"w";
+        closeTab.accelMods = NSCommandKeyMask;
+        [browserFile.children addObject:closeTab];
+        FakeProducer *browserProducer = [[[FakeProducer alloc] init] autorelease];
+        browserProducer.snapshot = @[browserFile];
+        [browser useProducer:browserProducer];
+        assert([[closeWindow keyEquivalent] length] == 0);
+        NSEvent *commandW = [NSEvent keyEventWithType:NSKeyDown location:NSZeroPoint
+            modifierFlags:NSCommandKeyMask timestamp:0 windowNumber:0
+            context:nil characters:@"w" charactersIgnoringModifiers:@"w" isARepeat:NO keyCode:13];
+        assert([main performKeyEquivalent:commandW]);
+        assert(browserProducer.lastInvoked == 61);
+        [browser producer:browserProducer didDelta:@[@{@"id": @61, @"enabled": @NO}]];
+        assert([[closeWindow keyEquivalent] isEqualToString:@"w"]);
+        [browser producer:browserProducer didDelta:@[@{@"id": @61, @"enabled": @YES}]];
+        assert([[closeWindow keyEquivalent] length] == 0);
+        [browser producer:browserProducer didSnapshot:@[]];
+        assert([[closeWindow keyEquivalent] isEqualToString:@"w"]);
+
         // --- fallback: static shows first; remote upgrades; remote end reverts ---
         NSMenu *main2 = [[[NSMenu alloc] initWithTitle:@""] autorelease];
         [main2 addItemWithTitle:@"" action:NULL keyEquivalent:@""];
