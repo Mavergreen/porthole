@@ -162,6 +162,17 @@ class PresetInspectorTest(unittest.TestCase):
         self.assertEqual(checks['open-save']['observations'][0]['base'], 'base:trial')
         self.assertEqual(checks['menus']['status'], 'unknown')
 
+    def test_toolkit_fixture_does_not_mark_app_behavior_verified(self):
+        report = self.directory / 'report.json'
+        self.cli('inspect', self.make_deb(), '--report', report)
+        result = self.directory / 'observed.json'
+        self.cli('probe', report, '--scenario', 'dialogs', '--scope', 'toolkit',
+                 '--observe', 'native', '--base', 'base:trial', '--viewer', 'synthetic-xpra-peer',
+                 '--evidence', 'GTK 3 fixture returned a native response.', '--report', result)
+        checks = {item['id']: item for item in json.loads(result.read_text())['checks']}
+        self.assertEqual(checks['dialogs']['status'], 'static-candidate')
+        self.assertEqual(checks['dialogs']['observations'][0]['scope'], 'toolkit')
+
     def test_vendor_tree_ignores_outside_symlinks_and_detects_java_metadata(self):
         bundle = self.directory / 'demo-ide'
         (bundle / 'bin').mkdir(parents=True)

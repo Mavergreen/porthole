@@ -519,9 +519,11 @@ def probe(args):
         return
     if not all(value and value.strip() for value in (args.base, args.viewer, args.evidence)) or not args.report:
         raise ValueError("an observation requires --base, --viewer, --evidence and a new --report file")
-    check["status"] = OUTCOMES[args.observe]
+    if args.scope == "app":
+        check["status"] = OUTCOMES[args.observe]
     check.setdefault("observations", []).append({
-        "outcome": args.observe, "base": args.base, "viewer": args.viewer, "evidence": args.evidence,
+        "scope": args.scope, "outcome": args.observe, "base": args.base,
+        "viewer": args.viewer, "evidence": args.evidence,
     })
     write_json(report, args.report)
 
@@ -554,6 +556,8 @@ def main():
     observed.add_argument("input", type=Path)
     observed.add_argument("--scenario", required=True, choices=CHECKS)
     observed.add_argument("--observe", choices=OUTCOMES)
+    observed.add_argument("--scope", choices=("app", "toolkit"), default="app",
+                          help="use toolkit for a fixture that did not exercise the app itself")
     observed.add_argument("--base")
     observed.add_argument("--viewer")
     observed.add_argument("--evidence")

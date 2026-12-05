@@ -74,7 +74,8 @@ porthole probe thunderbird.json --scenario open-save --observe native \
 Record `linux` when the Linux UI appeared, `adapter-required` when the evidence
 shows that a custom path bypasses the supported bridge, or `unreproduced` when
 the action could not be exercised. Feed the resulting report into the next
-probe or draft to retain the observations. See the
+probe or draft to retain the observations. Use `--scope toolkit` for a
+fixture result. Only an app observation changes the app check’s status. See the
 [native UI coverage matrix](docs/native-ui-coverage.md) for bridge behavior
 and limitations by toolkit.
 
