@@ -1127,6 +1127,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     if ([command isEqualToString:@"paste"]) [self pollPasteboard];
     id editing = PortholeKeyboardOptions()[@"editing"];
     id binding = [editing isKindOfClass:[NSDictionary class]] ? editing[command] : nil;
+    if (!binding) {
+        NSString *chord = PortholeShortcutChord(key, NSCommandKeyMask | (shift ? NSShiftKeyMask : 0));
+        binding = PortholeShortcutBindings()[chord];
+    }
     if ([binding isKindOfClass:[NSString class]] && [binding length] && ![binding hasPrefix:@"@"]) {
         [self invokeSendString:binding];
     } else {
@@ -1171,7 +1175,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         else if ([m isEqualToString:@"shift"]) [mods addObject:@"shift"];
         else if ([m isEqualToString:@"alt"] || [m isEqualToString:@"mod1"] || [m isEqualToString:@"option"]) [mods addObject:@"mod1"];
     }
-    NSString *key = [parts lastObject];
+    NSString *bindingKey = [parts lastObject];
+    NSString *key = PortholeKeysymForChordName(bindingKey) ?: bindingKey;
     uint32_t keyval = 0;
     if ([key isEqualToString:@"comma"])       keyval = ',';
     else if ([key isEqualToString:@"period"]) keyval = '.';
@@ -1183,9 +1188,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     if (![self keyOPWindow]) return;
     NSString *key = event.charactersIgnoringModifiers;
     NSString *chord = PortholeShortcutChord(key, event.modifierFlags);
-    id shortcuts = PortholeKeyboardOptions()[@"shortcuts"];
-    if (!chord || ![shortcuts isKindOfClass:[NSDictionary class]]) return;
-    id binding = shortcuts[chord];
+    if (!chord) return;
+    id binding = PortholeShortcutBindings()[chord];
     if (![binding isKindOfClass:[NSString class]] || ![binding length] || [binding hasPrefix:@"@"]) return;
     if (![_menuController hasCommandShortcut:key modifiers:event.modifierFlags]) [self invokeSendString:binding];
 }

@@ -75,9 +75,7 @@
         [menu addItem:[NSMenuItem separatorItem]];
         return nil;
     }
-    id configuredShortcuts = PortholeKeyboardOptions()[@"shortcuts"];
-    NSDictionary *shortcuts = [configuredShortcuts isKindOfClass:[NSDictionary class]] ? configuredShortcuts : nil;
-    NSUInteger mods = PortholeLiveMenuModifiers(n.accelKey, n.accelMods, shortcuts);
+    NSUInteger mods = PortholeLiveMenuModifiers(n.accelKey, n.accelMods, PortholeShortcutBindings());
     NSString *key = mods || !(n.accelMods & NSControlKeyMask) ? n.accelKey : nil;
     NSMenuItem *it = [menu addItemWithTitle:(n.label ?: @"")
         action:@selector(menuInvoke:) keyEquivalent:(key ?: @"")];

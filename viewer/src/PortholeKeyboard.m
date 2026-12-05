@@ -103,9 +103,6 @@ NSArray *PortholeEditingKeys(NSEvent *event) {
     NSUInteger flags = event.modifierFlags & (NSCommandKeyMask | NSAlternateKeyMask | NSControlKeyMask);
     unichar c = baseCharacter(event);
     BOOL shift = (event.modifierFlags & NSShiftKeyMask) != 0;
-    if (flags == NSCommandKeyMask && c == 0x7f && !shift) {
-        return @[stroke(@"Home", 0, nil, @[@"shift"]), stroke(@"BackSpace", 0xff08, nil, @[])];
-    }
     NSString *name = nil;
     BOOL control = NO;
     if (flags == NSCommandKeyMask) {
@@ -187,11 +184,12 @@ BOOL PortholeUsesRawOption(NSEvent *event) {
     return name && [keys containsObject:[name lowercaseString]];
 }
 
-NSString *PortholeShortcutChord(NSString *characters, NSUInteger flags) {
-    if (!(flags & NSCommandKeyMask) || characters.length != 1) return nil;
+static NSString *keyChord(NSString *characters, NSUInteger flags) {
+    if (characters.length != 1) return nil;
     NSString *name = PortholeKeyname([[characters lowercaseString] characterAtIndex:0]);
     if (!name) return nil;
-    NSMutableArray *parts = [NSMutableArray arrayWithObject:@"cmd"];
+    NSMutableArray *parts = [NSMutableArray array];
+    if (flags & NSCommandKeyMask) [parts addObject:@"cmd"];
     if (flags & NSControlKeyMask) [parts addObject:@"ctrl"];
     if (flags & NSAlternateKeyMask) [parts addObject:@"alt"];
     if (flags & NSShiftKeyMask) [parts addObject:@"shift"];
@@ -199,11 +197,87 @@ NSString *PortholeShortcutChord(NSString *characters, NSUInteger flags) {
     return [parts componentsJoinedByString:@"+"];
 }
 
+NSString *PortholeShortcutChord(NSString *characters, NSUInteger flags) {
+    return flags & NSCommandKeyMask ? keyChord(characters, flags) : nil;
+}
+
+NSString *PortholeLinuxShortcutChord(NSString *characters, NSUInteger flags) {
+    if ((flags & NSCommandKeyMask) || !(flags & (NSControlKeyMask | NSAlternateKeyMask))) return nil;
+    return keyChord(characters, flags);
+}
+
+NSString *PortholeKeysymForChordName(NSString *name) {
+    if (!name.length) return nil;
+    static NSDictionary *keysyms;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *names = [NSMutableDictionary dictionary];
+        for (unichar c = 0; c < 128; c++) {
+            NSString *keysym = PortholeKeyname(c);
+            if (keysym) names[keysym.lowercaseString] = keysym;
+        }
+        for (unichar c = NSUpArrowFunctionKey; c <= NSModeSwitchFunctionKey; c++) {
+            NSString *keysym = PortholeKeyname(c);
+            if (keysym) names[keysym.lowercaseString] = keysym;
+        }
+        keysyms = [names copy];
+    });
+    return keysyms[name];
+}
+
+static BOOL validChord(id value, BOOL command) {
+    if (![value isKindOfClass:[NSString class]]) return NO;
+    NSArray *parts = [value componentsSeparatedByString:@"+"];
+    if (parts.count < 2) return NO;
+    NSArray *modifiers = @[@"cmd", @"ctrl", @"alt", @"shift"];
+    if (command != [parts.firstObject isEqual:@"cmd"]) return NO;
+    if (!command && ![parts.firstObject isEqual:@"ctrl"]) return NO;
+    NSInteger previous = -1;
+    for (NSUInteger i = 0; i + 1 < parts.count; i++) {
+        NSUInteger index = [modifiers indexOfObject:parts[i]];
+        if (index == NSNotFound || (NSInteger)index <= previous) return NO;
+        previous = index;
+    }
+    return PortholeKeysymForChordName(parts.lastObject) != nil;
+}
+
+NSSet *PortholeReplacedLinuxShortcuts(NSDictionary *replacements) {
+    NSMutableSet *keys = [NSMutableSet set];
+    for (id shortcut in replacements) {
+        id replaced = replacements[shortcut];
+        if (validChord(shortcut, YES) && validChord(replaced, NO)) [keys addObject:replaced];
+    }
+    return keys;
+}
+
+NSDictionary *PortholeShortcutBindings(void) {
+    id options = PortholeKeyboardOptions()[@"shortcuts"];
+    return [options isKindOfClass:[NSDictionary class]] ? options : nil;
+}
+
+NSSet *PortholeConfiguredLinuxReplacements(void) {
+    static NSSet *keys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        id configured = PortholeKeyboardOptions()[@"replaceShortcuts"];
+        if (![configured isKindOfClass:[NSArray class]]) return;
+        NSDictionary *bindings = PortholeShortcutBindings();
+        NSMutableDictionary *replacements = [NSMutableDictionary dictionary];
+        for (id shortcut in configured) {
+            if (![shortcut isKindOfClass:[NSString class]]) continue;
+            id replaced = bindings[shortcut];
+            if (replaced) replacements[shortcut] = replaced;
+        }
+        keys = [PortholeReplacedLinuxShortcuts(replacements) copy];
+    });
+    return keys;
+}
+
 NSUInteger PortholeLiveMenuModifiers(NSString *key, NSUInteger modifiers, NSDictionary *shortcuts) {
     if (!(modifiers & NSControlKeyMask) || (modifiers & NSCommandKeyMask)) return modifiers;
     NSUInteger nativeModifiers = (modifiers & ~NSControlKeyMask) | NSCommandKeyMask;
     NSString *nativeChord = PortholeShortcutChord(key, nativeModifiers);
-    NSString *guestChord = [PortholeShortcutChord(key, modifiers | NSCommandKeyMask) substringFromIndex:4];
+    NSString *guestChord = PortholeLinuxShortcutChord(key, modifiers);
     if (nativeChord && [shortcuts[nativeChord] isEqual:guestChord]) return nativeModifiers;
     // A real Control key still follows the guest's keymap.
     return 0;

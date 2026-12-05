@@ -18,4 +18,10 @@ BOOL PortholeUsesMacTextNavigation(void);
 BOOL PortholeUsesRawOption(NSEvent *event);
 NSString *PortholeShortcutChord(NSString *characters, NSUInteger flags);
 
+NSString *PortholeKeysymForChordName(NSString *name);
+NSString *PortholeLinuxShortcutChord(NSString *characters, NSUInteger flags);
+NSSet *PortholeReplacedLinuxShortcuts(NSDictionary *replacements);
+NSSet *PortholeConfiguredLinuxReplacements(void);
+NSDictionary *PortholeShortcutBindings(void);
+
 NSUInteger PortholeLiveMenuModifiers(NSString *key, NSUInteger modifiers, NSDictionary *shortcuts);

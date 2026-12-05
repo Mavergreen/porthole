@@ -49,6 +49,7 @@
     NSSize _logicalSize;               // current window content size
     id<PortholeSurfacePresenter> _presenter; // GPU compositor (retained)
     NSMutableDictionary *_heldKeys;
+    NSMutableIndexSet *_suppressedKeys;
     NSEvent *_interpretingKey; // valid only during handleEvent:
     NSAttributedString *_markedText;
     NSRange _markedSelection;
@@ -286,7 +287,21 @@
             modifiers:PortholeRawModifiers(event) pressed:YES];
 }
 
+- (NSSet *)replacedLinuxShortcuts {
+    return PortholeConfiguredLinuxReplacements();
+}
+
 - (void)keyDown:(NSEvent *)event {
+    if ([_suppressedKeys containsIndex:event.keyCode]) return;
+    NSSet *replaced = [self replacedLinuxShortcuts];
+    if (replaced.count) {
+        NSString *chord = PortholeLinuxShortcutChord(event.charactersIgnoringModifiers, event.modifierFlags);
+        if (chord && [replaced containsObject:chord]) {
+            if (!_suppressedKeys) _suppressedKeys = [[NSMutableIndexSet alloc] init];
+            [_suppressedKeys addIndex:event.keyCode];
+            return;
+        }
+    }
     // AppKit has already offered this event to the native menu and owning responders.
     // An unmatched Command chord must never arrive in the guest as ordinary typing.
     if (event.modifierFlags & NSCommandKeyMask) {
@@ -337,6 +352,7 @@
 }
 
 - (void)keyUp:(NSEvent *)event {
+    [_suppressedKeys removeIndex:event.keyCode];
     NSNumber *code = @(event.keyCode);
     PortholeKeyStroke *stroke = _heldKeys[code];
     if (!stroke) return;
@@ -349,6 +365,7 @@
     for (PortholeKeyStroke *stroke in [_heldKeys allValues])
         [self sendKeyName:stroke.name keyval:stroke.keyval string:nil modifiers:@[] pressed:NO];
     [_heldKeys removeAllObjects];
+    [_suppressedKeys removeAllIndexes];
     [[self inputContext] discardMarkedText];
     [self unmarkText];
 }
@@ -448,6 +465,7 @@
 - (void)dealloc {
     // balance the `retain` bitmap property's backing ivar
     [_heldKeys release];
+    [_suppressedKeys release];
     [_markedText release];
     [_bitmap release];
     [_appCursor release];

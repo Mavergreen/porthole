@@ -6,6 +6,7 @@
       "cmd+f": "ctrl+f",
       "cmd+g": "ctrl+g",
       "cmd+shift+g": "ctrl+shift+g"
-    }
+    },
+    "replaceShortcuts": ["cmd+n", "cmd+f", "cmd+g", "cmd+shift+g"]
   }
 }

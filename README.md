@@ -85,6 +85,21 @@ shortcut on the live item. `rawOptionKeys` lists X key names, such as
 keeps its global Quick Access and Lock chords. Set `globalHotkeys` to false
 in that preset to disable their registration.
 
+List a Mac binding from `shortcuts` in `replaceShortcuts` to retire its
+physical Linux Control chord. For a `"cmd+n": "ctrl+n"` binding, adding
+`"replaceShortcuts": ["cmd+n"]` consumes physical Control-N in the guest
+view. Command-N can still invoke the command or send Control-N through
+the viewer. Only list chords that have the same meaning in the preset's
+guest windows. Keep Control chords needed by terminals out of the list.
+If a preset also overrides the same command under `editing`, use the same
+guest chord in both entries. For shifted punctuation, use the character
+that the Mac input source produces with Shift, such as `shift+question`
+on a US keyboard.
+
+Line and word movement support selection with Shift. Command-Delete
+requires an app-specific action because only the app can distinguish a
+text selection from the start of a line or a selected item.
+
 ## Native dialogs and menus
 
 Porthole can present a Linux app's standard alerts, choices, forms, and some

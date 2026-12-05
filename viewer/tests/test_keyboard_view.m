@@ -5,6 +5,14 @@
 @interface PortholeView : NSView <NSTextInputClient>
 @property(nonatomic) NSInteger wid;
 @property(nonatomic) rds_session *session;
+- (void)sendCombo:(NSArray *)mods keyname:(NSString *)keyname keyval:(uint32_t)keyval;
+@end
+
+@interface ReplacementView : PortholeView
+@end
+
+@implementation ReplacementView
+- (NSSet *)replacedLinuxShortcuts { return [NSSet setWithObject:@"ctrl+n"]; }
 @end
 
 @interface KeyboardClient : PortholeClient
@@ -18,10 +26,14 @@
 - (void)dealloc { [_keys release]; [super dealloc]; }
 @end
 
-static NSEvent *key(NSEventType kind, NSUInteger flags, NSString *characters, NSString *base, unsigned short code) {
+static NSEvent *repeatableKey(BOOL repeat, NSEventType kind, NSUInteger flags, NSString *characters, NSString *base, unsigned short code) {
     return [NSEvent keyEventWithType:kind location:NSZeroPoint modifierFlags:flags timestamp:0
                         windowNumber:0 context:nil characters:characters charactersIgnoringModifiers:base
-                           isARepeat:NO keyCode:code];
+                           isARepeat:repeat keyCode:code];
+}
+
+static NSEvent *key(NSEventType kind, NSUInteger flags, NSString *characters, NSString *base, unsigned short code) {
+    return repeatableKey(NO, kind, flags, characters, base, code);
 }
 
 int main(void) {
@@ -30,12 +42,27 @@ int main(void) {
         rds_callbacks callbacks = {0};
         KeyboardClient *client = [[[KeyboardClient alloc] initWithSocketPath:@"/unused" callbacks:&callbacks] autorelease];
         client.keys = [NSMutableArray array];
-        PortholeView *view = [[[PortholeView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)] autorelease];
+        PortholeView *view = [[[ReplacementView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)] autorelease];
         view.wid = 7;
         view.session = (rds_session *)client;
         [view keyDown:key(NSKeyDown, NSCommandKeyMask, @"f", @"f", 3)];
         [view keyUp:key(NSKeyUp, 0, @"f", @"f", 3)];
         assert(client.keys.count == 0);
+
+        [view keyDown:key(NSKeyDown, NSControlKeyMask, @"\016", @"n", 45)];
+        [view keyDown:repeatableKey(YES, NSKeyDown, 0, @"n", @"n", 45)];
+        [view keyUp:key(NSKeyUp, 0, @"n", @"n", 45)];
+        assert(client.keys.count == 0);
+        [view keyDown:key(NSKeyDown, NSControlKeyMask | NSShiftKeyMask, @"\016", @"N", 45)];
+        [view keyDown:repeatableKey(YES, NSKeyDown, NSControlKeyMask, @"\016", @"n", 45)];
+        [view keyUp:key(NSKeyUp, 0, @"n", @"n", 45)];
+        assert(client.keys.count == 2);
+        assert([client.keys[0][2] isEqual:@"N"] && [client.keys[1][2] isEqual:@"N"]);
+        [client.keys removeAllObjects];
+
+        [view sendCombo:@[@"control"] keyname:@"n" keyval:'n'];
+        assert(client.keys.count == 4 && [client.keys[1][2] isEqual:@"n"]);
+        [client.keys removeAllObjects];
 
         [view keyDown:key(NSKeyDown, NSControlKeyMask, @"\003", @"c", 8)];
         [view keyUp:key(NSKeyUp, 0, @"c", @"c", 8)];

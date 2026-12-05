@@ -21,6 +21,17 @@ int main(void) {
         assert(PortholeLiveMenuModifiers(@"f", NSControlKeyMask, find) == 0);
         assert(PortholeLiveMenuModifiers(@"f", NSCommandKeyMask | NSControlKeyMask, find)
             == (NSCommandKeyMask | NSControlKeyMask));
+        NSDictionary *replacements = @{@"cmd+n": @"ctrl+n", @"cmd+comma": @"ctrl+comma",
+            @"cmd+alt+c": @"ctrl+alt+c", @"cmd+v": @"@quit", @"n": @"ctrl+x",
+            @"cmd+commma": @"ctrl+x", @"cmd+cmd": @"ctrl+x", @"cmd+o": @"alt+o",
+            @"cmd+x": @"ctrl+bogus"};
+        NSSet *blocked = PortholeReplacedLinuxShortcuts(replacements);
+        assert(([blocked isEqualToSet:[NSSet setWithArray:@[@"ctrl+n", @"ctrl+comma", @"ctrl+alt+c"]]]));
+        assert([PortholeLinuxShortcutChord(@"N", NSControlKeyMask | NSShiftKeyMask)
+            isEqual:@"ctrl+shift+n"]);
+        assert([PortholeLinuxShortcutChord(@",", NSControlKeyMask) isEqual:@"ctrl+comma"]);
+        assert(!PortholeLinuxShortcutChord(@"n", NSControlKeyMask | NSCommandKeyMask));
+        assert(!PortholeLinuxShortcutChord(@"n", 0));
         PortholeKeyStroke *interrupt = PortholeRawKey(event(NSControlKeyMask, @"\003", @"c"));
         assert([interrupt.name isEqual:@"c"] && [interrupt.modifiers isEqual:@[@"control"]]);
 
@@ -30,7 +41,7 @@ int main(void) {
         PortholeKeyStroke *line = [PortholeEditingKeys(event(NSCommandKeyMask | NSShiftKeyMask, left, left)) firstObject];
         assert([line.name isEqual:@"Home"] && [line.modifiers isEqual:@[@"shift"]]);
         assert(PortholeEditingKeys(event(NSCommandKeyMask | NSControlKeyMask, left, left)).count == 0);
-        assert(PortholeEditingKeys(event(NSCommandKeyMask, @"\177", @"\177")).count == 2);
+        assert(PortholeEditingKeys(event(NSCommandKeyMask, @"\177", @"\177")).count == 0);
 
         NSArray *text = PortholeCommittedKeys(@"é€😀");
         assert(text.count == 3);
