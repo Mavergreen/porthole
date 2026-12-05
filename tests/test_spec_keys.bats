@@ -35,7 +35,7 @@ APP_FLAGS=\"--x='it''s' \\\$HOME\""
   [ "$(spec NATIVE_HOST_browser_FILE)" = '/etc/m /etc/c' ]
   [ "$(spec APP_USER)" = thunderbird ]
   [ "$(spec APP_HOME)" = /home/thunderbird ]
-  [ "$(spec APP_BIN)" = thunderbird ]
+  [ "$(spec APP_BIN)" = /usr/local/bin/porthole-thunderbird ]
   [ "$(spec EXTRA_ENV)" = 'A=1 B=two' ]
   [ "$(spec APP_FLAGS)" = "--x='it''s' \$HOME" ]
 }
