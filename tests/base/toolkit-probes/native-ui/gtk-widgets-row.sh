@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 # Sourced by the native UI matrix with the selected GTK fixture family.
 set -eu
 dir=/tmp/native-ui-fixture

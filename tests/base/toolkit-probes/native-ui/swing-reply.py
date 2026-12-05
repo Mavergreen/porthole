@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Deterministic wire responses for the public Swing API fixture."""
 
 import json

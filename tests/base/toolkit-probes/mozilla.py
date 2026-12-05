@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Ephemeral Firefox profile and loopback-only Marionette test, never user data."""
 import json
 import os

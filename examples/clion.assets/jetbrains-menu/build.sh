@@ -1,4 +1,5 @@
 #!/bin/sh
+# platform: host-agnostic -- runs in the Linux guest or its build
 set -eu
 ide=$(CDPATH= cd -- "${1:?usage: build.sh IDE-directory output-directory}" && pwd)
 output=${2:?output-directory}

@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 import wx
 from pathlib import Path
 app=wx.App(False);frame=wx.Frame(None,title='Synthetic wx chooser');frame.Show()

@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Return a native choice for requests from the real Qt Widgets probe."""
 
 import json

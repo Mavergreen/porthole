@@ -1,4 +1,5 @@
 #!/bin/sh
+# platform: host-agnostic -- runs in the Linux guest or its build
 # Synthetic peer and empty mapping fixture; never mounts or reads host files.
 set -eu
 mkdir -p /Mac/Users /Mac/Volumes

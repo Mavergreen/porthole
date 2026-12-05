@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 import subprocess,sys
 from pathlib import Path
 helper=sys.argv[1]

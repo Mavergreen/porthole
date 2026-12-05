@@ -195,8 +195,7 @@ static BOOL SendVideo(int fd, NSMutableDictionary *streams, NSMutableDictionary 
     return YES;
 }
 
-static void RunSession(int fd, NSString *app, NSData *salt, BOOL camera, BOOL (^captureAllowed)(void),
-                       void (^captureChanged)(BOOL)) {
+static void RunSession(int fd, NSString *app, NSData *salt, BOOL camera, BOOL (^captureAllowed)(void)) {
     struct timeval timeout = {0, 250000};
     int one = 1;
     if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
@@ -210,7 +209,6 @@ static void RunSession(int fd, NSString *app, NSData *salt, BOOL camera, BOOL (^
     BOOL connected = PublishDevices(fd, catalog);
     BOOL catalogReady = NO;
     uint32_t latestStream = 0;
-    BOOL capturing = NO;
     NSTimeInterval nextRefresh = [NSProcessInfo processInfo].systemUptime + 2;
     while (connected) {
         @autoreleasepool {
@@ -268,15 +266,6 @@ static void RunSession(int fd, NSString *app, NSData *salt, BOOL camera, BOOL (^
             }
             if (ready > 0 && !ReadFrame(fd, catalog, streams, endpoints, routes, &latestStream, &catalogReady, camera, captureAllowed)) break;
             if (captureAllowed() != microphone) continue;
-            BOOL inputActive = NO;
-            for (NSString *endpoint in [endpoints allValues]) {
-                PortholeDevice *device = catalog[endpoint];
-                if (camera || [device.kind isEqual:PortholeDeviceInput]) { inputActive = YES; break; }
-            }
-            if (inputActive != capturing) {
-                capturing = inputActive;
-                if (captureChanged) captureChanged(capturing);
-            }
             if (!(camera ? SendVideo(fd, streams, endpoints, routes) : SendCapture(fd, streams))) break;
         }
     }
@@ -284,11 +273,10 @@ static void RunSession(int fd, NSString *app, NSData *salt, BOOL camera, BOOL (^
     [endpoints release];
     [routes release];
     [streams release];
-    if (capturing && captureChanged) captureChanged(NO);
 }
 
 void PortholeRunDeviceSession(int fd, NSString *app, NSData *salt, BOOL camera, BOOL captureAllowed) {
-    RunSession(fd, app, salt, camera, ^BOOL { return captureAllowed; }, nil);
+    RunSession(fd, app, salt, camera, ^BOOL { return captureAllowed; });
 }
 
 @implementation PortholeDeviceBridge {
@@ -297,7 +285,6 @@ void PortholeRunDeviceSession(int fd, NSString *app, NSData *salt, BOOL camera, 
     NSData *_salt;
     dispatch_queue_t _worker;
     NSUInteger _generation;
-    BOOL _capturing;
     BOOL _running;
     BOOL _captureAllowed;
     BOOL _camera;
@@ -314,10 +301,6 @@ void PortholeRunDeviceSession(int fd, NSString *app, NSData *salt, BOOL camera, 
         _socket = -1;
     }
     return self;
-}
-
-- (BOOL)captureInUse {
-    @synchronized(self) { return _capturing; }
 }
 
 - (BOOL)running {
@@ -360,10 +343,6 @@ void PortholeRunDeviceSession(int fd, NSString *app, NSData *salt, BOOL camera, 
                     @synchronized(self) {
                         return generation == _generation && _captureAllowed;
                     }
-                }, ^(BOOL activeCapture) {
-                    @synchronized(self) {
-                        if (generation == _generation) _capturing = activeCapture;
-                    }
                 });
             }
             @synchronized(self) {
@@ -379,7 +358,6 @@ void PortholeRunDeviceSession(int fd, NSString *app, NSData *salt, BOOL camera, 
     @synchronized(self) {
         _generation++;
         _running = NO;
-        _capturing = NO;
         if (_socket >= 0) shutdown(_socket, SHUT_RDWR);
     }
 }

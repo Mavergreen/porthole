@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """A named userspace PipeWire camera fed with bounded 640x480 BGRA frames."""
 
 import json

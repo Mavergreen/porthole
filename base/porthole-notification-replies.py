@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Feature-checked generic Xpra notification reply support (no app-specific send).
 
 Append install_forwarder(globals()) to xpra.dbus.notifications and

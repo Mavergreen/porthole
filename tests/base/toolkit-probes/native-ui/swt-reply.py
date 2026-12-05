@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Deterministic response for the real SWT GTK3 GtkMessageDialog."""
 import json
 import os

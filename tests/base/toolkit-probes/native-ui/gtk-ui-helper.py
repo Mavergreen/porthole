@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Test helper for use only in the disposable toolkit image."""
 import json
 import os

@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Pack just the synthetic Electron probe, using the documented ASAR envelope."""
 import json
 from pathlib import Path

@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Audio control and PCM over one private Porthole socket.
 
 Each frame starts with a one-byte type and a four-byte big-endian payload size.
@@ -146,10 +147,10 @@ class AudioSession:
             device = AudioDevice(**data)
             device.validate()
             devices.append(device)
-        defaults = [device.pulse_name for device in devices if device.kind == 'input' and device.system_default]
-        if len(defaults) > 1:
+        default_names = [device.pulse_name for device in devices if device.kind == 'input' and device.system_default]
+        if len(default_names) > 1:
             raise ValueError('duplicate default audio input')
-        if not defaults:
+        if not default_names:
             pulse.set_default_input(None)
         desired = {device.pulse_name: device for device in devices}
         if len(desired) != len(devices) or len(desired) > 64:
@@ -160,9 +161,9 @@ class AudioSession:
         # Holding the old endpoint in place while it is being used prevents
         # PulseAudio rescuing the app's active stream to another device.
         pulse.replace([*devices, *missing])
-        if defaults and defaults[0] in pulse.endpoints:
+        if default_names and default_names[0] in pulse.endpoints:
             try:
-                pulse.set_default_input(defaults[0])
+                pulse.set_default_input(default_names[0])
             except subprocess.SubprocessError:
                 pass
         self._devices = desired

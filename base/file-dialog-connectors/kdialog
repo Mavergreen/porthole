@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Forward representable file and UI commands to the Mac."""
 import json
 import os

@@ -109,12 +109,9 @@ Use the Linux app’s picker to choose a specific device. Mac microphones
 are available by default in audio-enabled presets.
 
 Presets with `CAMERA=yes` expose cameras to apps that support the PipeWire
-Camera portal. Mac cameras are available by default. Turn off **Forward Mac
-Cameras** in the app menu to opt out for that app.
-The camera control shows when capture is in use. Capture starts
-when the Linux app opens an enabled device and ends when the stream closes or
-forwarding is disabled. These features require a matching viewer and container
-image. Multiple apps can see the same hardware. Simultaneous access to a
+Camera portal. Capture starts when the Linux app opens a camera and
+ends when the stream closes. These features require a matching viewer and
+container image. Multiple apps can see the same hardware. Simultaneous access to a
 physical input depends on the device and its driver.
 
 ## Keyboard shortcuts and text input

@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Stdio/D-Bus broker state tests; actual Xpra integration is opt-in."""
 import importlib.machinery
 import importlib.util

@@ -15,5 +15,5 @@ teardown() { rm -rf "$WORK"; }
 }
 @test "presets without assets do not acquire a COPY dependency" {
   "$ENGINE/bin/generate-viewer" "$WORK/probe.conf" --out "$WORK/out" >/dev/null
-  ! grep -q 'COPY preset-assets' "$WORK/out/probe/Dockerfile"
+  if grep -q 'COPY preset-assets' "$WORK/out/probe/Dockerfile"; then return 1; fi
 }

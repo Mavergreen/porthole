@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Deterministic native helper for JavaFX 11 standard dialogs."""
 import json
 import sys

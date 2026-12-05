@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Receive Mac frames on a private camera socket and publish PipeWire nodes."""
 
 from dataclasses import dataclass

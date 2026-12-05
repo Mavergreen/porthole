@@ -77,5 +77,5 @@ teardown() { rm -rf "$W"; }
   run sh "$TOOL" ensure
   [ "$status" -ne 0 ]; [[ "$output" == *endpoint* ]]
   [ ! -e "$W/vmrun.log" ]
-  ! /usr/bin/grep '^ssh ' "$W/machine.log"
+  if /usr/bin/grep '^ssh ' "$W/machine.log"; then return 1; fi
 }

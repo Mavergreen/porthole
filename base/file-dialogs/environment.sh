@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 # Sourced before the application; all apps use the same native chooser service.
 export GTK_USE_PORTAL=1
 export QT_QPA_PLATFORMTHEME=xdgdesktopportal

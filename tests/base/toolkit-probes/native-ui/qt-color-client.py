@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Echo an exact 16-bit color from the deterministic Qt color peer."""
 
 import json

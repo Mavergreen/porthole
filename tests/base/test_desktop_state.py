@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Host-only badge state tests; D-Bus integration is opt-in on Linux."""
 import importlib.machinery
 import importlib.util

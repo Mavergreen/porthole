@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Let the real GTK print-document renderer consume the selected range."""
 
 import gi

@@ -1085,9 +1085,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
             [upd setHidden:NO]; [upd setTitle:@"Restart to Update"]; [upd setAction:@selector(menuRestartToUpdate:)]; break;
     }
 }
-// The app's own About: its launcher opens it in the running container.
+// The app's own About can travel on the live menu connection.
 - (void)menuAboutApp:(id)s {
     (void)s;
+    if ([_remoteMenu invokeAppAction:@"about"]) return;
     NSString *launcher = [[[NSBundle mainBundle] resourcePath]
                           stringByAppendingPathComponent:[@"bin" stringByAppendingPathComponent:[self appSlug]]];
     PortholeRunDetached(@[launcher, @"--about"]);
@@ -1224,10 +1225,6 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
              action:@selector(orderFrontStandardAboutPanel:) key:@"" target:nil];
     // Check for Updates… / Restart to Update; menuNeedsUpdate: decides which, as the menu opens.
     [[self item:appMenu title:@"Check for Updates\u2026" action:@selector(menuCheckForUpdates:) key:@"" target:self] setTag:2];
-    NSMenuItem *camera = [self item:appMenu title:@"Forward Mac Cameras"
-                              action:@selector(toggleCameraForwarding:) key:@"" target:self];
-    camera.tag = 310;
-    camera.hidden = YES;
     [appMenu setDelegate:self];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [self item:appMenu title:[@"Hide " stringByAppendingString:app] action:@selector(hide:) key:@"h" target:nil];
@@ -1410,7 +1407,6 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [self performSelector:@selector(syncDockPresence) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
 }
 static NSString * const PortholeMicrophoneForwardingKey = @"PortholeMicrophoneForwarding";
-static NSString * const PortholeCameraForwardingKey = @"PortholeCameraForwarding";
 static NSString * const PortholeDeviceSaltKey = @"PortholeDeviceSalt";
 
 static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString *key) {
@@ -1445,22 +1441,8 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     _deviceBridge.captureAllowed = PortholeCaptureForwardingEnabled(defaults, PortholeMicrophoneForwardingKey);
     if (_deviceBridge && !_deviceBridge.running) [_deviceBridge start];
 
-    NSMenuItem *camera = [[[NSApp mainMenu] itemAtIndex:0].submenu itemWithTag:310];
-    camera.hidden = _cameraBridge == nil;
-    if (!_cameraBridge) return;
-    _cameraBridge.captureAllowed = PortholeCaptureForwardingEnabled(defaults, PortholeCameraForwardingKey);
-    if (!_cameraBridge.running) [_cameraBridge start];
-    camera.title = _cameraBridge.captureInUse ? @"Forward Mac Cameras (In Use)" : @"Forward Mac Cameras";
-    camera.state = _cameraBridge.captureAllowed ? NSOnState : NSOffState;
-}
-
-- (void)toggleCameraForwarding:(id)sender {
-    if (!_cameraBridge || _sessionEnded || _deviceBridgeSleeping) return;
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    BOOL enable = !PortholeCaptureForwardingEnabled(defaults, PortholeCameraForwardingKey);
-    [defaults setBool:enable forKey:PortholeCameraForwardingKey];
-    if (!enable) [_cameraBridge stop];
-    [self refreshDeviceBridge];
+    _cameraBridge.captureAllowed = YES;
+    if (_cameraBridge && !_cameraBridge.running) [_cameraBridge start];
 }
 
 - (void)audioDevicesWillSleep:(NSNotification *)notification {

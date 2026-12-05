@@ -1,4 +1,5 @@
 #!/bin/sh
+# platform: host-agnostic -- runs in the Linux guest or its build
 set -eu
 family=$1
 src=/src/tests/base/toolkit-probes/extended

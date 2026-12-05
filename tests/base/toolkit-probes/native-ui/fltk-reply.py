@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Deterministic native helper for the real FLTK event-loop fixture."""
 import json
 import os

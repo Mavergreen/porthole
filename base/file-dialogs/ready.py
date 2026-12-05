@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Activate the chooser frontend/backend on Xpra's inherited session bus."""
 import dbus
 from dbus.mainloop.glib import DBusGMainLoop

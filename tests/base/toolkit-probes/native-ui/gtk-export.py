@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """A GTK client for a form unrelated to a Signal timer."""
 import json
 import os

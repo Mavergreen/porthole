@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 # Sourced by the synthetic Xpra matrix in a Qt 6 developer image.
 set -eu
 probe=/tmp/native-ui-fixture/tests/base/toolkit-probes/native-ui/qt-color-probe.cpp

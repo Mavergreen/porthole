@@ -52,6 +52,13 @@ int main(void) {
         assert(strstr(buf, "\"guestMacKeymap\":true"));
         writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":true}");
 
+        assert(![rp invokeAppAction:@"about"]);
+        writeLine(sv[0], @"{\"t\":\"actions\",\"actions\":[\"about\"]}");
+        pump(^BOOL{ return [rp invokeAppAction:@"about"]; });
+        n = recv(sv[0], buf, sizeof(buf)-1, MSG_DONTWAIT); assert(n > 0); buf[n] = 0;
+        assert(strstr(buf, "\"action\"") && strstr(buf, "\"about\""));
+        assert(![rp invokeAppAction:@"unadvertised"]);
+
         // Producer sends a menu snapshot.
         writeLine(sv[0], @"{\"t\":\"menu\",\"revision\":7,\"root\":[{\"id\":1,\"role\":\"submenu\","
                           "\"label\":\"File\",\"children\":[{\"id\":2,\"role\":\"item\","
@@ -96,6 +103,7 @@ int main(void) {
         close(sv[0]);
         pump(^BOOL{ return del.ended; });
         assert(del.ended && !rp.guestMacKeymapActive);
+        assert(![rp invokeAppAction:@"about"]);
 
         // An AT-SPI producer can send bye on a startup timeout without closing
         // its end. Retire that socket before attempting another connection.

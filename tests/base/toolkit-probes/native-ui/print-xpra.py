@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Exercise the private print service against the isolated Xpra peer."""
 import json
 import secrets

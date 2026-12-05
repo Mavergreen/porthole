@@ -1,4 +1,5 @@
 #!/bin/sh
+# platform: host-agnostic -- runs in the Linux guest or its build
 # One disposable Linux session per capability probe; no user data or host filesystem mounts.
 set -eu
 image=${1:?usage: native_ui_matrix.sh probe-image family}

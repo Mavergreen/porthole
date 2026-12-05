@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 fixture=/tmp/native-ui-fixture/tests/base/toolkit-probes/native-ui
 case "$family" in
     electron) runtime=/opt/Signal; executable=signal-desktop ;;

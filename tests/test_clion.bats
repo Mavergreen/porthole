@@ -38,7 +38,7 @@ load test_helper
   [ -x "$work/clion/preset-assets/jetbrains-menu/build.sh" ]
   grep -q 'PORTHOLE_JETBRAINS_MENU_SOCKET=/run/user/1000/porthole-menu.sock' "$work/clion/start-clion-gui.sh"
   grep -q 'jetbrains-menu/build.sh /opt/clion /opt/clion/plugins' "$work/clion/Dockerfile"
-  ! grep -q 'at-spi-bus-launcher' "$work/clion/clion-child.sh"
+  if grep -q 'at-spi-bus-launcher' "$work/clion/clion-child.sh"; then return 1; fi
   cmp "$work/clion/Dockerfile" "$root/examples/clion/Dockerfile"
   cmp "$work/clion/start-clion-gui.sh" "$root/examples/clion/start-clion-gui.sh"
   diff -qr "$work/clion/preset-assets" "$root/examples/clion/preset-assets"
