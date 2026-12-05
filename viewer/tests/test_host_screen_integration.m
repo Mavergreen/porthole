@@ -5,6 +5,99 @@
 #include <assert.h>
 #include <sys/stat.h>
 
+@interface MenuFixture : PortholeAppDelegate
+@property(nonatomic, copy) NSString *fixtureSlug;
+@end
+@implementation MenuFixture
+- (NSString *)appSlug { return _fixtureSlug; }
+- (void)dealloc { [_fixtureSlug release]; [super dealloc]; }
+@end
+
+@interface ActivationFixture : NSObject
+@property(nonatomic, readonly) NSApplicationActivationPolicy activationPolicy;
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy;
+@property(nonatomic, getter=isActive) BOOL active;
+@property(nonatomic) BOOL activateSucceeds;
+@property(nonatomic) NSUInteger activationRequests;
+@property(nonatomic) NSUInteger fallbackRequests;
+@end
+@implementation ActivationFixture
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy {
+    _activationPolicy = policy;
+    return YES;
+}
+- (BOOL)activateWithOptions:(NSApplicationActivationOptions)options {
+    assert(_activationPolicy == NSApplicationActivationPolicyRegular);
+    assert(options == NSApplicationActivateIgnoringOtherApps);
+    _activationRequests++;
+    return _activateSucceeds;
+}
+- (void)activateIgnoringOtherApps:(BOOL)flag {
+    assert(_activationPolicy == NSApplicationActivationPolicyRegular);
+    assert(flag);
+    _fallbackRequests++;
+}
+@end
+
+static void checkForegroundActivation(void) {
+    ActivationFixture *f = [[[ActivationFixture alloc] init] autorelease];
+    [f setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    f.active = YES;
+    f.activateSucceeds = YES;
+    PortholeActivateAppWithMenu((id)f, (id)f);
+    assert(f.activationRequests == 1 && f.fallbackRequests == 0);
+    PortholeActivateAppWithMenu((id)f, (id)f);
+    assert(f.activationRequests == 1); // Already foreground and regular.
+    f.active = NO;
+    f.activateSucceeds = NO;
+    PortholeActivateAppWithMenu((id)f, (id)f);
+    assert(f.activationRequests == 2 && f.fallbackRequests == 1);
+}
+
+@interface OpenFixture : PortholeAppDelegate
+@property(nonatomic) BOOL activationRequested;
+@property(nonatomic) NSUInteger raised;
+@end
+@implementation OpenFixture
+- (void)activateForAppWindow { _activationRequested = YES; }
+- (void)showFront {
+    assert(_activationRequested);
+    _activationRequested = NO;
+    _raised++;
+}
+@end
+
+static void checkUserOpenPaths(void) {
+    OpenFixture *d = [[OpenFixture alloc] initWithHeldLaunch:nil held:0 hostScreenState:nil];
+    // The fake window tracks the order of events without making this test frontmost.
+    NSMutableDictionary *windows = [NSMutableDictionary dictionaryWithObject:d forKey:@1];
+    [d setValue:windows forKey:@"windows"];
+    [d setValue:@1 forKey:@"mainWid"];
+    [d menuOpenMain:nil];
+    [d applicationShouldHandleReopen:NSApp hasVisibleWindows:YES];
+    [d notificationNavigationDidOpen:nil];
+    assert(d.raised == 3);
+    [windows removeAllObjects];
+    [d release];
+}
+
+static void checkAppMenus(void) {
+    [NSApplication sharedApplication];
+    MenuFixture *d = [[[MenuFixture alloc] initWithHeldLaunch:nil held:0 hostScreenState:nil] autorelease];
+    for (NSString *slug in @[@"signal-desktop", @"1password"]) {
+        d.fixtureSlug = slug;
+        NSMenu *appMenu = [[d buildMainMenu] itemAtIndex:0].submenu;
+        assert(![appMenu itemWithTitle:@"Notifications"]);
+        assert(![appMenu itemWithTitle:@"Sound Output"]);
+        assert(![appMenu itemWithTitle:@"Forward Mac Microphones"]);
+        assert([appMenu itemWithTitle:@"Forward Mac Cameras"]);
+        NSMenu *tray = [d buildTrayMenu];
+        assert(![tray itemWithTitle:@"Notifications"]);
+        if ([slug isEqualToString:@"1password"])
+            assert([tray indexOfItemWithTarget:d andAction:@selector(menuQuickAccess:)] >= 0);
+    }
+}
+
 static void spin(void) {
     NSDate *until = [NSDate dateWithTimeIntervalSinceNow:0.15];
     while ([until timeIntervalSinceNow] > 0)
@@ -15,6 +108,9 @@ static NSString *readLog(NSString *path) {
 }
 int main(void) {
     @autoreleasepool {
+        checkAppMenus();
+        checkForegroundActivation();
+        checkUserOpenPaths();
         char temp[] = "/tmp/porthole-screen-integration.XXXXXX";
         assert(mkdtemp(temp)); NSString *dir = [NSString stringWithUTF8String:temp];
         NSString *command = [dir stringByAppendingPathComponent:@"deliver"];

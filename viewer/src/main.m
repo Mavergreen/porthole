@@ -44,11 +44,21 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     return state;
 }
 
+static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication *process) {
+    // An accessory can become active and show a window, but it cannot own the menu bar.
+    BOOL promoted = [app activationPolicy] != NSApplicationActivationPolicyRegular;
+    if (promoted) [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+    if ((promoted || ![app isActive] || ![process isActive]) &&
+        ![process activateWithOptions:NSApplicationActivateIgnoringOtherApps])
+        [app activateIgnoringOtherApps:YES];
+}
+
 // The native (Cocoa) shell. It drives a remote-display session through the
 // remote_display C interface and renders/handles input via NSWindow/NSEvent/
 // NSPasteboard. It knows nothing about Xpra beyond asking for that backend.
 @interface PortholeAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate, PortholeMenuStaticInvoker,
                                            PortholeLaunchSessionDelegate, PortholeLaunchFeedbackSink, PortholeNotificationsDelegate, PortholeBadgeMonitorDelegate, PortholeReplyRecoveryDelegate, PortholeNotificationNavigationDelegate, PortholeFileDialogsDelegate>
+- (void)activateForAppWindow;
 - (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent;
 - (void)windowWid:(long)wid retitled:(NSString *)title;
 - (void)windowWid:(long)wid resizedTo:(NSSize)size;
@@ -267,6 +277,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         andSelector:@selector(getURL:withReplyEvent:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
 }
 - (void)applicationDidBecomeActive:(NSNotification *)n { _launchedAtLogin = NO; }
+- (void)activateForAppWindow {
+    _launchedAtLogin = NO;
+    PortholeActivateAppWithMenu(NSApp, [NSRunningApplication currentApplication]);
+}
 - (void)getURL:(NSAppleEventDescriptor *)e withReplyEvent:(NSAppleEventDescriptor *)reply {
     NSString *url = [[e paramDescriptorForKeyword:keyDirectObject] stringValue];
     if (url.length) [self openURLs:[_urls add:url]];
@@ -340,7 +354,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // PortholeLaunchFeedbackSink: what the launch shows, as the feedback policy decides.
 - (void)feedbackShowWindow {
     [[self launchWindow] show];
-    [NSApp activateIgnoringOtherApps:YES];
+    [self activateForAppWindow];
 }
 - (void)feedbackCloseWindow { [_launchWindow close]; }
 - (void)feedbackSchedule:(PortholeFeedbackTimer)timer after:(NSTimeInterval)seconds {
@@ -516,9 +530,6 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(scheduleDockSync:) name:note object:nil];
 
-    // Bare-binary launches (not via LaunchServices) don't auto-activate, so a
-    // freshly created window can sit behind the terminal until activation changes.
-    [NSApp activateIgnoringOtherApps:YES];
 }
 
 // Cmd-Shift-Space: summon Quick Access directly (native 1Password's hotkey opens
@@ -562,6 +573,12 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     _windows[@(wid)] = w;
     if (!overrideRedirect && !_mainWid) _mainWid = wid;   // first normal window
     w.closeTellsApp = PortholeCloseTellsApp(wid == _mainWid, overrideRedirect);
+    if (!overrideRedirect && action == PortholeWindowActivate) {
+        [self activateForAppWindow];
+        [w showFront];
+    } else if (!overrideRedirect) {
+        [w.nativeWindow orderFront:nil];
+    }
     // A tray was just clicked/hotkeyed -> this OR window is 1Password's Quick
     // Access panel; show it centered (where modern 1Password puts it) rather than
     // at its remote position relative to the main window.
@@ -569,14 +586,11 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         [w centerOnScreen];
         [w makeKeyPopup];   // Quick Access owns the keyboard itself (no main window needed)
         _trayPopupPending = NO;
-    }
-    [w release];   // dictionary retains it
-    if (action == PortholeWindowActivate) {
-        // NSRunningApplication activation is more reliable for a process that started
-        // life without a window (we connect first, windows arrive ~130ms later).
         [[NSRunningApplication currentApplication]
             activateWithOptions:NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps];
     }
+    [w release];   // dictionary retains it
+    if (!overrideRedirect) [self scheduleDockSync:nil];
 }
 
 - (void)raiseWindowWid:(long)wid {
@@ -852,7 +866,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)notificationNavigationDidOpen:(PortholeNotificationNavigation *)navigation {
     (void)navigation;
     _launchedAtLogin = NO;
-    [NSApp activateIgnoringOtherApps:YES];
+    [self activateForAppWindow];
     // Signal resolved and opened the saved target. A client-side hidden main
     // window still needs to be exposed; a tray toggle could hide it again.
     if (_mainWid && _windows[@(_mainWid)]) [_windows[@(_mainWid)] showFront];
@@ -872,12 +886,12 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         if (_preparing) { _openAfterPrepare = YES; return; }
         _launchedAtLogin = NO;
         if (_session && _appShownSomething) [self menuOpenMain:nil];
-        else [NSApp activateIgnoringOtherApps:YES]; // ordinary startup will show its first window
+        else [self activateForAppWindow]; // ordinary startup will show its first window
         return;
     }
     // Focus can make the app close this notification. Send its action first.
     rds_notification_action(_session, nid, "default");
-    [NSApp activateIgnoringOtherApps:YES];
+    [self activateForAppWindow];
     if (_mainWid && _windows[@(_mainWid)]) [_windows[@(_mainWid)] showFront];
     // The action itself reopens a hidden remote window; a tray toggle could hide it again.
 }
@@ -897,8 +911,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     PortholeReplyRecovery *recovery = [[[PortholeReplyRecovery alloc] initWithText:text status:status] autorelease];
     recovery.delegate = self;
     [_replyRecoveryWindows addObject:recovery];
+    [self activateForAppWindow];
     [recovery showWindow:nil];
-    [NSApp activateIgnoringOtherApps:YES];
 }
 - (void)replyRecoveryOpenApp:(PortholeReplyRecovery *)recovery {
     (void)recovery;
@@ -1033,8 +1047,6 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     } else {
         [m addItem:[NSMenuItem separatorItem]];
     }
-    NSMenuItem *notifications=[m addItemWithTitle:@"Notifications" action:NULL keyEquivalent:@""];
-    notifications.tag=307; notifications.submenu=[[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
     [self addItemTo:m title:@"Quit" shortcut:nil action:@selector(menuQuit:) tabLoc:tabLoc];
     return m;
 }
@@ -1059,13 +1071,6 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // As on a modern Mac, the 1Password tray menu's Lock grays out while the app is locked.
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     [[menu itemWithTag:1] setEnabled:PortholeLockItemEnabled([_titles allValues])];
-    NSMenuItem *notifications = [menu itemWithTag:307];
-    if (notifications) {
-        notifications.submenu=[_notifications actionsMenu] ?: [[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
-        notifications.enabled=notifications.submenu.numberOfItems>0;
-    }
-    NSMenuItem *soundOutput = [menu itemWithTag:308];
-    if (soundOutput) soundOutput.submenu = [self soundOutputMenu];
     NSMenuItem *upd = [menu itemWithTag:2];
     if (!upd) return;
     NSString *cache = [[[NSProcessInfo processInfo] environment][@"PORTHOLE_CACHE_DIR"] length]
@@ -1219,19 +1224,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
              action:@selector(orderFrontStandardAboutPanel:) key:@"" target:nil];
     // Check for Updates… / Restart to Update; menuNeedsUpdate: decides which, as the menu opens.
     [[self item:appMenu title:@"Check for Updates\u2026" action:@selector(menuCheckForUpdates:) key:@"" target:self] setTag:2];
-    NSMenuItem *notifications=[appMenu addItemWithTitle:@"Notifications" action:NULL keyEquivalent:@""];
-    notifications.tag=307; notifications.submenu=[[[NSMenu alloc] initWithTitle:@"Notifications"] autorelease];
-    NSMenuItem *soundOutput = [appMenu addItemWithTitle:@"Sound Output" action:NULL keyEquivalent:@""];
-    soundOutput.tag = 308;
-    NSMenuItem *microphone = [self item:appMenu title:@"Forward Mac Microphones"
-                                  action:@selector(toggleMicrophoneForwarding:) key:@"" target:self];
-    microphone.tag = 309;
-    microphone.hidden = YES;
     NSMenuItem *camera = [self item:appMenu title:@"Forward Mac Cameras"
                               action:@selector(toggleCameraForwarding:) key:@"" target:self];
     camera.tag = 310;
     camera.hidden = YES;
-    soundOutput.submenu = [[[NSMenu alloc] initWithTitle:@"Sound Output"] autorelease];
     [appMenu setDelegate:self];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [self item:appMenu title:[@"Hide " stringByAppendingString:app] action:@selector(hide:) key:@"h" target:nil];
@@ -1315,7 +1311,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)focusMainThenShortcut:(NSString *)keyname keyval:(uint32_t)keyval shift:(BOOL)shift {
     PortholeWindow *mainWin = _mainWid ? _windows[@(_mainWid)] : nil;
     if (!mainWin) return;
-    [NSApp activateIgnoringOtherApps:YES];
+    [self activateForAppWindow];
     [mainWin showFront];
     [mainWin sendControlShortcut:keyname keyval:keyval shift:shift];
 }
@@ -1325,7 +1321,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // 1Password re-create/show its window (that toggle is what closed it).
 - (void)menuOpenMain:(id)s {
     (void)s;
-    [NSApp activateIgnoringOtherApps:YES];
+    [self activateForAppWindow];
     if (_mainWid && _windows[@(_mainWid)]) { [_windows[@(_mainWid)] showFront]; return; }
     NSNumber *twid = [[_trays allKeys] firstObject];
     if (twid) { long t = [twid longValue]; rds_button(_session, t, 1, 1, 0, 0); rds_button(_session, t, 1, 0, 0, 0); }
@@ -1396,13 +1392,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [self syncDockPresence];
 }
 - (void)syncDockPresence {
+    BOOL hasWindow = [self hasVisibleAppWindow];
     NSApplicationActivationPolicy want =
-        PortholeWantsDockIcon([self hasVisibleAppWindow], _trays.count, [_badgeCount longLongValue] > 0)
+        PortholeWantsDockIcon(hasWindow, _trays.count, [_badgeCount longLongValue] > 0)
             ? NSApplicationActivationPolicyRegular
             : NSApplicationActivationPolicyAccessory;
     if ([NSApp activationPolicy] == want) return;
-    [NSApp setActivationPolicy:want];
-    if (want == NSApplicationActivationPolicyRegular && [self hasVisibleAppWindow]) [NSApp activateIgnoringOtherApps:YES];
+    if (want == NSApplicationActivationPolicyRegular && [NSApp isActive] && hasWindow)
+        [self activateForAppWindow];
+    else [NSApp setActivationPolicy:want];
 }
 // Window notifications fire mid-transition (a closing window still reports visible), so
 // re-evaluate on the next runloop turn.
@@ -1411,7 +1409,6 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(syncDockPresence) object:nil];
     [self performSelector:@selector(syncDockPresence) withObject:nil afterDelay:0 inModes:@[NSRunLoopCommonModes]];
 }
-static NSString * const PortholeSoundOutputKey = @"PortholeSoundOutputUID";
 static NSString * const PortholeMicrophoneForwardingKey = @"PortholeMicrophoneForwarding";
 static NSString * const PortholeCameraForwardingKey = @"PortholeCameraForwarding";
 static NSString * const PortholeDeviceSaltKey = @"PortholeDeviceSalt";
@@ -1440,40 +1437,30 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     return [[PortholeDeviceBridge alloc] initWithSocketPath:path app:app salt:salt camera:camera];
 }
 
-- (void)refreshCaptureMenu:(NSInteger)tag bridge:(PortholeDeviceBridge *)bridge preference:(NSString *)key
-                     name:(NSString *)name {
-    NSMenuItem *item = [[[NSApp mainMenu] itemAtIndex:0].submenu itemWithTag:tag];
-    item.hidden = bridge == nil;
-    if (!bridge) return;
-    bridge.captureAllowed = PortholeCaptureForwardingEnabled([NSUserDefaults standardUserDefaults], key);
-    if (!bridge.running) [bridge start];
-    item.title = bridge.captureInUse ? [name stringByAppendingString:@" (In Use)"] : name;
-    item.state = bridge.captureAllowed ? NSOnState : NSOffState;
-}
-
 - (void)refreshDeviceBridge {
     if (_deviceBridgeSleeping || _sessionEnded) return;
     if (!_deviceBridge) _deviceBridge = [self newDeviceBridgeForCamera:NO];
     if (!_cameraBridge) _cameraBridge = [self newDeviceBridgeForCamera:YES];
-    [self refreshCaptureMenu:309 bridge:_deviceBridge preference:PortholeMicrophoneForwardingKey name:@"Forward Mac Microphones"];
-    [self refreshCaptureMenu:310 bridge:_cameraBridge preference:PortholeCameraForwardingKey name:@"Forward Mac Cameras"];
-}
-
-- (void)toggleCapturePreference:(NSString *)key {
-    if (_sessionEnded || _deviceBridgeSleeping) return;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    BOOL enabled = !PortholeCaptureForwardingEnabled(defaults, key);
-    [defaults setBool:enabled forKey:key];
-    if (!enabled && [key isEqual:PortholeCameraForwardingKey]) [_cameraBridge stop];
-    [self refreshDeviceBridge];
-}
+    _deviceBridge.captureAllowed = PortholeCaptureForwardingEnabled(defaults, PortholeMicrophoneForwardingKey);
+    if (_deviceBridge && !_deviceBridge.running) [_deviceBridge start];
 
-- (void)toggleMicrophoneForwarding:(id)sender {
-    if (_deviceBridge) [self toggleCapturePreference:PortholeMicrophoneForwardingKey];
+    NSMenuItem *camera = [[[NSApp mainMenu] itemAtIndex:0].submenu itemWithTag:310];
+    camera.hidden = _cameraBridge == nil;
+    if (!_cameraBridge) return;
+    _cameraBridge.captureAllowed = PortholeCaptureForwardingEnabled(defaults, PortholeCameraForwardingKey);
+    if (!_cameraBridge.running) [_cameraBridge start];
+    camera.title = _cameraBridge.captureInUse ? @"Forward Mac Cameras (In Use)" : @"Forward Mac Cameras";
+    camera.state = _cameraBridge.captureAllowed ? NSOnState : NSOffState;
 }
 
 - (void)toggleCameraForwarding:(id)sender {
-    if (_cameraBridge) [self toggleCapturePreference:PortholeCameraForwardingKey];
+    if (!_cameraBridge || _sessionEnded || _deviceBridgeSleeping) return;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL enable = !PortholeCaptureForwardingEnabled(defaults, PortholeCameraForwardingKey);
+    [defaults setBool:enable forKey:PortholeCameraForwardingKey];
+    if (!enable) [_cameraBridge stop];
+    [self refreshDeviceBridge];
 }
 
 - (void)audioDevicesWillSleep:(NSNotification *)notification {
@@ -1487,57 +1474,15 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     [self refreshDeviceBridge];
 }
 
-- (NSString *)selectedSoundOutputUID {
-    return [[NSUserDefaults standardUserDefaults] stringForKey:PortholeSoundOutputKey];
-}
-
 - (void)refreshSoundOutput {
-    NSString *chosen = [self selectedSoundOutputUID];
-    if (chosen) {
-        BOOL available = PortholeDeviceWithUID([PortholeDeviceInventory audioDevices], PortholeDeviceOutput, chosen) != nil;
-        [_audio setOutputDeviceUID:chosen available:available];
-    } else {
-        NSString *uid = [PortholeDeviceInventory defaultAudioDeviceUIDForKind:PortholeDeviceOutput];
-        [_audio setOutputDeviceUID:uid available:uid != nil];
-    }
+    NSString *uid = [PortholeDeviceInventory defaultAudioDeviceUIDForKind:PortholeDeviceOutput];
+    [_audio setOutputDeviceUID:uid available:uid != nil];
 }
 
 - (void)refreshSoundOutput:(NSTimer *)timer {
     (void)timer;
     [self refreshSoundOutput];
     [self refreshDeviceBridge];
-}
-
-- (void)selectSoundOutput:(NSMenuItem *)item {
-    NSString *uid = item.representedObject;
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    if (uid) {
-        if (!PortholeDeviceWithUID([PortholeDeviceInventory audioDevices], PortholeDeviceOutput, uid)) return;
-        [defaults setObject:uid forKey:PortholeSoundOutputKey];
-    } else [defaults removeObjectForKey:PortholeSoundOutputKey];
-    [self refreshSoundOutput];
-}
-
-- (NSMenu *)soundOutputMenu {
-    NSMenu *menu = [[[NSMenu alloc] initWithTitle:@"Sound Output"] autorelease];
-    NSString *selected = [self selectedSoundOutputUID];
-    NSArray *devices = [PortholeDeviceInventory audioDevices];
-    NSString *defaultUID = [PortholeDeviceInventory defaultAudioDeviceUIDForKind:PortholeDeviceOutput];
-    PortholeDevice *hardware = PortholeDeviceWithUID(devices, PortholeDeviceOutput, defaultUID);
-    PortholeDevice *systemDevice = [PortholeDevice defaultAudioDeviceWithKind:PortholeDeviceOutput deviceName:hardware.name];
-    NSMenuItem *system = [self item:menu title:systemDevice.name action:@selector(selectSoundOutput:) key:@"" target:self];
-    system.state = selected ? NSOffState : NSOnState;
-    for (PortholeDevice *device in devices) {
-        if (![device.kind isEqual:PortholeDeviceOutput]) continue;
-        NSMenuItem *item = [self item:menu title:device.name action:@selector(selectSoundOutput:) key:@"" target:self];
-        item.representedObject = device.uid;
-        item.state = [selected isEqual:device.uid] ? NSOnState : NSOffState;
-    }
-    if (selected && !PortholeDeviceWithUID(devices, PortholeDeviceOutput, selected)) {
-        NSMenuItem *missing = [menu addItemWithTitle:@"Selected Output Unavailable" action:NULL keyEquivalent:@""];
-        missing.state = NSOnState;
-    }
-    return menu;
 }
 
 // Forwarded app audio (mp3 chunk, or nil = stream stopped) -> the player.

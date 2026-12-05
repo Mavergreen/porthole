@@ -37,15 +37,14 @@ needs several gigabytes of free Docker VM storage.
 ## Audio and cameras
 
 Presets with `AUDIO=yes` expose named Mac audio devices in the Linux app's
-audio picker. **Sound Output** in the Mac app routes the regular Xpra playback.
-Use the app's own picker to choose a specific device. Mac inputs are available
-by default. Turn off **Forward Mac Microphones** in the app menu to opt out for
-that app.
+audio picker. Regular Xpra playback follows the Mac’s default output.
+Use the Linux app’s picker to choose a specific device. Mac microphones
+are available by default in audio-enabled presets.
 
 Presets with `CAMERA=yes` expose cameras to apps that support the PipeWire
 Camera portal. Mac cameras are available by default. Turn off **Forward Mac
 Cameras** in the app menu to opt out for that app.
-The camera and microphone controls show when capture is in use. Capture starts
+The camera control shows when capture is in use. Capture starts
 when the Linux app opens an enabled device and ends when the stream closes or
 forwarding is disabled. These features require a matching viewer and container
 image. Multiple apps can see the same hardware. Simultaneous access to a
@@ -145,13 +144,7 @@ deduplicated and a newer click supersedes an older pending lookup. Targets carry
 message text or reusable reply authorization. Alerts created before this feature
 was installed cannot gain a target retroactively.
 
-Extra app-provided actions appear under **Notifications** in the app menu and
-tray menu. Mavericks keeps inline Reply as its single alert button. Signal offers
-**Mark as Read**, **Archive**, and **Mute for 1 Hour / 8 Hours / 1 Day** when its
-current source and runtime support them. Mark as Read applies through the alerted
-message; dismissing remains separate. Closed, replaced, dismissed, or previous-session
-alerts cannot authorize these actions. Mute uses Signal's conversation mute setting;
-it does not promise to redeliver an alert later.
+Mavericks uses the native notification button for inline Reply.
 
 Queued Signal quick replies are monitored for later send failures. Failure alerts
 open the matching outgoing message; partial failures tell you to review recipients

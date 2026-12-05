@@ -594,9 +594,6 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
         if (overrideRedirect) {
             // Show without stealing key focus from the parent (keeps the popup alive).
             [_window orderFront:nil];
-        } else {
-            [_window makeKeyAndOrderFront:nil];
-            [_window orderFrontRegardless];   // surface even if the app isn't active yet
         }
     }
     return self;
@@ -822,7 +819,6 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
 - (void)showFront {
     if ([_window isMiniaturized]) [_window deminiaturize:nil];
     [_window makeKeyAndOrderFront:nil];
-    [_window orderFrontRegardless];
 }
 // Show this popup AS the key window (Quick Access needs the keyboard). Opting a
 // popup into key means it captures typing itself, so summoning it doesn't require
