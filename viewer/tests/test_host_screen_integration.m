@@ -90,12 +90,29 @@ static void checkAppMenus(void) {
         assert(![appMenu itemWithTitle:@"Notifications"]);
         assert(![appMenu itemWithTitle:@"Sound Output"]);
         assert(![appMenu itemWithTitle:@"Forward Mac Microphones"]);
-        assert([appMenu itemWithTitle:@"Forward Mac Cameras"]);
+        assert(![appMenu itemWithTitle:@"Forward Mac Cameras"]);
         NSMenu *tray = [d buildTrayMenu];
         assert(![tray itemWithTitle:@"Notifications"]);
         if ([slug isEqualToString:@"1password"])
             assert([tray indexOfItemWithTarget:d andAction:@selector(menuQuickAccess:)] >= 0);
     }
+}
+
+@interface CameraBridgeFixture : PortholeDeviceBridge
+@property(nonatomic) NSUInteger starts;
+@end
+@implementation CameraBridgeFixture
+- (void)start { _starts++; }
+@end
+
+static void checkCameraForwarding(void) {
+    PortholeAppDelegate *delegate = [[[PortholeAppDelegate alloc] initWithHeldLaunch:nil held:0 hostScreenState:nil] autorelease];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults registerDefaults:@{@"PortholeCameraForwarding": @NO}];
+    CameraBridgeFixture *camera = [[[CameraBridgeFixture alloc] initWithSocketPath:@"/unused" app:@"fixture" salt:nil camera:YES] autorelease];
+    [delegate setValue:camera forKey:@"cameraBridge"];
+    [delegate refreshDeviceBridge];
+    assert(camera.captureAllowed && camera.starts == 1);
 }
 
 static void spin(void) {
@@ -109,6 +126,7 @@ static NSString *readLog(NSString *path) {
 int main(void) {
     @autoreleasepool {
         checkAppMenus();
+        checkCameraForwarding();
         checkForegroundActivation();
         checkUserOpenPaths();
         char temp[] = "/tmp/porthole-screen-integration.XXXXXX";
