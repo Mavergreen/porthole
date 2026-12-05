@@ -32,7 +32,8 @@ load test_helper
 @test "Materializing CLion bundles and enables the JetBrains menu plugin" {
   work="$BATS_TEST_TMPDIR/generated"
   root="${BATS_TEST_DIRNAME}/.."
-  run "$root/bin/generate-viewer" "$root/examples/clion.conf" --out "$work"
+  run env PORTHOLE_BASE_REF=ghcr.io/mavergreen/porthole-base:latest \
+    "$root/bin/generate-viewer" "$root/examples/clion.conf" --out "$work"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ -x "$work/clion/preset-assets/jetbrains-menu/build.sh" ]
   grep -q 'PORTHOLE_JETBRAINS_MENU_SOCKET=/run/user/1000/porthole-menu.sock' "$work/clion/start-clion-gui.sh"
