@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Assertions for the synthetic GTK4 font-dialog fixture."""
 import json
 import os

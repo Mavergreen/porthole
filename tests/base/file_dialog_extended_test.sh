@@ -1,4 +1,5 @@
 #!/bin/sh
+# platform: host-agnostic -- runs in the Linux guest or its build
 # Run from the Mac with its managed share mounted in the Docker VM.
 set -eu
 image=${1:?usage: file_dialog_extended_test.sh probe-image family Mac-fixture}

@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Open mapped Mac directories in Finder, preserving the usual xdg-open otherwise."""
 
 import os

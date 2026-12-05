@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Wire and option handling shared by the native UI command adapters."""
 
 import json

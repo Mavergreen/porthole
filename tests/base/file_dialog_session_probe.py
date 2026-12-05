@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Full Xpra + portal frontend/backend test; synthetic peer, no user app/profile."""
 import json
 import os

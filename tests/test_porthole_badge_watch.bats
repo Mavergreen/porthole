@@ -37,7 +37,7 @@ teardown() { rm -rf "$W"; }
   for args in '' 'demo extra' '../demo' 'demo;id'; do
     run "$TOOL" $args
     [ "$status" -eq 2 ]
-    [[ "$output" == *usage:* ]]
+    [[ "$output" == *usage:* ]] || false
   done
   [ ! -e "$STATE/commands" ]
 }
@@ -45,19 +45,19 @@ teardown() { rm -rf "$W"; }
 @test "badge watcher never starts a stopped app or an unreachable VM" {
   run "$TOOL" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"isn't running"* ]]
+  [[ "$output" == *"isn't running"* ]] || false
   [ "$(cat "$STATE/commands")" = inspect ]
   : > "$STATE/commands"; touch "$STATE/unreachable"
   run "$TOOL" demo
   [ "$status" -eq 1 ]
-  [[ "$output" == *"Docker VM isn't answering"* ]]
+  [[ "$output" == *"Docker VM isn't answering"* ]] || false
   [ "$(cat "$STATE/commands")" = inspect ]
 }
 
 @test "badge watcher reports a missing installed app without Docker" {
   run "$TOOL" unknown
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no installed app"* ]]
+  [[ "$output" == *"no installed app"* ]] || false
   [ ! -e "$STATE/commands" ]
 }
 
@@ -74,5 +74,5 @@ teardown() { rm -rf "$W"; }
   touch "$STATE/running" "$STATE/fail"
   run "$TOOL" demo
   [ "$status" -eq 23 ]
-  [[ "$output" == *'desktop state service unavailable'* ]]
+  [[ "$output" == *'desktop state service unavailable'* ]] || false
 }

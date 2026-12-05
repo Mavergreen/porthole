@@ -1,3 +1,4 @@
+# platform: host-agnostic
 """Read Linux artifacts as data and draft Porthole developer presets."""
 
 import argparse

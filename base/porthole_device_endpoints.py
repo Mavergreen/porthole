@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Per-app PulseAudio endpoints for a validated Porthole host catalog.
 
 These endpoints are local to the app container. Creating an input does not open

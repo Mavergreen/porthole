@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 import contextlib
 import importlib.machinery
 import importlib.util

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Exercise the real XDG frontend without opening a host printer or CUPS."""
 
 import json

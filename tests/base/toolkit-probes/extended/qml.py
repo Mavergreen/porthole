@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 import sys
 from pathlib import Path
 major=sys.argv[1]

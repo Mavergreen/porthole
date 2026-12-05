@@ -1,3 +1,4 @@
+# platform: host-agnostic
 """Run inside the disposable Linux container. Emit only scoped probe evidence."""
 
 import ctypes as C

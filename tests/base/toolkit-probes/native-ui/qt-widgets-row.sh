@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 # Sourced by a native_ui_matrix row in an image with the selected Qt SDK.
 set -eu
 probe=/tmp/native-ui-fixture/tests/base/toolkit-probes/native-ui/qt-ui-probe.cpp

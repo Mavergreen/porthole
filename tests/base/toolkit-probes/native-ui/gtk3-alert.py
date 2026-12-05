@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """A stock GTK3 alert through the deployed semantic interposer."""
 import os
 

@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 if [ -x /opt/porthole-firefox-fixture/usr/lib/firefox-esr/firefox-esr ]; then
     export PORTHOLE_FIREFOX=/opt/porthole-firefox-fixture/usr/lib/firefox-esr/firefox-esr
     export LD_LIBRARY_PATH="/opt/porthole-firefox-fixture/usr/lib/x86_64-linux-gnu:${LD_LIBRARY_PATH:-}"

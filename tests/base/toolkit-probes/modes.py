@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Exercise distinct public return contracts, using synthetic mapped files only."""
 import os,sys
 from pathlib import Path

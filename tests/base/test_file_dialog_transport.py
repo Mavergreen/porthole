@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Behavioral tests for source-bound, asynchronous native chooser routing."""
 import importlib.util
 from pathlib import Path

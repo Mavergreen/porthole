@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Porthole quick-reply validation and Xpra adapter contract tests."""
 import importlib.util
 from pathlib import Path

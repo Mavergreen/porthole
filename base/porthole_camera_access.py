@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Advertise the Camera portal for cameras explicitly enabled in the Mac viewer."""
 
 import dbus

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Run only against an explicitly supplied synthetic Mac fixture and volume.
 Host creates host.txt, absolute-link, relative-link, folder, denied.txt (root,
 mode000). This probe never explores unrelated paths or uses a profile volume.

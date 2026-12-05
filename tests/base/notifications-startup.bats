@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# platform: host-agnostic -- runs in the Linux guest or its build
 # platform: Linux container -- opt in with PORTHOLE_NOTIFICATION_TEST_IMAGE, an app image
 # containing the normal Porthole base and its uid-1000 app user (default: signal).
 # Runs the generated startup and keyring setup with a disposable home, never a real profile.

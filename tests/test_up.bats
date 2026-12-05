@@ -560,7 +560,7 @@ up: cleaned up'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   grep -q -- '-v /mnt/porthole-mac:/Mac' "$STUB_LOG"
   grep -qx 'PORTHOLE_MAC_FILES=1' "$FAKE/env.demo-gui"
-  ! grep -q -- 'SYS_ADMIN\|/dev/fuse' "$STUB_LOG"
+  if grep -q -- 'SYS_ADMIN\|/dev/fuse' "$STUB_LOG"; then return 1; fi
 }
 @test "preset and ad-hoc host mounts resolve through the Mac share" {
   fake_docker; make_spec
@@ -580,7 +580,7 @@ EOF
   fake_docker; make_spec; touch "$FAKE/mac-files-fail"
   run "$REPO/bin/porthole" up "$SPEC"
   [ "$status" -ne 0 ]
-  ! grep -q '^docker run -d' "$STUB_LOG"
+  if grep -q '^docker run -d' "$STUB_LOG"; then return 1; fi
 }
 @test "image-only preparation does not require Mac filesystem provider" {
   fake_docker; make_spec; touch "$FAKE/mac-files-fail"

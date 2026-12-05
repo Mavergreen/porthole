@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 export PORTHOLE_NATIVE_UI_PRINT=1
 export PORTHOLE_NATIVE_UI_PROBE_PRINT=1
 export PORTHOLE_NATIVE_UI_PROBE_PDF_PAGES=1

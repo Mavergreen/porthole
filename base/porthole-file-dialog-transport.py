@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Generic native chooser transport. No app or notification dependencies."""
 import json
 import os

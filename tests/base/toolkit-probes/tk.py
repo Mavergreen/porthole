@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 import tkinter as tk
 from tkinter import filedialog
 from pathlib import Path

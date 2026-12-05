@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Opt-in XDG Print backend for prepared PDF documents."""
 
 import json

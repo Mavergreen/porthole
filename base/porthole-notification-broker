@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Generic app-side notification/reply bridge: newline JSON on stdin/stdout.
 
 The exported reply object uses the very same unique D-Bus connection as Notify.

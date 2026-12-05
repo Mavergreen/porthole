@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Portal backend normalization and real D-Bus lifecycle tests (run in base)."""
 import importlib.machinery
 import importlib.util

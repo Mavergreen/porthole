@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Run a real Linux client against a synthetic native peer in an isolated Xpra session."""
 import json
 import os

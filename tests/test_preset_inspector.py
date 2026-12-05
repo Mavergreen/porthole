@@ -1,3 +1,4 @@
+# platform: host-agnostic
 import hashlib
 import io
 import json

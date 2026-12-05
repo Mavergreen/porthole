@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Command adapters with a disposable native helper and vendor binary."""
 import json
 import os

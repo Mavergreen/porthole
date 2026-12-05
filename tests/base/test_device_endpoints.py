@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Run with an isolated PulseAudio server, never the user's session server."""
 
 import contextlib

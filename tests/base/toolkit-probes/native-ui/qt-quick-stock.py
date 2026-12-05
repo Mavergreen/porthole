@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Exercise Qt Quick MessageDialog and a custom dialog on their installed backend."""
 
 import os

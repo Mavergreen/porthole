@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 import importlib.machinery
 import importlib.util
 from pathlib import Path

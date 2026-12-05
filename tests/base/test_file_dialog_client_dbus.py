@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """Real helper lifetime/provider tests on a disposable session bus."""
 import json,os,subprocess,time,unittest
 from pathlib import Path
