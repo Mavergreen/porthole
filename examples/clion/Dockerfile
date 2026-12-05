@@ -27,6 +27,8 @@ RUN usermod -aG lpadmin clion
 # expand and jobs are denied. Use the documented `allow:all` alternative (this is
 # a single-purpose container).
 RUN sed -i 's|-u allow:[^ ]*|-u allow:all|' /etc/xpra/conf.d/16_printing.conf
+COPY preset-assets/ /usr/local/share/porthole/preset-assets/
+RUN if ! PATH="/opt/clion/jbr/bin:$PATH" /usr/local/share/porthole/preset-assets/jetbrains-menu/build.sh /opt/clion /opt/clion/plugins; then echo "Porthole: JetBrains menu plugin unavailable; using static Mac menus" >&2; fi
 
 COPY start-clion-gui.sh clion-child.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/start-clion-gui.sh /usr/local/bin/clion-child.sh

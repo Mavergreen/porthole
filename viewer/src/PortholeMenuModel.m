@@ -30,6 +30,7 @@
     if (d[@"visible"]) n.visible = [d[@"visible"] boolValue];
     if (d[@"checked"] != nil) { n.hasChecked = YES; n.checked = [d[@"checked"] boolValue]; }
     n.lazy = [d[@"lazy"] boolValue];
+    n.refreshOnOpen = [d[@"refreshOnOpen"] isEqual:@YES];
     n.backingPopup = [d[@"backingPopup"] isEqual:@YES];
     NSDictionary *accel = d[@"accel"];
     if ([accel isKindOfClass:[NSDictionary class]]) {

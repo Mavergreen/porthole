@@ -16,6 +16,7 @@
 @property(assign, nonatomic) NSUInteger accelMods; // NSEventModifierFlags (display)
 @property(assign, nonatomic) BOOL backingPopup;    // root menu has a remote popup while tracked
 @property(assign, nonatomic) BOOL lazy;            // children load on open
+@property(assign, nonatomic) BOOL refreshOnOpen;   // request children each time the submenu opens
 @property(retain, nonatomic) NSMutableArray *children; // of PortholeMenuNode
 
 // Parse one wire/JSON node dict (see spec §4) into an PortholeMenuNode (recursive).

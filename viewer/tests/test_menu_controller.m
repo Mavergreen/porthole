@@ -9,13 +9,14 @@
 @property(retain) NSArray *snapshot;
 @property(assign) NSInteger lastInvoked;
 @property(assign) NSInteger lastOpened;
+@property(assign) NSUInteger openCount;
 @property(assign) NSUInteger invocationCount;
 @property(assign) NSInteger popupRoot;
 @property(assign) NSUInteger popupCloseCount;
 @end
 @implementation FakeProducer
 - (void)start { [_delegate producer:self didSnapshot:_snapshot]; }
-- (void)openNode:(NSInteger)n { _lastOpened = n; }
+- (void)openNode:(NSInteger)n { _lastOpened = n; _openCount++; }
 - (void)invokeNode:(NSInteger)n { _lastInvoked = n; _invocationCount++; }
 - (void)openNode:(NSInteger)n backingPopupRoot:(NSInteger)root { _lastOpened = n; _popupRoot = root; }
 - (void)closeBackingPopup { _popupCloseCount++; }
@@ -118,6 +119,66 @@ int main(void) {
         [c menuDidClose:viewMenu];
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.04]];
         assert(fp2.popupCloseCount == 1);
+
+        // Replacing a subtree retires its old items and nested menu registrations.
+        PortholeMenuNode *option = mk(112, @"item", @"Toolbar Options");
+        [c producer:fp2 didPopulate:111 children:@[option]];
+        NSMenuItem *oldOption = [[[c itemForNodeId:112] retain] autorelease];
+        assert(oldOption);
+        [c producer:fp2 didPopulate:110 children:@[]];
+        assert(![c itemForNodeId:111] && ![c itemForNodeId:112]);
+        NSUInteger oldInvocations = fp2.invocationCount;
+        [oldOption.target performSelector:oldOption.action withObject:oldOption];
+        assert(fp2.invocationCount == oldInvocations);
+
+        // Refresh tracking is independent of lazy loading and remote popups.
+        NSMenu *applicationMenu = [[[NSMenu alloc] initWithTitle:@"App"] autorelease];
+        [[main itemAtIndex:0] setSubmenu:applicationMenu];
+        NSArray *dynamic = [PortholeMenuNode nodesFromArray:@[
+            @{@"id": @120, @"role": @"submenu", @"label": @"Dynamic",
+              @"refreshOnOpen": @YES, @"lazy": @YES,
+              @"children": @[@{@"id": @123, @"label": @"Preferences…", @"slot": @"settings"}]}
+        ]];
+        FakeProducer *dynamicProducer = [[[FakeProducer alloc] init] autorelease];
+        dynamicProducer.snapshot = dynamic;
+        [c useProducer:dynamicProducer];
+        NSMenu *dynamicMenu = [[c itemForNodeId:120] submenu];
+        NSMenuItem *preferences = [c itemForNodeId:123];
+        assert(preferences.menu == applicationMenu);
+        assert(dynamicMenu.numberOfItems == 1 && ![dynamicMenu itemAtIndex:0].isEnabled);
+        [c menuNeedsUpdate:dynamicMenu];
+        assert(dynamicProducer.openCount == 0);
+        [c menuWillOpen:dynamicMenu];
+        assert(dynamicProducer.lastOpened == 120 && dynamicProducer.openCount == 1);
+        assert(dynamicProducer.popupRoot == 0);
+
+        NSArray *dynamicChildren = [PortholeMenuNode nodesFromArray:@[
+            @{@"id": @121, @"role": @"submenu", @"label": @"Nested", @"refreshOnOpen": @YES,
+              @"children": @[@{@"id": @122, @"label": @"Current Action"}]}
+        ]];
+        [c producer:dynamicProducer didPopulate:120 children:dynamicChildren];
+        assert(dynamicMenu.numberOfItems == 1 && [dynamicMenu itemAtIndex:0] == [c itemForNodeId:121]);
+        NSMenu *nestedMenu = [[[c itemForNodeId:121] submenu] retain];
+        assert(nestedMenu.numberOfItems == 1);
+        [c menuWillOpen:nestedMenu];
+        assert(dynamicProducer.lastOpened == 121 && dynamicProducer.openCount == 2);
+        [c menuDidClose:nestedMenu];
+        [c menuDidClose:dynamicMenu];
+        [c menuWillOpen:dynamicMenu];
+        assert(dynamicProducer.lastOpened == 120 && dynamicProducer.openCount == 3);
+        [c producer:dynamicProducer didPopulate:120 children:@[]];
+        assert(dynamicMenu.numberOfItems == 1 && ![dynamicMenu itemAtIndex:0].isEnabled);
+        [c menuWillOpen:nestedMenu];
+        assert(dynamicProducer.openCount == 3);
+        [nestedMenu release];
+        [c menuDidClose:dynamicMenu];
+        [c menuWillOpen:dynamicMenu];
+        assert(dynamicProducer.lastOpened == 120 && dynamicProducer.openCount == 4);
+        assert(dynamicProducer.popupCloseCount == 0);
+        // The settings item belongs to the App menu and survives refresh of its source menu.
+        assert([c itemForNodeId:123] == preferences && preferences.menu == applicationMenu);
+        [preferences.target performSelector:preferences.action withObject:preferences];
+        assert(dynamicProducer.lastInvoked == 123);
 
         // AppKit prefers the built-in Window shortcut when two items claim Cmd-W.
         NSMenu *windowMenu = [[[NSMenu alloc] initWithTitle:@"Window"] autorelease];

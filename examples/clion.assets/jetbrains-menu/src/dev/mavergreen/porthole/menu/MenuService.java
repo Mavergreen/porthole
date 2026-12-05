@@ -3,16 +3,7 @@ package dev.mavergreen.porthole.menu;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
-import com.intellij.ide.DataManager;
 import com.intellij.openapi.Disposable;
-import com.intellij.openapi.actionSystem.ActionManager;
-import com.intellij.openapi.actionSystem.ActionPlaces;
-import com.intellij.openapi.actionSystem.ActionUiKind;
-import com.intellij.openapi.actionSystem.AnAction;
-import com.intellij.openapi.actionSystem.DefaultActionGroup;
-import com.intellij.openapi.actionSystem.Toggleable;
-import com.intellij.openapi.actionSystem.impl.PresentationFactory;
-import com.intellij.openapi.actionSystem.impl.Utils;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
@@ -36,27 +27,35 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 
 public final class MenuService implements Disposable {
     private static final Logger LOG = Logger.getInstance(MenuService.class);
     private final Path path = Path.of(System.getenv("PORTHOLE_JETBRAINS_MENU_SOCKET"));
     private final ScheduledExecutorService worker = Executors.newScheduledThreadPool(2, MenuService::workerThread);
     private final ExecutorService reader = Executors.newSingleThreadExecutor(MenuService::workerThread);
+    private final InWindowMenus inWindowMenus = new InWindowMenus();
     private volatile ServerSocketChannel server;
     private volatile SocketChannel connection;
     private volatile Session active;
     private volatile boolean disposed;
 
+    private record MenuRequest(int group, boolean retry) {}
+
     private static final class Session {
         final SocketChannel socket;
-        Map<MenuWire.Item, MenuWire.State> previous;
+        final JetBrainsMenus menus = new JetBrainsMenus();
+        final ConcurrentLinkedDeque<MenuRequest> requested = new ConcurrentLinkedDeque<>();
+        Map<Integer, MenuWire.State> previous = Map.of();
+        volatile int revision;
+        volatile boolean replacingSnapshot;
 
         Session(SocketChannel socket) {
             this.socket = socket;
@@ -83,7 +82,7 @@ public final class MenuService implements Disposable {
                 if (disposed) return;
                 Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
                 LOG.info("Porthole live menu socket ready");
-                worker.scheduleWithFixedDelay(this::refresh, 0, 500, TimeUnit.MILLISECONDS);
+                worker.scheduleWithFixedDelay(this::refresh, 0, 250, TimeUnit.MILLISECONDS);
                 while (!disposed) replaceConnection(listener.accept());
             } finally {
                 Files.deleteIfExists(path);
@@ -112,6 +111,7 @@ public final class MenuService implements Disposable {
         }
         SocketChannel old = connection;
         active = null;
+        showLinuxMenu();
         connection = socket;
         close(old);
         reader.execute(() -> serve(socket));
@@ -130,16 +130,33 @@ public final class MenuService implements Disposable {
             }
             if (hello == null || !new JsonPrimitive("hello").equals(hello.get("t"))
                     || !(hello.get("v") instanceof JsonPrimitive version)
-                    || !version.isNumber() || !"1".equals(version.getAsString())) return;
+                    || !version.isNumber() || !"1".equals(version.getAsString())
+                    || !new JsonPrimitive(true).equals(hello.get("refreshableMenus"))) return;
             var session = new Session(socket);
             synchronized (this) {
                 if (socket != connection) return;
                 active = session;
             }
             for (JsonObject packet = readPacket(input); packet != null; packet = readPacket(input)) {
-                MenuWire.Item item = MenuWire.invocation(packet);
-                if (item != null) {
-                    ApplicationManager.getApplication().invokeLater(() -> invoke(session, item), ModalityState.any());
+                if (!(packet.get("t") instanceof JsonPrimitive type) || !type.isString()) continue;
+                int id = MenuWire.positiveInteger(packet, "id");
+                int revision = MenuWire.positiveInteger(packet, "revision");
+                switch (type.getAsString()) {
+                    case "open" -> {
+                        if (id > 0 && session.requested.size() < 128) {
+                            session.requested.removeIf(request -> request.group() == id);
+                            session.requested.addFirst(new MenuRequest(id, false));
+                        }
+                    }
+                    case "invoke" -> {
+                        if (id > 0 && revision > 0) onEdt(() -> invoke(session, revision, id));
+                    }
+                    case "presented" -> {
+                        if (revision > 0) onEdt(() -> {
+                            if (current(session) && session.revision == revision) inWindowMenus.setActive(true);
+                        });
+                    }
+                    default -> {}
                 }
             }
         } catch (IOException | RuntimeException disconnected) {
@@ -149,6 +166,7 @@ public final class MenuService implements Disposable {
                 if (connection == socket) {
                     active = null;
                     connection = null;
+                    showLinuxMenu();
                 }
             }
         }
@@ -171,16 +189,49 @@ public final class MenuService implements Disposable {
     private void refresh() {
         Session session = active;
         if (session == null) return;
-        var result = new CompletableFuture<Map<MenuWire.Item, MenuWire.State>>();
-        ApplicationManager.getApplication().invokeLater(() -> resolveStates(result), ModalityState.any());
+        MenuRequest request = session.revision == 0 ? null : session.requested.pollFirst();
         try {
-            publish(session, result.get(2, TimeUnit.SECONDS));
+            if (session.revision == 0 || Boolean.TRUE.equals(evaluate(session,
+                    (focus, result) -> result.complete(session.menus.frameChanged(focus)), 2))) {
+                int revision = session.revision + 1;
+                session.replacingSnapshot = true;
+                try {
+                    JetBrainsMenus.Snapshot snapshot = evaluate(session,
+                            (focus, result) -> session.menus.snapshot(focus, revision, result), 12);
+                    if (snapshot == null || !current(session)) return;
+                    session.revision = revision;
+                    session.previous = Map.of();
+                    session.requested.clear();
+                    send(session, snapshot.packet());
+                    snapshot.groups().forEach(group -> session.requested.addLast(new MenuRequest(group, false)));
+                } finally {
+                    session.replacingSnapshot = false;
+                }
+                return;
+            }
+            if (request != null) {
+                JsonObject subtree = evaluate(session,
+                        (focus, result) -> session.menus.populate(request.group(), focus, result), 4);
+                if (subtree != null) send(session, subtree);
+                else retry(session, request);
+                return;
+            }
+            Map<Integer, MenuWire.State> states = evaluate(session, session.menus::shortcutStates, 2);
+            if (states == null) states = MenuWire.disabled(session.previous);
+            var changes = MenuWire.delta(session.previous, states);
+            if (!changes.isEmpty()) send(session, MenuWire.deltaPacket(changes));
+            session.previous = states;
         } catch (java.util.concurrent.TimeoutException busy) {
-            // Keep the current menu while the IDE is busy or a modal dialog is active.
-            result.cancel(false);
+            retry(session, request);
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            retry(session, request);
         } catch (java.util.concurrent.ExecutionException unavailable) {
-            LOG.warn("Unable to update Porthole live menus", unavailable.getCause());
-            close(session.socket);
+            if (unavailable.getCause() instanceof java.util.concurrent.CancellationException) {
+                retry(session, request);
+            } else {
+                LOG.warn("Unable to update Porthole live menus", unavailable.getCause());
+                close(session.socket);
+            }
         } catch (IOException disconnected) {
             close(session.socket);
         } catch (InterruptedException stopped) {
@@ -188,39 +239,45 @@ public final class MenuService implements Disposable {
         }
     }
 
-    private void resolveStates(CompletableFuture<Map<MenuWire.Item, MenuWire.State>> result) {
-        if (result.isDone()) return;
-        try {
-            Component focus = currentFocus();
-            if (focus == null || ModalityState.current() != ModalityState.nonModal()) {
-                result.complete(Map.of());
+    private void retry(Session session, MenuRequest request) {
+        if (request != null && !request.retry() && current(session)) {
+            session.requested.addLast(new MenuRequest(request.group(), true));
+        }
+    }
+
+    private <T> T evaluate(Session session, BiConsumer<Component, CompletableFuture<T>> operation, int seconds)
+            throws java.util.concurrent.TimeoutException, java.util.concurrent.ExecutionException, InterruptedException {
+        var result = new CompletableFuture<T>();
+        onEdt(() -> {
+            if (!current(session) || result.isDone() || ModalityState.current() != ModalityState.nonModal()) {
+                result.complete(null);
                 return;
             }
-            var manager = ActionManager.getInstance();
-            var actions = new LinkedHashMap<MenuWire.Item, AnAction>();
-            var group = new DefaultActionGroup();
-            for (MenuWire.Item item : MenuWire.ITEMS) {
-                AnAction action = manager.getAction(item.action());
-                if (action != null) {
-                    actions.put(item, action);
-                    group.add(action);
-                }
+            try {
+                Component focus = currentFocus();
+                if (focus == null) result.complete(null);
+                else operation.accept(focus, result);
+            } catch (RuntimeException | LinkageError unavailable) {
+                result.completeExceptionally(unavailable);
             }
-            var presentations = new PresentationFactory();
-            var context = DataManager.getInstance().getDataContext(focus);
-            Utils.expandActionGroupAsync(group, presentations, context, ActionPlaces.MAIN_MENU, ActionUiKind.MAIN_MENU, false)
-                    .onSuccess(visible -> {
-                        var states = new LinkedHashMap<MenuWire.Item, MenuWire.State>();
-                        actions.forEach((item, action) -> {
-                            var state = presentations.getPresentation(action);
-                            states.put(item, new MenuWire.State(state.isEnabled(), visible.contains(action), Toggleable.isSelected(state)));
-                        });
-                        result.complete(states);
-                    })
-                    .onError(result::completeExceptionally);
-        } catch (RuntimeException | LinkageError unavailable) {
-            result.completeExceptionally(unavailable);
+        });
+        try {
+            return result.get(seconds, TimeUnit.SECONDS);
+        } finally {
+            result.cancel(false);
         }
+    }
+
+    private static void onEdt(Runnable task) {
+        ApplicationManager.getApplication().invokeLater(task, ModalityState.any());
+    }
+
+    private void showLinuxMenu() {
+        onEdt(() -> inWindowMenus.setActive(false));
+    }
+
+    private boolean current(Session session) {
+        return !disposed && session == active && session.socket.isOpen();
     }
 
     private static Component currentFocus() {
@@ -238,30 +295,18 @@ public final class MenuService implements Disposable {
         return last != null && last.isShowing() ? last : window;
     }
 
-    private void invoke(Session session, MenuWire.Item item) {
-        if (disposed || session != active || !session.socket.isOpen()
+    private void invoke(Session session, int revision, int id) {
+        if (!current(session) || session.replacingSnapshot || session.revision != revision
                 || ModalityState.current() != ModalityState.nonModal()) return;
-        var manager = ActionManager.getInstance();
-        AnAction action = manager.getAction(item.action());
         Component focus = currentFocus();
-        if (action != null && focus != null) {
-            manager.tryToExecute(action, null, focus, ActionPlaces.MAIN_MENU, true);
-        }
+        if (focus != null && !session.menus.frameChanged(focus)) session.menus.invoke(id, focus);
     }
 
-    private void publish(Session session, Map<MenuWire.Item, MenuWire.State> states) throws IOException {
-        if (session != active) return;
-        if (states.isEmpty() && session.previous != null) states = MenuWire.disabled(session.previous);
-        JsonObject packet;
-        if (session.previous == null) packet = MenuWire.snapshot(states);
-        else {
-            var changes = MenuWire.delta(session.previous, states);
-            if (changes.isEmpty()) return;
-            packet = MenuWire.deltaPacket(changes);
-        }
+    private void send(Session session, JsonObject packet) throws IOException {
+        if (!current(session)) return;
         ByteBuffer bytes = StandardCharsets.UTF_8.encode(packet + "\n");
+        if (bytes.remaining() > 240 * 1024) throw new IOException("JetBrains menu exceeds viewer limit");
         while (bytes.hasRemaining()) session.socket.write(bytes);
-        session.previous = states;
     }
 
     private static void close(java.nio.channels.Channel socket) {
@@ -272,6 +317,7 @@ public final class MenuService implements Disposable {
     @Override public synchronized void dispose() {
         disposed = true;
         active = null;
+        showLinuxMenu();
         close(connection);
         connection = null;
         close(server);

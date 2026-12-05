@@ -45,7 +45,7 @@
     if (_fd < 0) { [self performSelectorOnMainThread:@selector(deliverEnd) withObject:nil waitUntilDone:NO]; return; }
     int one = 1;
     setsockopt(_fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-    [self writeJSON:@{@"t": @"hello", @"v": @1, @"backingPopups": @YES}];
+    [self writeJSON:@{@"t": @"hello", @"v": @1, @"backingPopups": @YES, @"refreshableMenus": @YES}];
     [_reader release];
     _reader = [[NSThread alloc] initWithTarget:self selector:@selector(readLoop) object:nil];
     [_reader start];

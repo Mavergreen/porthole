@@ -29,6 +29,20 @@ load test_helper
   grep -qE '^exec clion' "${BATS_TEST_DIRNAME}/../examples/clion/clion-child.sh" || return 1
 }
 
+@test "Materializing CLion bundles and enables the JetBrains menu plugin" {
+  work="$BATS_TEST_TMPDIR/generated"
+  root="${BATS_TEST_DIRNAME}/.."
+  run "$root/bin/generate-viewer" "$root/examples/clion.conf" --out "$work"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -x "$work/clion/preset-assets/jetbrains-menu/build.sh" ]
+  grep -q 'PORTHOLE_JETBRAINS_MENU_SOCKET=/run/user/1000/porthole-menu.sock' "$work/clion/start-clion-gui.sh"
+  grep -q 'jetbrains-menu/build.sh /opt/clion /opt/clion/plugins' "$work/clion/Dockerfile"
+  ! grep -q 'at-spi-bus-launcher' "$work/clion/clion-child.sh"
+  cmp "$work/clion/Dockerfile" "$root/examples/clion/Dockerfile"
+  cmp "$work/clion/start-clion-gui.sh" "$root/examples/clion/start-clion-gui.sh"
+  diff -qr "$work/clion/preset-assets" "$root/examples/clion/preset-assets"
+}
+
 @test "CLion menu manifest is valid JSON with the expected menus + forwarded shortcuts" {
   mj="${BATS_TEST_DIRNAME}/../examples/clion.menu.json"
   python3 -c "import json,sys; d=json.load(open('$mj')); t=[m['title'] for m in d['menus']]; sys.exit(0 if all(x in t for x in ['File','Navigate','Code','Refactor','Run']) else 1)" || return 1

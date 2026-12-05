@@ -20,7 +20,7 @@ Porthole viewer and Linux base.
 | [Thunderbird](examples/thunderbird.conf) | Native menus in the main and Compose windows. Press Option-F to reach the Linux File menu. Fresh Compose profiles start with the Linux menu bar collapsed. |
 | [Helium](examples/helium.conf) | Browser shortcuts and menus, explicit web link handoff, and Mac Downloads. |
 | [LibreOffice Writer](examples/libreoffice-writer.conf) | The GTK Writer backend, Open and Save panels, and printing. The prepared Mac Print panel is a [pilot](docs/native-ui-coverage.md#font-and-print-pilots). |
-| [CLion](examples/clion.conf) | Mac Preferences, editor and navigation shortcuts, and supported Swing/IntelliJ dialogs. Use Option-F to access the IDE's own menu with live action state. |
+| [CLion](examples/clion.conf) | Live JetBrains menus in the Mac menu bar, with supported in-window menus hidden while the bridge is active. Supported Swing and IntelliJ dialogs open on the Mac. |
 
 From the checkout, run the installed engine's materializer and open the
 resulting app. For example:

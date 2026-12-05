@@ -47,6 +47,7 @@ int main(void) {
         char buf[256]; ssize_t n = read(sv[0], buf, sizeof(buf)-1);
         assert(n > 0); buf[n] = 0;
         assert(strstr(buf, "\"hello\"") && strstr(buf, "\"backingPopups\":true"));
+        assert(strstr(buf, "\"refreshableMenus\":true"));
 
         // Producer sends a menu snapshot.
         writeLine(sv[0], @"{\"t\":\"menu\",\"revision\":7,\"root\":[{\"id\":1,\"role\":\"submenu\","

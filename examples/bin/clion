@@ -169,7 +169,7 @@ say_mark "docker: ready"
 # running instance. The viewer asks only once the app is up.
 if [ -n "$OPEN_URL_ARG" ]; then
   set -- -d -u clion -e DISPLAY=:100 -e HOME=/home/clion -e XDG_RUNTIME_DIR=/run/user/1000
-  for _e in ; do set -- "$@" -e "$_e"; done   # the app's own environment, as it starts
+  for _e in PORTHOLE_JETBRAINS_MENU_SOCKET=/run/user/1000/porthole-menu.sock; do set -- "$@" -e "$_e"; done   # the app's own environment, as it starts
   exec docker exec "$@" "$CONTAINER" clion  "$OPEN_URL_ARG"
 fi
 

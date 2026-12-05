@@ -254,12 +254,20 @@
     return nil;
 }
 
+- (PortholeMenuNode *)nodeForMenu:(NSMenu *)menu {
+    NSNumber *nodeId = [_nodeIdByMenu objectForKey:menu];
+    return nodeId ? [_nodeById objectForKey:nodeId] : nil;
+}
+
+- (void)addPlaceholderToMenu:(NSMenu *)menu title:(NSString *)title {
+    NSMenuItem *placeholder = [menu addItemWithTitle:title action:NULL keyEquivalent:@""];
+    [placeholder setEnabled:NO];
+}
+
 - (void)addTrackingPlaceholder:(NSMenu *)menu {
-    if (!menu.numberOfItems && [self backingPopupRootForMenu:menu]) {
-        NSMenuItem *loading = [menu addItemWithTitle:NSLocalizedString(@"Loading…", nil)
-                                              action:NULL keyEquivalent:@""];
-        [loading setEnabled:NO];
-    }
+    if (!menu.numberOfItems &&
+        ([self nodeForMenu:menu].refreshOnOpen || [self backingPopupRootForMenu:menu]))
+        [self addPlaceholderToMenu:menu title:NSLocalizedString(@"Loading…", nil)];
 }
 
 - (BOOL)hidesBackingPopupForWindow:(NSWindow *)window fallbackOwner:(NSWindow *)fallbackOwner {
@@ -268,9 +276,13 @@
 
 - (void)menuWillOpen:(NSMenu *)menu {
     NSMenu *root = [self backingPopupRootForMenu:menu];
-    if (!root || ![_active respondsToSelector:@selector(openNode:backingPopupRoot:)]) return;
-    NSNumber *nodeId = [_nodeIdByMenu objectForKey:menu];
-    if (!nodeId) return;
+    PortholeMenuNode *node = [self nodeForMenu:menu];
+    if (!node) return;
+    if (!root) {
+        if (node.refreshOnOpen) [_active openNode:node.nodeId];
+        return;
+    }
+    if (![_active respondsToSelector:@selector(openNode:backingPopupRoot:)]) return;
     if (_backingPopupMenu != root) {
         [_backingPopupMenu release];
         _backingPopupMenu = [root retain];
@@ -278,7 +290,7 @@
         _backingPopupOwner = [([NSApp keyWindow] ?: [NSApp mainWindow]) retain];
     }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(finishBackingPopup) object:nil];
-    [_active openNode:nodeId.integerValue backingPopupRoot:[[_nodeIdByMenu objectForKey:root] integerValue]];
+    [_active openNode:node.nodeId backingPopupRoot:[[_nodeIdByMenu objectForKey:root] integerValue]];
 }
 
 - (void)menuDidClose:(NSMenu *)menu {
@@ -304,20 +316,40 @@
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     if ([self backingPopupRootForMenu:menu]) return;
-    NSNumber *nid = [_nodeIdByMenu objectForKey:menu];
-    PortholeMenuNode *node = nid ? [_nodeById objectForKey:nid] : nil;
-    if (node && node.lazy && menu.numberOfItems == 0 && _active)
-        [_active openNode:[nid integerValue]];
+    PortholeMenuNode *node = [self nodeForMenu:menu];
+    if (node.lazy && !node.refreshOnOpen && menu.numberOfItems == 0)
+        [_active openNode:node.nodeId];
 }
+
+// Follow the rendered menu so items placed in the App menu keep their registrations.
+- (void)forgetItemsInMenu:(NSMenu *)menu {
+    for (NSMenuItem *item in menu.itemArray) {
+        NSMenu *submenu = item.submenu;
+        if (submenu) {
+            [self forgetItemsInMenu:submenu];
+            [_nodeIdByMenu removeObjectForKey:submenu];
+        }
+        NSNumber *nodeId = item.representedObject;
+        if (nodeId && [_itemById objectForKey:nodeId] == item) {
+            [_itemById removeObjectForKey:nodeId];
+            [_nodeById removeObjectForKey:nodeId];
+        }
+    }
+}
+
 - (void)producer:(id<PortholeMenuProducer>)p didPopulate:(NSInteger)nodeId children:(NSArray *)children {
     if (p != _active) return;
     NSMenuItem *holder = [_itemById objectForKey:@(nodeId)];
     NSMenu *sub = [holder submenu];
     if (!sub) return;
+    [self forgetItemsInMenu:sub];
     [sub removeAllItems];
-    for (PortholeMenuNode *c in children) [self buildItem:c intoMenu:sub];
     PortholeMenuNode *node = [_nodeById objectForKey:@(nodeId)];
+    node.children = [[children mutableCopy] autorelease];
     node.lazy = NO;   // populated; legacy producers wait for another snapshot
+    for (PortholeMenuNode *child in node.children) [self buildItem:child intoMenu:sub];
+    if (node.refreshOnOpen && !sub.numberOfItems)
+        [self addPlaceholderToMenu:sub title:NSLocalizedString(@"No Items", nil)];
     [self updateWindowCloseShortcut];
 }
 - (void)producerDidEnd:(id<PortholeMenuProducer>)p {
