@@ -1085,9 +1085,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
             [upd setHidden:NO]; [upd setTitle:@"Restart to Update"]; [upd setAction:@selector(menuRestartToUpdate:)]; break;
     }
 }
-// The app's own About: its launcher opens it in the running container.
+// The app's own About can travel on the live menu connection.
 - (void)menuAboutApp:(id)s {
     (void)s;
+    if ([_remoteMenu invokeAppAction:@"about"]) return;
     NSString *launcher = [[[NSBundle mainBundle] resourcePath]
                           stringByAppendingPathComponent:[@"bin" stringByAppendingPathComponent:[self appSlug]]];
     PortholeRunDetached(@[launcher, @"--about"]);

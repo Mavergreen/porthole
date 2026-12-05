@@ -2,7 +2,7 @@
 #import "PortholeMenuProducer.h"
 
 // Speaks the newline-JSON menu wire over an AF_UNIX socket. Reads on a background
-// thread; delivers to the delegate on the MAIN thread. Writes {hello,open,invoke}.
+// thread; delivers to the delegate on the main thread.
 @interface PortholeRemoteMenuProducer : NSObject <PortholeMenuProducer>
 @property(assign, nonatomic) id<PortholeMenuProducerDelegate> delegate;
 @property(assign, nonatomic) BOOL allowsGuestMacKeymap;
@@ -11,4 +11,6 @@
 - (id)initWithSocketPath:(NSString *)path;
 // Test seam: use an already-connected fd (e.g. one end of socketpair()).
 - (id)initWithFileDescriptor:(int)fd;
+// Returns YES when the live producer advertised the action and the request was sent.
+- (BOOL)invokeAppAction:(NSString *)action;
 @end

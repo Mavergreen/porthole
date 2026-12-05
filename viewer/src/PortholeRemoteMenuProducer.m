@@ -16,6 +16,7 @@
     NSUInteger _revision;
     BOOL _revisioned;
     BOOL _guestMacKeymapActive;
+    NSArray *_appActions;
 }
 @synthesize delegate = _delegate;
 @synthesize guestMacKeymapActive = _guestMacKeymapActive;
@@ -54,13 +55,21 @@
     [_reader start];
 }
 
-- (void)writeJSON:(NSDictionary *)obj {
-    NSMutableData *d = [[[NSJSONSerialization dataWithJSONObject:obj options:0 error:NULL] mutableCopy] autorelease];
-    [d appendBytes:"\n" length:1];
+- (BOOL)writeJSON:(NSDictionary *)obj {
+    NSMutableData *data = [[[NSJSONSerialization dataWithJSONObject:obj options:0 error:NULL] mutableCopy] autorelease];
+    if (!data) return NO;
+    [data appendBytes:"\n" length:1];
+    const char *bytes = data.bytes;
+    NSUInteger offset = 0;
     [_writeLock lock];
-    if (_fd >= 0) { ssize_t off = 0; const char *b = d.bytes; NSUInteger len = d.length;
-        while (off < (ssize_t)len) { ssize_t w = write(_fd, b + off, len - off); if (w <= 0) break; off += w; } }
+    while (_fd >= 0 && offset < data.length) {
+        ssize_t written = write(_fd, bytes + offset, data.length - offset);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) break;
+        offset += (NSUInteger)written;
+    }
     [_writeLock unlock];
+    return offset == data.length;
 }
 
 - (void)readLoop {
@@ -116,6 +125,12 @@
         [_delegate producer:self didSnapshot:nodes];
         if (revision && _delegate) [self writeJSON:@{@"t":@"presented", @"revision":revision}];
     }
+    else if ([t isEqualToString:@"actions"]) {
+        [_appActions release];
+        id actions = msg[@"actions"];
+        _appActions = [actions isKindOfClass:[NSArray class]] ? [actions copy] : nil;
+        if (_appActions.count) _attempts = 0;
+    }
     else if ([t isEqualToString:@"keyboard"])
         _guestMacKeymapActive = _allowsGuestMacKeymap && _revision != 0 && [msg[@"macKeymap"] isEqual:@YES];
     else if ([t isEqualToString:@"delta"])
@@ -125,6 +140,8 @@
                    children:[PortholeMenuNode nodesFromArray:msg[@"children"]]];
 }
 - (void)deliverEnd {
+    [_appActions release];
+    _appActions = nil;
     _revision = 0;
     _guestMacKeymapActive = NO;
     [_delegate producerDidEnd:self];
@@ -144,6 +161,11 @@
     else [self writeJSON:@{@"t":@"invoke", @"id":@(nodeId)}];
 }
 
+- (BOOL)invokeAppAction:(NSString *)action {
+    return !_stopped && [_appActions containsObject:action] &&
+        [self writeJSON:@{@"t": @"action", @"action": action}];
+}
+
 - (void)stop {
     _stopped = YES;
     _guestMacKeymapActive = NO;
@@ -153,5 +175,5 @@
     [_writeLock unlock];
 }
 
-- (void)dealloc { [_path release]; [_reader release]; [_writeLock release]; [super dealloc]; }
+- (void)dealloc { [_path release]; [_reader release]; [_writeLock release]; [_appActions release]; [super dealloc]; }
 @end
