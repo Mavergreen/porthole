@@ -169,8 +169,8 @@ say_mark "docker: ready"
 # running instance. The viewer asks only once the app is up.
 if [ -n "$OPEN_URL_ARG" ]; then
   set -- -d -u thunderbird -e DISPLAY=:100 -e HOME=/home/thunderbird -e XDG_RUNTIME_DIR=/run/user/1000
-  for _e in ; do set -- "$@" -e "$_e"; done   # the app's own environment, as it starts
-  exec docker exec "$@" "$CONTAINER" thunderbird  "$OPEN_URL_ARG"
+  for _e in MOZ_ACCESSIBILITY_ATSPI_FORCE_ENABLED=1; do set -- "$@" -e "$_e"; done   # the app's own environment, as it starts
+  exec docker exec "$@" "$CONTAINER" /usr/local/bin/porthole-thunderbird  "$OPEN_URL_ARG"
 fi
 
 # Bring the container up via Porthole's SINGLE creator. The whole container spec (name, image,

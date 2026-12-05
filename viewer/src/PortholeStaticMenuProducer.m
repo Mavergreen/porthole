@@ -51,7 +51,8 @@
         m.nodeId = _nextId++;
         m.role = @"submenu";
         m.label = menuSpec[@"title"] ?: @"";
-        if ([menuSpec[@"slot"] isEqual:@"file"]) m.slot = @"file";
+        NSString *slot = menuSpec[@"slot"];
+        if ([slot isEqual:@"file"] || [slot isEqual:@"help"]) m.slot = slot;
         m.children = [NSMutableArray array];
         for (NSDictionary *it in menuSpec[@"items"]) {
             if (![it isKindOfClass:[NSDictionary class]]) continue;
@@ -61,6 +62,7 @@
             else {
                 node.role = @"item";
                 node.label = it[@"title"] ?: @"";
+                if ([it[@"slot"] isEqual:@"settings"]) node.slot = @"settings";
                 [self applyAccelFrom:it to:node];
                 if ([it[@"enabled_when"] isEqual:@"unlocked"]) {
                     node.enabled = !_locked;

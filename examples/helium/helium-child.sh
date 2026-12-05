@@ -31,4 +31,4 @@ fi
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
 # usually need none. Set them per-app via APP_FLAGS.)
-exec helium 
+exec helium

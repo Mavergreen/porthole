@@ -5,7 +5,8 @@ FROM ghcr.io/mavergreen/porthole-base:latest
 # never redistributes vendor software. The common runtime (xpra + Xvfb, dbus, keyring, s6 relay, the
 # menu daemon, the Mac-font alias) is already in the pre-built shared base ghcr.io/mavergreen/porthole-base:latest.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends  fontconfig libfreetype6 libxext6 libxi6 libxrender1 libxtst6 libxrandr2 procps \
+    && apt-get install -y --no-install-recommends  fontconfig libfreetype6 libxext6 libxi6 libxrender1 libxtst6 libxrandr2 procps build-essential \
+      cups python3-cups \
     && rm -rf /var/lib/apt/lists/*
 
 # Not apt-packaged (e.g. a JetBrains IDE): fetch the upstream tarball, extract to
@@ -18,6 +19,14 @@ RUN mkdir -p /opt/clion \
 # The app refuses to run as root; give it a real user (Electron apps and 1Password
 # alike). USER_GROUP pins an existing group the app's own package created.
 RUN useradd -m -u 1000 clion
+# lpadmin group = CUPS's local admin group, so the app user can register xpra's
+# virtual PDF printer via lpadmin over the local socket without a password.
+RUN usermod -aG lpadmin clion
+# xpra's default printer ACL is `-u allow:$USER`, but the xpra server process has
+# no USER in its env (setpriv drops the uid without setting it), so $USER doesn't
+# expand and jobs are denied. Use the documented `allow:all` alternative (this is
+# a single-purpose container).
+RUN sed -i 's|-u allow:[^ ]*|-u allow:all|' /etc/xpra/conf.d/16_printing.conf
 
 COPY start-clion-gui.sh clion-child.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/start-clion-gui.sh /usr/local/bin/clion-child.sh

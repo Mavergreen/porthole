@@ -27,4 +27,4 @@ eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets 2>/dev/nu
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
 # usually need none. Set them per-app via APP_FLAGS.)
-exec clion 
+exec clion

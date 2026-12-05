@@ -39,4 +39,4 @@ dbus-send --session --type=method_call --dest=org.a11y.Bus /org/a11y/bus \
   variant:boolean:true 2>/dev/null || true
 python3 /usr/local/bin/porthole-menu-daemon.py /run/user/1000/porthole-menu.sock \
   >/tmp/porthole-menu-daemon.log 2>&1 &
-exec thunderbird 
+exec /usr/local/bin/porthole-thunderbird

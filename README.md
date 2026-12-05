@@ -10,6 +10,30 @@ So wrap it up in a little purpose-specific Mac app that makes it feel as native 
 
 Porthole makes those Mac apps for you.
 
+## Example apps
+
+Use the presets in [examples](examples/) to try these apps with the matching
+Porthole viewer and Linux base.
+
+| Preset | What to try |
+| --- | --- |
+| [Thunderbird](examples/thunderbird.conf) | Native menus in the main and Compose windows. Press Option-F to reach the Linux File menu. Fresh Compose profiles start with the Linux menu bar collapsed. |
+| [Helium](examples/helium.conf) | Browser shortcuts and menus, explicit web link handoff, and Mac Downloads. |
+| [LibreOffice Writer](examples/libreoffice-writer.conf) | The GTK Writer backend, Open and Save panels, and printing. The prepared Mac Print panel is a [pilot](docs/native-ui-coverage.md#font-and-print-pilots). |
+| [CLion](examples/clion.conf) | Mac Preferences, editor and navigation shortcuts, and supported Swing/IntelliJ dialogs. Use Option-F to access the IDE's own menu with live action state. |
+
+From the checkout, run the installed engine's materializer and open the
+resulting app. For example:
+
+```sh
+mkdir -p "$HOME/Applications"
+porthole materialize examples/helium.conf --apps-dir "$HOME/Applications"
+open "$HOME/Applications/Linux Helium.app"
+```
+
+CLion downloads JetBrains' Linux archive on first launch. Its extracted IDE
+needs several gigabytes of free Docker VM storage.
+
 ## Audio and cameras
 
 Presets with `AUDIO=yes` expose named Mac audio devices in the Linux app's

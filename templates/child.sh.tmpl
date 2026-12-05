@@ -89,4 +89,4 @@ dbus-send --session --type=method_call --dest=org.a11y.Bus /org/a11y/bus \
 python3 /usr/local/bin/porthole-menu-daemon.py /run/user/1000/porthole-menu.sock \
   >/tmp/porthole-menu-daemon.log 2>&1 &
 #@ENDIF
-exec @APP_BIN@ @APP_FLAGS@
+exec @APP_BIN@@APP_FLAGS_ARG@

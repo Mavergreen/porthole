@@ -1,13 +1,15 @@
 {
-  "_comment": "CLion (JetBrains, Linux keymap) menus, inserted between the engine's default Edit and Window. 'send' is the LINUX shortcut forwarded to the container CLion (clicking always works); 'key'(+shift/alt) is an optional Mac Cmd-shortcut (chosen conflict-free vs the default Cut/Copy/Paste/Quit/etc.). F-key / Shift-F-key actions have no clean Cmd-equivalent -> click-only. Alt+Insert items (Generate/New) are omitted for now (Insert isn't in the client keymap yet).",
+  "_comment": "Native CLion menus forward the Linux keymap. Preferences lives in the Mac app menu and closing an editor uses Command-W.",
   "menus": [
     {
       "title": "File",
+      "slot": "file",
       "items": [
         {"title": "Save All", "key": "s", "send": "ctrl+s"},
         {"title": "Reload All from Disk", "send": "ctrl+alt+y"},
         {"separator": true},
-        {"title": "Settings…", "key": "comma", "send": "ctrl+alt+s"}
+        {"title": "Close Editor", "key": "w", "send": "ctrl+F4"},
+        {"title": "Preferences…", "slot": "settings", "key": "comma", "send": "ctrl+alt+s"}
       ]
     },
     {
@@ -82,6 +84,13 @@
         {"title": "Toggle Breakpoint", "send": "ctrl+F8"},
         {"title": "Step Over", "send": "F8"},
         {"title": "Step Into", "send": "F7"}
+      ]
+    },
+    {
+      "title": "Help",
+      "slot": "help",
+      "items": [
+        {"title": "Find Action…", "key": "a", "shift": true, "send": "ctrl+shift+a"}
       ]
     }
   ]

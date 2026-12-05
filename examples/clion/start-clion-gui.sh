@@ -28,6 +28,23 @@ mkdir -p /home/clion/.config/JetBrains /run/user/1000
 chown -R clion:clion /home/clion/.config /run/user/1000
 chmod 700 /run/user/1000
 
+# CUPS: xpra forwards print jobs through its own cups backend
+# (/usr/lib/cups/backend/xpraforwarder). cupsd must be running before xpra so
+# xpra can register its virtual PDF/PostScript printer (as the app user, which is
+# in the lpadmin group -> local admin over the socket, no password). Run as root
+# (system daemon); it backgrounds itself.
+mkdir -p /run/cups
+/usr/sbin/cupsd
+_i=0
+while [ "$_i" -lt 20 ] && ! lpstat -r >/dev/null 2>&1; do sleep 0.3; _i=$((_i + 1)); done
+# Select the experimental print backend before Xpra activates the portal.
+if [ "${PORTHOLE_NATIVE_UI_PRINT:-0}" = 1 ]; then
+  for _portal in /etc/xdg/xdg-desktop-portal/porthole-portals.conf /etc/xdg/xdg-desktop-portal/xpra-portals.conf; do
+    sed -i '/^org\.freedesktop\.impl\.portal\.Print=/d' "$_portal" || exit 1
+    printf '%s\n' 'org.freedesktop.impl.portal.Print=porthole-print' >> "$_portal" || exit 1
+  done
+fi
+
 # Let the child inherit Xpra's session bus: starting a second bus around the app
 # hides Xpra's org.freedesktop.Notifications service from it.
 # --encodings matches the Porthole client (rgb is alpha-preserving; no jpeg black
@@ -40,6 +57,7 @@ exec env HOME=/home/clion XDG_RUNTIME_DIR=/run/user/1000 XCURSOR_SIZE=24 \
     -- xpra start "$XPRA_DISPLAY" --daemon=no --bind="$XPRA_SOCKET" \
        --encodings=rgb \
        --open-url=yes --file-transfer=yes \
+       --printing=yes \
        --notifications=yes --pulseaudio=no --mdns=no \
        --start-child="/usr/local/bin/clion-child.sh" \
        --exit-with-children=yes

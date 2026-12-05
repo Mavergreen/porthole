@@ -58,6 +58,7 @@ int main(void) {
                 @{@"title": @"Lock", @"send": @"ctrl+shift+l"},
                 @{@"separator": @YES},
                 @{@"title": @"Quit", @"send": @"@quit", @"key": @"q"},
+                @{@"title": @"Preferences…", @"send": @"ctrl+alt+s", @"key": @"comma", @"slot": @"settings"},
             ]}]};
         NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"porthole-test-menu.json"];
         [[NSJSONSerialization dataWithJSONObject:mj options:0 error:NULL] writeToFile:tmp atomically:YES];
@@ -76,11 +77,17 @@ int main(void) {
         assert(snap.count == 1);                       // one top-level menu: Edit
         PortholeMenuNode *editM = snap[0];
         assert([editM.label isEqualToString:@"Edit"]);
-        assert(editM.children.count == 3);             // Lock, separator, Quit
+        assert(editM.children.count == 4);             // Lock, separator, Quit
         PortholeMenuNode *lock = editM.children[0];
         assert([lock.label isEqualToString:@"Lock"]);
         [sp invokeNode:lock.nodeId];
         assert([invoked isEqualToString:@"ctrl+shift+l"]);  // id -> original send
+
+        PortholeMenuNode *preferences = editM.children[3];
+        assert([preferences.slot isEqualToString:@"settings"]);
+        assert([preferences.accelKey isEqualToString:@","]);
+        [sp invokeNode:preferences.nodeId];
+        assert([invoked isEqualToString:@"ctrl+alt+s"]);
 
         assert(lock.enabled);                          // no enabled_when: always enabled
 

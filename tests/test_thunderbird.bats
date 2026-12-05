@@ -18,7 +18,7 @@
   sh -n "${BATS_TEST_DIRNAME}/../examples/thunderbird/start-thunderbird-gui.sh" || return 1
   sh -n "${BATS_TEST_DIRNAME}/../examples/thunderbird/thunderbird-child.sh" || return 1
   grep -q 'xpra start' "${BATS_TEST_DIRNAME}/../examples/thunderbird/start-thunderbird-gui.sh" || return 1
-  grep -q 'exec thunderbird' "${BATS_TEST_DIRNAME}/../examples/thunderbird/thunderbird-child.sh" || return 1
+  grep -q 'exec /usr/local/bin/porthole-thunderbird' "${BATS_TEST_DIRNAME}/../examples/thunderbird/thunderbird-child.sh" || return 1
   # GTK app: no Electron --no-sandbox flag on the actual exec line (comments may mention it)
   ! grep '^[[:space:]]*exec ' "${BATS_TEST_DIRNAME}/../examples/thunderbird/thunderbird-child.sh" \
       | grep -q -- '--no-sandbox' || return 1

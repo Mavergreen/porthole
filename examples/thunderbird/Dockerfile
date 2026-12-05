@@ -11,6 +11,8 @@ RUN apt-get update \
 # The app refuses to run as root; give it a real user (Electron apps and 1Password
 # alike). USER_GROUP pins an existing group the app's own package created.
 RUN useradd -m -u 1000 thunderbird
+COPY preset-assets/ /usr/local/share/porthole/preset-assets/
+RUN install -m 0755 /usr/local/share/porthole/preset-assets/launch-thunderbird.sh /usr/local/bin/porthole-thunderbird
 
 COPY start-thunderbird-gui.sh thunderbird-child.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/start-thunderbird-gui.sh /usr/local/bin/thunderbird-child.sh

@@ -1,0 +1,7 @@
+{
+  "chrome://messenger/content/messengercompose/messengercompose.xhtml": {
+    "compose-toolbar-menubar2": {
+      "autohide": "true"
+    }
+  }
+}

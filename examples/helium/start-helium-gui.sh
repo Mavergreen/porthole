@@ -28,6 +28,14 @@ mkdir -p /home/helium/.config/net.imput.helium /run/user/1000
 chown -R helium:helium /home/helium/.config /run/user/1000
 chmod 700 /run/user/1000
 
+# Select the experimental print backend before Xpra activates the portal.
+if [ "${PORTHOLE_NATIVE_UI_PRINT:-0}" = 1 ]; then
+  for _portal in /etc/xdg/xdg-desktop-portal/porthole-portals.conf /etc/xdg/xdg-desktop-portal/xpra-portals.conf; do
+    sed -i '/^org\.freedesktop\.impl\.portal\.Print=/d' "$_portal" || exit 1
+    printf '%s\n' 'org.freedesktop.impl.portal.Print=porthole-print' >> "$_portal" || exit 1
+  done
+fi
+
 # Let the child inherit Xpra's session bus: starting a second bus around the app
 # hides Xpra's org.freedesktop.Notifications service from it.
 # --encodings matches the Porthole client (rgb is alpha-preserving; no jpeg black
