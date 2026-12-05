@@ -1,6 +1,8 @@
 #import <Cocoa/Cocoa.h>
 #import "remote_display.h"
 
+BOOL PortholeIsGuestWindow(NSWindow *window);
+
 @interface PortholeWindow : NSObject
 @property(readonly,nonatomic) NSWindow *nativeWindow;
 // frame.origin = the window's server-side (root) position; frame.size = its size.

@@ -1,0 +1,21 @@
+#import <Cocoa/Cocoa.h>
+
+@interface PortholeKeyStroke : NSObject
+@property(nonatomic, readonly, copy) NSString *name;
+@property(nonatomic, readonly) uint32_t keyval;
+@property(nonatomic, readonly, copy) NSString *text;
+@property(nonatomic, readonly, copy) NSArray *modifiers;
+@end
+
+NSArray *PortholeRawModifiers(NSEvent *event);
+PortholeKeyStroke *PortholeRawKey(NSEvent *event);
+NSArray *PortholeEditingKeys(NSEvent *event);
+NSArray *PortholeCommittedKeys(NSString *text);
+BOOL PortholeShouldInterpretText(NSEvent *event);
+
+NSDictionary *PortholeKeyboardOptions(void);
+BOOL PortholeUsesMacTextNavigation(void);
+BOOL PortholeUsesRawOption(NSEvent *event);
+NSString *PortholeShortcutChord(NSString *characters, NSUInteger flags);
+
+NSUInteger PortholeLiveMenuModifiers(NSString *key, NSUInteger modifiers, NSDictionary *shortcuts);

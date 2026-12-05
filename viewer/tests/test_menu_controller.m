@@ -202,6 +202,8 @@ int main(void) {
         assert(browserProducer.lastInvoked == 61);
         [browser producer:browserProducer didDelta:@[@{@"id": @61, @"enabled": @NO}]];
         assert([[closeWindow keyEquivalent] isEqualToString:@"w"]);
+        assert([browser hasCommandShortcut:@"w" modifiers:NSCommandKeyMask]);
+        assert(![browser hasCommandShortcut:@"w" modifiers:NSCommandKeyMask | NSShiftKeyMask]);
         [browser producer:browserProducer didDelta:@[@{@"id": @61, @"enabled": @YES}]];
         assert([[closeWindow keyEquivalent] length] == 0);
         [browser producer:browserProducer didSnapshot:@[]];
@@ -289,6 +291,14 @@ int main(void) {
         [c2 producer:remoteP didDelta:@[@{@"id": @31, @"enabled": @YES}]];
         assert([nativeEdit.submenu performKeyEquivalent:cmdZ]);
         assert(remoteP.lastInvoked == 31 && remoteP.invocationCount == before + 1);
+        [c2 setLocalEditing:YES];
+        assert(nativeEdit.submenu == edit);
+        [nativeEdit.submenu performKeyEquivalent:cmdZ];
+        assert(remoteP.invocationCount == before + 1);
+        [c2 producer:remoteP didDelta:@[@{@"id": @31, @"enabled": @NO}]];
+        [c2 setLocalEditing:NO];
+        assert(nativeEdit.submenu == undoItem.menu);
+        assert(![undoItem isEnabled]);
         [c2 producerDidEnd:remoteP];
         assert(nativeEdit.submenu == edit && edit.numberOfItems == 1);
 

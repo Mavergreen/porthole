@@ -51,6 +51,40 @@ forwarding is disabled. These features require a matching viewer and container
 image. Multiple apps can see the same hardware. Simultaneous access to a
 physical input depends on the device and its driver.
 
+## Keyboard shortcuts and text input
+
+Native menu shortcuts invoke the same command as clicking the menu item. Live
+menus use the application's current enabled state. Preset commands without an
+action API can forward a Linux key combination. An unassigned Command chord
+leaves the guest's text untouched.
+
+Porthole handles Mac line and word navigation for guest text controls. It sends
+committed text from the Mac input source as Unicode key events. The input method
+owns composition. Its candidate window is positioned near the pointer because
+Porthole does not have the guest caret position. Control and function keys
+remain available to the guest.
+
+A preset can add a `keyboard` object to its `<slug>.menu.json`. This example
+sets up a terminal whose copy and paste use Control-Shift-C and Control-Shift-V.
+
+```json
+{
+  "keyboard": {
+    "macTextNavigation": false,
+    "editing": { "copy": "ctrl+shift+c", "paste": "ctrl+shift+v" }
+  }
+}
+```
+
+`shortcuts` adds preset fallbacks such as `"cmd+n": "ctrl+n"` for commands
+whose native menu item has yet to load. An existing native binding takes
+precedence, including when its command is disabled. When a live Linux
+menu exposes the same Control-based binding, Porthole puts the Command
+shortcut on the live item. `rawOptionKeys` lists X key names, such as
+`f` or `left`, whose Option combinations stay Linux Alt shortcuts. The 1Password preset
+keeps its global Quick Access and Lock chords. Set `globalHotkeys` to false
+in that preset to disable their registration.
+
 ## Native dialogs and menus
 
 Porthole can present a Linux app's standard alerts, choices, forms, and some

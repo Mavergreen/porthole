@@ -4,55 +4,7 @@
 #import "PortholeBgSample.h"
 #import <IOSurface/IOSurface.h>
 
-// Map a Mac charactersIgnoringModifiers unichar to an X keysym name.
-static NSString *PortholeKeyname(unichar c) {
-    switch (c) {
-        case 0x7f: return @"BackSpace";                 // Mac Delete key deletes backwards
-        case NSDeleteFunctionKey: return @"Delete";     // forward-delete
-        case 0x0d: return @"Return";
-        case 0x03: return @"Return";                    // Enter
-        case 0x09: return @"Tab";
-        case 0x1b: return @"Escape";
-        case ' ':  return @"space";
-        case NSLeftArrowFunctionKey:  return @"Left";
-        case NSRightArrowFunctionKey: return @"Right";
-        case NSUpArrowFunctionKey:    return @"Up";
-        case NSDownArrowFunctionKey:  return @"Down";
-        case NSHomeFunctionKey:       return @"Home";
-        case NSEndFunctionKey:        return @"End";
-        case NSPageUpFunctionKey:     return @"Prior";
-        case NSPageDownFunctionKey:   return @"Next";
-    }
-    if (c >= NSF1FunctionKey && c <= NSF12FunctionKey)
-        return [NSString stringWithFormat:@"F%d", (int)(c - NSF1FunctionKey + 1)];
-    // Printable punctuation -> proper X keysym names (letters/digits map to themselves)
-    switch (c) {
-        case ',': return @"comma";       case '.': return @"period";
-        case '/': return @"slash";       case ';': return @"semicolon";
-        case '\'': return @"apostrophe"; case '`': return @"grave";
-        case '-': return @"minus";       case '=': return @"equal";
-        case '[': return @"bracketleft"; case ']': return @"bracketright";
-        case '\\': return @"backslash";
-        // Shifted symbols need their X keysym NAME (the literal char is not a valid
-        // keysym name, so the keymap-less server would drop it).
-        case '!': return @"exclam";      case '@': return @"at";
-        case '#': return @"numbersign";  case '$': return @"dollar";
-        case '%': return @"percent";     case '^': return @"asciicircum";
-        case '&': return @"ampersand";   case '*': return @"asterisk";
-        case '(': return @"parenleft";   case ')': return @"parenright";
-        case '_': return @"underscore";  case '+': return @"plus";
-        case '{': return @"braceleft";   case '}': return @"braceright";
-        case '|': return @"bar";         case ':': return @"colon";
-        case '"': return @"quotedbl";    case '<': return @"less";
-        case '>': return @"greater";     case '?': return @"question";
-        case '~': return @"asciitilde";
-    }
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
-        return [NSString stringWithFormat:@"%C", c];
-    // Other printable ASCII: let the server fall back to keyval/string
-    if (c >= 0x20 && c < 0x7f) return [NSString stringWithFormat:@"%C", c];
-    return nil;
-}
+#import "PortholeKeyboard.h"
 
 // Borderless popup window for override-redirect surfaces (menus, popovers).
 // It must NEVER become key: if it stole focus from the parent, Electron would
@@ -68,7 +20,7 @@ static NSString *PortholeKeyname(unichar c) {
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-@interface PortholeView : NSView
+@interface PortholeView : NSView <NSTextInputClient>
 @property (nonatomic) NSInteger wid;
 // The remote-display session outlives every view (process lifetime in D0), so a
 // plain non-owning pointer is correct.
@@ -81,6 +33,7 @@ static NSString *PortholeKeyname(unichar c) {
 // NSBitmapImageRep path (-compositeRep:/-drawRect:) if IOSurface is unavailable.
 - (void)ensureSurfaceOpaque:(BOOL)opaque;
 - (BOOL)isLegacy;
+- (void)releaseKeyboard;
 - (void)writePatchRep:(NSData *)rgb x:(NSInteger)x y:(NSInteger)y
                 width:(NSInteger)w height:(NSInteger)h stride:(NSInteger)stride bpp:(int)bpp;
 - (void)writeImageRep:(NSBitmapImageRep *)rep atX:(NSInteger)x y:(NSInteger)y;
@@ -95,6 +48,12 @@ static NSString *PortholeKeyname(unichar c) {
     NSSize _contentSize;   // extent of the last full-window frame drawn
     NSSize _logicalSize;               // current window content size
     id<PortholeSurfacePresenter> _presenter; // GPU compositor (retained)
+    NSMutableDictionary *_heldKeys;
+    NSEvent *_interpretingKey; // valid only during handleEvent:
+    NSAttributedString *_markedText;
+    NSRange _markedSelection;
+    BOOL _composingKey;
+    BOOL _inputHandled;
     BOOL _legacy;                      // YES = use the old NSBitmapImageRep path
 }
 - (BOOL)isFlipped { return YES; }             // match X's top-left origin
@@ -302,148 +261,167 @@ static NSString *PortholeKeyname(unichar c) {
     [self sendButton:btn pressed:YES event:e];
     [self sendButton:btn pressed:NO event:e];
 }
-// Build the X modifier-name list from Mac flags. NOTE: Command is deliberately
-// excluded -- we never forward Super; ⌘ combos are translated/handled below.
-- (NSArray *)modsFromFlags:(NSUInteger)f addControl:(BOOL)ctrl {
-    NSMutableArray *m = [NSMutableArray array];
-    if (f & NSShiftKeyMask)   [m addObject:@"shift"];
-    if (ctrl || (f & NSControlKeyMask)) [m addObject:@"control"];
-    if (f & NSAlternateKeyMask) [m addObject:@"mod1"];   // Option == Alt
-    return m;
-}
-// Send a key with an explicit keysym name + modifier list through the session.
-// keycode is not carried by the interface: it would be a Mac-local keycode that
-// means nothing to a remote keymap, and the backend resolves keys by keysym.
 - (void)sendKeyName:(NSString *)keyname keyval:(uint32_t)keyval string:(NSString *)str
-          modifiers:(NSArray *)mods pressed:(BOOL)pressed keycode:(uint16_t)keycode {
-    (void)keycode;
-    if (!keyname) return;
-    const char *cmods[8]; size_t n = 0;
-    for (NSString *m in mods) { if (n < 8) cmods[n++] = [m UTF8String]; }
+          modifiers:(NSArray *)mods pressed:(BOOL)pressed {
+    if (!keyname.length) return;
+    const char *cmods[8];
+    size_t n = 0;
+    for (NSString *m in mods) if (n < 8) cmods[n++] = [m UTF8String];
     rds_key(self.session, self.wid, [keyname UTF8String], keyval,
             str ? [str UTF8String] : "", cmods, n, pressed ? 1 : 0);
 }
 
-- (void)keyDown:(NSEvent *)e { if (![self opTranslate:e pressed:YES]) [self opSendNormal:e pressed:YES]; }
-- (void)keyUp:(NSEvent *)e   { if (![self opTranslate:e pressed:NO])  [self opSendNormal:e pressed:NO]; }
-
-// Send a normal (untranslated) key using its real keysym name + mods.
-- (void)opSendNormal:(NSEvent *)e pressed:(BOOL)pressed {
-    NSString *ign = [e charactersIgnoringModifiers];
-    if (ign.length == 0) return;
-    unichar c = [ign characterAtIndex:0];
-    NSString *keyname = PortholeKeyname(c);
-    if (!keyname) return;
-    NSString *str = pressed ? [e characters] : @"";
-    uint32_t keyval = (c < 0x100) ? (uint32_t)c : 0;   // Latin-1 keysyms == codepoint
-    // Send the (possibly shifted) keysym with its modifier list. We advertise a
-    // real keymap in the handshake, so the server presses shift itself via
-    // make_keymask_match to reach the shifted keysym level -- no Shift_L bracket.
-    [self sendKeyName:keyname keyval:keyval string:str
-            modifiers:[self modsFromFlags:e.modifierFlags addControl:NO]
-              pressed:pressed keycode:(uint16_t)e.keyCode];
+- (void)sendStroke:(PortholeKeyStroke *)stroke pressed:(BOOL)pressed {
+    [self sendKeyName:stroke.name keyval:stroke.keyval string:pressed ? stroke.text : nil
+            modifiers:stroke.modifiers pressed:pressed];
 }
 
-// Intercept ⌘/⌥ combos. Returns YES if handled (translated or native action).
-// Only fires on keyDown for native actions; forwards press+release for translated keys.
-- (BOOL)opTranslate:(NSEvent *)e pressed:(BOOL)pressed {
-    NSUInteger f = e.modifierFlags;
-    BOOL cmd = (f & NSCommandKeyMask) != 0;
-    BOOL opt = (f & NSAlternateKeyMask) != 0;
-    if (!cmd && !opt) return NO;
-    NSString *ign = [e charactersIgnoringModifiers];
-    if (ign.length == 0) return NO;
-    unichar c = [ign characterAtIndex:0];
+- (void)pressRawKey:(NSEvent *)event {
+    NSNumber *code = @(event.keyCode);
+    PortholeKeyStroke *stroke = _heldKeys[code] ?: PortholeRawKey(event);
+    if (!stroke) return;
+    if (!_heldKeys) _heldKeys = [[NSMutableDictionary alloc] init];
+    _heldKeys[code] = stroke;
+    [self sendKeyName:stroke.name keyval:stroke.keyval string:event.characters
+            modifiers:PortholeRawModifiers(event) pressed:YES];
+}
 
-    // --- native Mac actions (only act on press) ---
-    if (cmd && !opt) {
-        // Cmd-Q closes to the menu bar (does NOT quit) -- like modern 1Password, which
-        // stays a menu-bar extra after Cmd-Q. Fully quitting is the tray menu's Quit.
-        // With a tray present, closing the window leaves us resident (see
-        // applicationShouldTerminateAfterLastWindowClosed).
-        if (c == 'q') { if (pressed) [[NSApp keyWindow] performClose:nil]; return YES; }
-        if (c == 'w') { if (pressed) [[NSApp keyWindow] performClose:nil]; return YES; }
-        if (c == 'm') { if (pressed) [[NSApp keyWindow] miniaturize:nil]; return YES; }
-        if (c == 'h') { if (pressed) [NSApp hide:nil]; return YES; }
-        // ⌘-Delete: delete to start of line. No single Linux key does this, so
-        // select to line start (Shift+Home) then delete the selection.
-        if (c == 0x7f) {
-            if (pressed) {
-                [self sendKeyName:@"Shift_L"   keyval:0xffe1 string:@"" modifiers:@[]         pressed:YES keycode:0];
-                [self sendKeyName:@"Home"      keyval:0      string:@"" modifiers:@[@"shift"] pressed:YES keycode:0];
-                [self sendKeyName:@"Home"      keyval:0      string:@"" modifiers:@[@"shift"] pressed:NO  keycode:0];
-                [self sendKeyName:@"Shift_L"   keyval:0xffe1 string:@"" modifiers:@[]         pressed:NO  keycode:0];
-                [self sendKeyName:@"BackSpace" keyval:0xff08 string:@"" modifiers:@[]         pressed:YES keycode:0];
-                [self sendKeyName:@"BackSpace" keyval:0xff08 string:@"" modifiers:@[]         pressed:NO  keycode:0];
+- (void)keyDown:(NSEvent *)event {
+    // AppKit has already offered this event to the native menu and owning responders.
+    // An unmatched Command chord must never arrive in the guest as ordinary typing.
+    if (event.modifierFlags & NSCommandKeyMask) {
+        if ([self hasMarkedText] && PortholeEditingKeys(event).count) {
+            [[self inputContext] handleEvent:event];
+            return;
+        }
+        NSArray *editing = PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
+        for (PortholeKeyStroke *stroke in editing)
+            [self sendCombo:stroke.modifiers keyname:stroke.name keyval:stroke.keyval];
+        if (!editing.count && !event.isARepeat)
+            [NSApp sendAction:@selector(portholeUnmatchedShortcut:) to:[NSApp delegate] from:event];
+        return;
+    }
+    if (_heldKeys[@(event.keyCode)]) {
+        [self pressRawKey:event];
+        return;
+    }
+    BOOL marked = [self hasMarkedText];
+    BOOL rawOption = PortholeUsesRawOption(event);
+    NSArray *editing = !marked && !rawOption && PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
+    if (editing.count) {
+        for (PortholeKeyStroke *stroke in editing)
+            [self sendCombo:stroke.modifiers keyname:stroke.name keyval:stroke.keyval];
+        return;
+    }
+    if (!(event.modifierFlags & NSControlKeyMask)
+            && (marked || (PortholeShouldInterpretText(event) && !rawOption))) {
+        _interpretingKey = event;
+        _composingKey = marked;
+        _inputHandled = NO;
+        BOOL handled = [[self inputContext] handleEvent:event];
+        _interpretingKey = nil;
+        if (handled || _inputHandled || _composingKey) return;
+        if (event.modifierFlags & NSAlternateKeyMask) {
+            if (!event.characters.length) return;
+            if (![event.characters isEqualToString:event.charactersIgnoringModifiers]) {
+                [self insertText:event.characters replacementRange:NSMakeRange(NSNotFound, 0)];
+                return;
             }
-            return YES;
+        }
+        if (!PortholeRawKey(event) && event.characters.length) {
+            [self insertText:event.characters replacementRange:NSMakeRange(NSNotFound, 0)];
+            return;
         }
     }
-
-    // --- translated: forward a Ctrl-based key to Linux (Shift preserved) ---
-    // returns keyname (+ whether to add Control). nil keyname => not in table.
-    NSString *keyname = nil; BOOL addControl = NO;
-    if (cmd && !opt) {
-        // TODO: clipboard sync (Xpra clipboard packets) for real ⌘-C/⌘-V data movement
-        if (c=='c'||c=='x'||c=='a'||c=='z'||c=='v') { keyname=[NSString stringWithFormat:@"%C",c]; addControl=YES; }
-        else if (c==',') { keyname=@"comma"; addControl=YES; }          // ⌘-, -> Ctrl-,
-        else if (c==NSLeftArrowFunctionKey)  keyname=@"Home";           // ⌘-← -> Home
-        else if (c==NSRightArrowFunctionKey) keyname=@"End";            // ⌘-→ -> End
-        else if (c==NSUpArrowFunctionKey)   { keyname=@"Home"; addControl=YES; }  // ⌘-↑ -> Ctrl-Home
-        else if (c==NSDownArrowFunctionKey) { keyname=@"End";  addControl=YES; }  // ⌘-↓ -> Ctrl-End
-    } else if (opt && !cmd) {
-        if (c==NSLeftArrowFunctionKey)  { keyname=@"Left";  addControl=YES; }     // ⌥-← -> Ctrl-Left (word)
-        else if (c==NSRightArrowFunctionKey) { keyname=@"Right"; addControl=YES; }// ⌥-→ -> Ctrl-Right
-        else if (c==NSUpArrowFunctionKey)   { keyname=@"Up";   addControl=YES; }  // ⌥-↑ -> Ctrl-Up (paragraph)
-        else if (c==NSDownArrowFunctionKey) { keyname=@"Down"; addControl=YES; }  // ⌥-↓ -> Ctrl-Down
-        else if (c==0x7f) { keyname=@"BackSpace"; addControl=YES; }               // ⌥-Delete -> Ctrl-BackSpace
-        else return NO;   // other ⌥ combos (⌥-letter accents) pass through untranslated
-    }
-    if (!keyname) return NO;
-
-    // Preserve Shift; add Control when the row needs it. (Command/Option are the
-    // Mac triggers and are NOT sent to the server.)
-    NSMutableArray *mods = [NSMutableArray array];
-    BOOL wantShift = (f & NSShiftKeyMask) != 0;
-    if (wantShift) [mods addObject:@"shift"];
-    if (addControl) [mods addObject:@"control"];
-    uint32_t keyval = ([keyname length]==1) ? (uint32_t)[keyname characterAtIndex:0] : 0;
-    // Bracket the key with real modifier-key presses: the server maps keysyms
-    // (Control_L/Shift_L) to keycodes via its default keymap, but its
-    // make_keymask_match CANNOT press a modifier from its NAME alone (no client
-    // keymap) -- it can only *release* ones already held. So each key-action's
-    // mods list can drop held modifiers but not add them. Therefore each bracket
-    // key carries the modifiers already held (Control_L carries [shift]) so
-    // pressing the 2nd modifier doesn't release the 1st -- which is what broke
-    // double-modifier combos like Ctrl+Shift+Left (select word).
-    NSArray *ctrlMods = wantShift ? @[@"shift"] : @[];
-    if (pressed) {
-        if (wantShift)  [self sendKeyName:@"Shift_L"   keyval:0xffe1 string:@"" modifiers:@[]       pressed:YES keycode:0];
-        if (addControl) [self sendKeyName:@"Control_L" keyval:0xffe3 string:@"" modifiers:ctrlMods  pressed:YES keycode:0];
-        [self sendKeyName:keyname keyval:keyval string:@"" modifiers:mods pressed:YES keycode:0];
-    } else {
-        [self sendKeyName:keyname keyval:keyval string:@"" modifiers:mods pressed:NO keycode:0];
-        if (addControl) [self sendKeyName:@"Control_L" keyval:0xffe3 string:@"" modifiers:ctrlMods  pressed:NO keycode:0];
-        if (wantShift)  [self sendKeyName:@"Shift_L"   keyval:0xffe1 string:@"" modifiers:@[]       pressed:NO keycode:0];
-    }
-    return YES;
+    [self pressRawKey:event];
 }
 
-// Menu-driven Ctrl(+Shift)+key shortcut, bracketed with real modifier-key presses
-// the same way opTranslate does: the keymap-less server can *drop* a held modifier
-// from a key-action's mods list but cannot *press* one from its name alone, so we
-// send Shift_L / Control_L explicitly (each carrying the modifiers already held).
+- (void)keyUp:(NSEvent *)event {
+    NSNumber *code = @(event.keyCode);
+    PortholeKeyStroke *stroke = _heldKeys[code];
+    if (!stroke) return;
+    [self sendKeyName:stroke.name keyval:stroke.keyval string:nil
+            modifiers:PortholeRawModifiers(event) pressed:NO];
+    [_heldKeys removeObjectForKey:code];
+}
+
+- (void)releaseKeyboard {
+    for (PortholeKeyStroke *stroke in [_heldKeys allValues])
+        [self sendKeyName:stroke.name keyval:stroke.keyval string:nil modifiers:@[] pressed:NO];
+    [_heldKeys removeAllObjects];
+    [[self inputContext] discardMarkedText];
+    [self unmarkText];
+}
+
+- (BOOL)resignFirstResponder {
+    [self releaseKeyboard];
+    return [super resignFirstResponder];
+}
+
+- (void)insertText:(id)value replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    NSString *text = [value isKindOfClass:[NSAttributedString class]] ? [value string] : value;
+    if (![text isKindOfClass:[NSString class]]) return;
+    _inputHandled = YES;
+    [self unmarkText];
+    // Keep normal ASCII down/up and rollover. Composed text and alternate
+    // characters have their own X keysyms and carry no shortcut modifiers.
+    if (_interpretingKey && !_composingKey && !(_interpretingKey.modifierFlags & NSAlternateKeyMask)
+            && text.length == 1 && [text characterAtIndex:0] < 0x7f
+            && [text isEqualToString:_interpretingKey.charactersIgnoringModifiers]) {
+        [self pressRawKey:_interpretingKey];
+        return;
+    }
+    for (PortholeKeyStroke *stroke in PortholeCommittedKeys(text)) {
+        [self sendStroke:stroke pressed:YES];
+        [self sendStroke:stroke pressed:NO];
+    }
+}
+
+- (void)doCommandBySelector:(SEL)selector {
+    (void)selector;
+    if (_interpretingKey && !_composingKey && ![self hasMarkedText]) {
+        _inputHandled = YES;
+        [self pressRawKey:_interpretingKey];
+    }
+}
+
+- (void)setMarkedText:(id)value selectedRange:(NSRange)selection replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    NSAttributedString *marked = [value isKindOfClass:[NSAttributedString class]] ? value
+        : [[[NSAttributedString alloc] initWithString:[value isKindOfClass:[NSString class]] ? value : @""] autorelease];
+    if (_markedText != marked) {
+        [_markedText release];
+        _markedText = [marked copy];
+    }
+    _markedSelection = selection;
+    _composingKey = YES;
+    _inputHandled = YES;
+}
+
+- (void)unmarkText {
+    [_markedText release];
+    _markedText = nil;
+}
+- (BOOL)hasMarkedText { return _markedText.length > 0; }
+- (NSRange)markedRange { return [self hasMarkedText] ? NSMakeRange(0, _markedText.length) : NSMakeRange(NSNotFound, 0); }
+- (NSRange)selectedRange { return [self hasMarkedText] ? _markedSelection : NSMakeRange(NSNotFound, 0); }
+- (NSArray *)validAttributesForMarkedText { return @[]; }
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    if (range.location >= _markedText.length) return nil;
+    range.length = MIN(range.length, _markedText.length - range.location);
+    if (actualRange) *actualRange = range;
+    return [_markedText attributedSubstringFromRange:range];
+}
+- (NSUInteger)characterIndexForPoint:(NSPoint)point { (void)point; return NSNotFound; }
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actualRange {
+    if (actualRange) *actualRange = range;
+    NSPoint point = [[self window] mouseLocationOutsideOfEventStream];
+    return [[self window] convertRectToScreen:NSMakeRect(point.x, point.y, 1, 16)];
+}
+
 - (void)sendControlShortcut:(NSString *)keyname keyval:(uint32_t)keyval shift:(BOOL)shift {
-    NSArray *ctrlMods = shift ? @[@"shift"] : @[];
-    NSMutableArray *mods = [NSMutableArray array];
-    if (shift) [mods addObject:@"shift"];
-    [mods addObject:@"control"];
-    if (shift) [self sendKeyName:@"Shift_L"   keyval:0xffe1 string:@"" modifiers:@[]       pressed:YES keycode:0];
-    [self sendKeyName:@"Control_L" keyval:0xffe3 string:@"" modifiers:ctrlMods pressed:YES keycode:0];
-    [self sendKeyName:keyname keyval:keyval string:@"" modifiers:mods pressed:YES keycode:0];
-    [self sendKeyName:keyname keyval:keyval string:@"" modifiers:mods pressed:NO  keycode:0];
-    [self sendKeyName:@"Control_L" keyval:0xffe3 string:@"" modifiers:ctrlMods pressed:NO keycode:0];
-    if (shift) [self sendKeyName:@"Shift_L"   keyval:0xffe1 string:@"" modifiers:@[]       pressed:NO  keycode:0];
+    [self sendCombo:shift ? @[@"shift", @"control"] : @[@"control"] keyname:keyname keyval:keyval];
 }
 // General combo sender (for menu-manifest items): hold an arbitrary set of X modifiers,
 // then press+release the key. Same bracketing rule as sendControlShortcut -- each
@@ -456,19 +434,21 @@ static NSString *PortholeKeyname(unichar c) {
     NSMutableArray *held = [NSMutableArray array];
     for (NSString *m in mods) {
         NSArray *mk = modKeysym[m]; if (!mk) continue;
-        [self sendKeyName:mk[0] keyval:[mk[1] unsignedIntValue] string:@"" modifiers:[[held copy] autorelease] pressed:YES keycode:0];
+        [self sendKeyName:mk[0] keyval:[mk[1] unsignedIntValue] string:@"" modifiers:[[held copy] autorelease] pressed:YES];
         [held addObject:m];
     }
-    [self sendKeyName:keyname keyval:keyval string:@"" modifiers:held pressed:YES keycode:0];
-    [self sendKeyName:keyname keyval:keyval string:@"" modifiers:held pressed:NO  keycode:0];
+    [self sendKeyName:keyname keyval:keyval string:@"" modifiers:held pressed:YES];
+    [self sendKeyName:keyname keyval:keyval string:@"" modifiers:held pressed:NO];
     for (NSInteger i = (NSInteger)mods.count - 1; i >= 0; i--) {
         NSArray *mk = modKeysym[mods[i]]; if (!mk) continue;
         [held removeObject:mods[i]];
-        [self sendKeyName:mk[0] keyval:[mk[1] unsignedIntValue] string:@"" modifiers:[[held copy] autorelease] pressed:NO keycode:0];
+        [self sendKeyName:mk[0] keyval:[mk[1] unsignedIntValue] string:@"" modifiers:[[held copy] autorelease] pressed:NO];
     }
 }
 - (void)dealloc {
     // balance the `retain` bitmap property's backing ivar
+    [_heldKeys release];
+    [_markedText release];
     [_bitmap release];
     [_appCursor release];
     [_presenter detach]; [(NSObject *)_presenter release];
@@ -476,6 +456,10 @@ static NSString *PortholeKeyname(unichar c) {
     [super dealloc];
 }
 @end
+
+BOOL PortholeIsGuestWindow(NSWindow *window) {
+    return [window.contentView isKindOfClass:[PortholeView class]];
+}
 
 @interface PortholeWindow () <NSWindowDelegate>
 @end
@@ -594,7 +578,10 @@ static NSString *PortholeKeyname(unichar c) {
 // on our normal windows keeps popups alive, and dropping focus (when the last
 // window loses key) dismisses them.
 - (void)windowDidBecomeKey:(NSNotification *)n { rds_window_focus_gained(_session, _wid); }
-- (void)windowDidResignKey:(NSNotification *)n { rds_window_focus_lost(_session, _wid); }
+- (void)windowDidResignKey:(NSNotification *)n {
+    [_view releaseKeyboard];
+    rds_window_focus_lost(_session, _wid);
+}
 // Only a user's close (close button, Cmd-W) asks; a window the app removed is already gone.
 - (BOOL)windowShouldClose:(id)sender {
     (void)sender;

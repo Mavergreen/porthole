@@ -1,5 +1,6 @@
 #import "PortholeMenuController.h"
 #import "PortholeMenuModel.h"
+#import "PortholeKeyboard.h"
 
 @implementation PortholeMenuController {
     NSMenu *_mainMenu;              // weak (owned by NSApp)
@@ -15,6 +16,8 @@
     NSMenuItem *_originalAbout;   // retained while remote About owns its position
     NSMenuItem *_replacedEditHolder;
     NSMenu *_originalEdit;
+    NSMenu *_guestEdit;
+    BOOL _localEditing;
     NSMutableArray *_appHolders;    // NSMenuItem* top-level menus we inserted
     NSMapTable *_itemById;          // nodeId -> NSMenuItem (strong values; flushed by removeAllObjects in rebuildTopLevel before the menu tears items down)
     NSMapTable *_nodeById;          // nodeId -> PortholeMenuNode (for lazy/open)
@@ -58,8 +61,6 @@
     if (remoteP) { remoteP.delegate = self; [remoteP start]; }  // upgrades on its snapshot
 }
 
-- (NSString *)macKeyEquivFor:(PortholeMenuNode *)n { return n.accelKey ?: @""; }
-
 // The producer says which items are enabled; AppKit's autoenabling would re-enable every one
 // we target as the menu opens.
 - (NSMenu *)appMenuTitled:(NSString *)title {
@@ -74,9 +75,13 @@
         [menu addItem:[NSMenuItem separatorItem]];
         return nil;
     }
+    id configuredShortcuts = PortholeKeyboardOptions()[@"shortcuts"];
+    NSDictionary *shortcuts = [configuredShortcuts isKindOfClass:[NSDictionary class]] ? configuredShortcuts : nil;
+    NSUInteger mods = PortholeLiveMenuModifiers(n.accelKey, n.accelMods, shortcuts);
+    NSString *key = mods || !(n.accelMods & NSControlKeyMask) ? n.accelKey : nil;
     NSMenuItem *it = [menu addItemWithTitle:(n.label ?: @"")
-        action:@selector(menuInvoke:) keyEquivalent:[self macKeyEquivFor:n]];
-    if (n.accelKey.length) [it setKeyEquivalentModifierMask:n.accelMods];
+        action:@selector(menuInvoke:) keyEquivalent:(key ?: @"")];
+    if (key.length) [it setKeyEquivalentModifierMask:mods];
     [it setTarget:self];
     if ([n.slot isEqual:@"fullscreen"]) {
         [it setAction:@selector(toggleFullScreen:)];
@@ -129,6 +134,8 @@
         [_replacedEditHolder setSubmenu:_originalEdit];
         [_originalEdit release];
         _originalEdit = nil;
+        [_guestEdit release];
+        _guestEdit = nil;
         _replacedEditHolder = nil;
     }
     for (NSMenuItem *h in _appHolders) {
@@ -164,7 +171,8 @@
             _originalEdit = [edit.submenu retain];
         }
         NSMenu *sub = [self appMenuTitled:top.label];
-        [holder setSubmenu:sub];
+        if (replaceEdit) _guestEdit = [sub retain];
+        if (!replaceEdit || !_localEditing) [holder setSubmenu:sub];
         [_nodeIdByMenu setObject:@(top.nodeId) forKey:sub];
         [_itemById setObject:holder forKey:@(top.nodeId)];
         [_nodeById setObject:top forKey:@(top.nodeId)];
@@ -198,6 +206,24 @@
         [_appHolders addObject:holder];
     }
     [self updateWindowCloseShortcut];
+}
+
+- (void)setLocalEditing:(BOOL)localEditing {
+    if (_localEditing == localEditing) return;
+    _localEditing = localEditing;
+    if (!_replacedEditHolder) return;
+    [_replacedEditHolder setSubmenu:localEditing ? _originalEdit : _guestEdit];
+    [self updateWindowCloseShortcut];
+}
+
+- (BOOL)hasCommandShortcut:(NSString *)key modifiers:(NSUInteger)modifiers {
+    if (!key.length) return NO;
+    NSUInteger mask = NSCommandKeyMask | NSControlKeyMask | NSAlternateKeyMask | NSShiftKeyMask;
+    for (NSMenuItem *item in [_itemById objectEnumerator]) {
+        if (item.menu && item.keyEquivalent.length && (item.keyEquivalentModifierMask & mask) == (modifiers & mask)
+                && [item.keyEquivalent caseInsensitiveCompare:key] == NSOrderedSame) return YES;
+    }
+    return NO;
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
@@ -374,7 +400,7 @@
     [_lastStaticSnapshot release];
     [_windowClose release]; [_windowCloseKey release];
     [_placedItems release]; [_originalAbout release];
-    [_originalEdit release];
+    [_originalEdit release]; [_guestEdit release];
     [_appHolders release]; [_itemById release]; [_nodeById release]; [_nodeIdByMenu release];
     [super dealloc];
 }

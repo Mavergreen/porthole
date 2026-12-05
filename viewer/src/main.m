@@ -3,6 +3,7 @@
 #import <Carbon/Carbon.h>   // RegisterEventHotKey (global Quick Access hotkey)
 #import "remote_display.h"
 #import "PortholeWindow.h"
+#import "PortholeKeyboard.h"
 #import "PortholeAudioPlayer.h"
 #import "PortholeDeviceInventory.h"
 #import "PortholeDeviceSession.h"
@@ -300,6 +301,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     if ([launchNote isKindOfClass:[NSUserNotification class]]) [bridge handleLaunchNotification:launchNote];
     [NSApp setMainMenu:[self buildMainMenu]];   // real App/Edit/Window menus
     [self setUpMenuBridge];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(editWindowChanged:)
+        name:NSWindowDidBecomeKeyNotification object:nil];
     // Started with --launch: run the app's launcher until it says which socket to connect. Its window
     // shows for real work, a question or an error; a routine launch shows nothing (main() held it while the Dock bounced).
     // Otherwise connect straight away: a socket path argument > PORTHOLE_SOCKET > a temp default.
@@ -491,7 +494,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     // Quick Access, Cmd-Shift-L -> Lock. Carbon's RegisterEventHotKey works app-wide
     // (no Accessibility permission needed), which is what a menu-bar app wants. These
     // are 1Password-specific -- other viewers (Signal) register none.
-    if ([self isOnePassword]) {
+    id globalHotkeys = PortholeKeyboardOptions()[@"globalHotkeys"];
+    if ([self isOnePassword] && (![globalHotkeys isKindOfClass:[NSNumber class]] || [globalHotkeys boolValue])) {
         EventTypeSpec hkType = { kEventClassKeyboard, kEventHotKeyPressed };
         InstallApplicationEventHandler(&porthole_hotkey_handler, 1, &hkType, self, NULL);
         EventHotKeyID qaID = { 'OPQA', 1 };
@@ -1103,26 +1107,43 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // Porthole had only NSApplication's bare default menu. This gives every viewer real
 // menus: standard App items, and an Edit/Window set whose ⌘-shortcuts are the native
 // source of truth -- AppKit's performKeyEquivalent fires these BEFORE the window's
-// keyDown, so they cleanly subsume the in-view opTranslate (no double-send). Edit
-// items forward the app's Ctrl-based shortcut to whichever viewer window has focus.
+// keyDown, so clicks and keystrokes use the same command. Edit items forward
+// a guest shortcut when a Porthole window owns the keyboard.
 // (Per-app menu manifests + auto-derivation come later.)
+- (void)editWindowChanged:(NSNotification *)note {
+    [_menuController setLocalEditing:!PortholeIsGuestWindow(note.object)];
+}
 - (PortholeWindow *)keyOPWindow {
     for (PortholeWindow *w in [_windows allValues]) if ([w isKeyWindow]) return w;
-    return _mainWid ? _windows[@(_mainWid)] : nil;
+    return nil;
 }
-- (void)forwardShortcut:(NSString *)keyname keyval:(uint32_t)keyval shift:(BOOL)shift {
-    [[self keyOPWindow] sendControlShortcut:keyname keyval:keyval shift:shift];
+- (void)editCommand:(NSString *)command nativeAction:(SEL)action
+                key:(NSString *)key shift:(BOOL)shift sender:(id)sender {
+    PortholeWindow *window = [self keyOPWindow];
+    if (!window) {
+        [NSApp sendAction:action to:nil from:sender];
+        return;
+    }
+    if ([command isEqualToString:@"paste"]) [self pollPasteboard];
+    id editing = PortholeKeyboardOptions()[@"editing"];
+    id binding = [editing isKindOfClass:[NSDictionary class]] ? editing[command] : nil;
+    if ([binding isKindOfClass:[NSString class]] && [binding length] && ![binding hasPrefix:@"@"]) {
+        [self invokeSendString:binding];
+    } else {
+        [window sendControlShortcut:key keyval:[key characterAtIndex:0] shift:shift];
+    }
 }
-- (void)menuCut:(id)s       { (void)s; [self forwardShortcut:@"x" keyval:'x' shift:NO];  }
-- (void)menuCopy:(id)s      { (void)s; [self forwardShortcut:@"c" keyval:'c' shift:NO];  }
-- (void)menuPaste:(id)s     { (void)s; [self forwardShortcut:@"v" keyval:'v' shift:NO];  }
-- (void)menuSelectAll:(id)s { (void)s; [self forwardShortcut:@"a" keyval:'a' shift:NO];  }
-- (void)menuUndo:(id)s      { (void)s; [self forwardShortcut:@"z" keyval:'z' shift:NO];  }
-- (void)menuRedo:(id)s      { (void)s; [self forwardShortcut:@"z" keyval:'z' shift:YES]; }
-// ⌘Q keeps our "close to the menu bar" behavior (matches the in-view ⌘Q): with a tray
-// we stay resident; tray-less viewers terminate on last-window-close as before. Full
-// quit for a tray viewer is the tray menu's Quit.
-- (void)menuCloseToMenuBar:(id)s { (void)s; [[NSApp keyWindow] performClose:nil]; }
+- (void)menuCut:(id)s       { [self editCommand:@"cut" nativeAction:@selector(cut:) key:@"x" shift:NO sender:s]; }
+- (void)menuCopy:(id)s      { [self editCommand:@"copy" nativeAction:@selector(copy:) key:@"c" shift:NO sender:s]; }
+- (void)menuPaste:(id)s     { [self editCommand:@"paste" nativeAction:@selector(paste:) key:@"v" shift:NO sender:s]; }
+- (void)menuSelectAll:(id)s { [self editCommand:@"selectAll" nativeAction:@selector(selectAll:) key:@"a" shift:NO sender:s]; }
+- (void)menuUndo:(id)s      { [self editCommand:@"undo" nativeAction:@selector(undo:) key:@"z" shift:NO sender:s]; }
+- (void)menuRedo:(id)s      { [self editCommand:@"redo" nativeAction:@selector(redo:) key:@"z" shift:YES sender:s]; }
+- (void)menuQuitShortcut:(id)sender {
+    // 1Password stays resident so its global Quick Access chord still works.
+    if ([self isOnePassword]) [[NSApp keyWindow] performClose:nil];
+    else [NSApp terminate:sender];
+}
 - (NSMenuItem *)item:(NSMenu *)m title:(NSString *)t action:(SEL)a key:(NSString *)k target:(id)tg {
     NSMenuItem *it = [m addItemWithTitle:t action:a keyEquivalent:k];
     [it setTarget:tg];
@@ -1158,6 +1179,17 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     else if (key.length == 1)                 keyval = [key characterAtIndex:0];
     [[self keyOPWindow] sendCombo:mods keyname:key keyval:keyval];
 }
+- (void)portholeUnmatchedShortcut:(NSEvent *)event {
+    if (![self keyOPWindow]) return;
+    NSString *key = event.charactersIgnoringModifiers;
+    NSString *chord = PortholeShortcutChord(key, event.modifierFlags);
+    id shortcuts = PortholeKeyboardOptions()[@"shortcuts"];
+    if (!chord || ![shortcuts isKindOfClass:[NSDictionary class]]) return;
+    id binding = shortcuts[chord];
+    if (![binding isKindOfClass:[NSString class]] || ![binding length] || [binding hasPrefix:@"@"]) return;
+    if (![_menuController hasCommandShortcut:key modifiers:event.modifierFlags]) [self invokeSendString:binding];
+}
+
 - (NSMenu *)buildMainMenu {
     NSString *app = [self appDisplayName];
     NSMenu *main = [[[NSMenu alloc] initWithTitle:@""] autorelease];
@@ -1196,7 +1228,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [self item:appMenu title:@"Show All" action:@selector(unhideAllApplications:) key:@"" target:nil];
     [appMenu addItem:[NSMenuItem separatorItem]];
     [self item:appMenu title:[@"Quit " stringByAppendingString:app]
-         action:@selector(menuCloseToMenuBar:) key:@"q" target:self];
+         action:@selector(menuQuitShortcut:) key:@"q" target:self];
     [appHolder setSubmenu:appMenu];
 
     // Edit menu -- ⌘-shortcuts forwarded to the focused viewer window.
