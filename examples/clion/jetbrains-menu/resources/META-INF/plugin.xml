@@ -1,0 +1,15 @@
+<idea-plugin>
+    <id>dev.mavergreen.porthole.jetbrains-menu</id>
+    <name>Porthole Native Menus</name>
+    <vendor>Mavergreen</vendor>
+    <version>0.1</version>
+    <idea-version since-build="263"/>
+    <depends>com.intellij.modules.platform</depends>
+    <applicationListeners>
+        <listener class="dev.mavergreen.porthole.menu.Startup" topic="com.intellij.ide.AppLifecycleListener"/>
+    </applicationListeners>
+    <extensions defaultExtensionNs="com.intellij">
+        <applicationService serviceImplementation="dev.mavergreen.porthole.menu.MenuService"/>
+        <postStartupActivity implementation="dev.mavergreen.porthole.menu.Startup"/>
+    </extensions>
+</idea-plugin>
