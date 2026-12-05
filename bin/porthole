@@ -25,6 +25,9 @@ ENGINE=$(cd "$(dirname "${PORTHOLE_SELF:-$0}")/.." && pwd)   # engine root: bin/
 usage() {
   cat >&2 <<'EOF'
 usage:
+  porthole inspect <artifact> [--report FILE]
+  porthole draft-preset <report> --out DIR [--help]
+  porthole probe <report> --scenario ID [--help]
   porthole materialize <conf-path> [--apps-dir DIR] [--keep-existing-if-base-unavailable]
   porthole up [--rebuild] [--image-only] <container-spec>
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
@@ -493,6 +496,13 @@ cmd_prepare_for_install() {
 [ $# -gt 0 ] || usage
 cmd="$1"; shift
 case "$cmd" in
+  inspect|draft-preset|probe)
+    command -v python3 >/dev/null 2>&1 || {
+      echo "porthole $cmd: Python 3.8 or later is required for developer commands" >&2
+      exit 1
+    }
+    exec python3 "$ENGINE/bin/porthole-preset-inspector.py" "$cmd" "$@"
+    ;;
   up)   cmd_up "$@"; exit $? ;;
   exec) cmd_exec "$@" ;;      # cmd_exec's `exec` replaces this process
   forget) cmd_forget "$@"; exit $? ;;

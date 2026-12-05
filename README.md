@@ -34,6 +34,50 @@ open "$HOME/Applications/Linux Helium.app"
 CLion downloads JetBrains' Linux archive on first launch. Its extracted IDE
 needs several gigabytes of free Docker VM storage.
 
+## Developing a Porthole preset
+
+The developer commands work with an ELF binary, a Debian package, or an
+extracted Linux vendor bundle. They use Python 3.8 or later and LLVM or GNU
+`readelf`. Debian inspection also uses `llvm-ar` or `ar`, with `zstd` for
+packages that use Zstandard. These tools are needed only for preset development.
+
+```sh
+porthole inspect thunderbird.deb --report thunderbird.json
+porthole draft-preset thunderbird.json --out thunderbird-review
+porthole draft-preset thunderbird.json --out thunderbird-trial \
+  --source distro-apt --update float --lifecycle ondemand \
+  --port 14974 --profile .thunderbird
+```
+
+Inspection reads the artifact without running the application or package
+scripts. Its JSON includes hashes, ELF architecture and requirements, launcher
+and icon candidates, toolkit evidence, and native UI checks. The draft always
+includes a `draft.json` with the proposed values and any decisions still
+needed. Once those decisions are resolved, the command also writes a preset
+you can review and pass to `porthole materialize`. Use a fresh output directory
+on each run. For a vendor tree, choose `--source tarball`, give the reviewed
+upstream `--tarball-url`, and supply `--slug`. Use `--tarball-bin` to select a
+launcher when vendor metadata leaves that ambiguous.
+
+A static candidate tells you which bridge to try. The corresponding runtime
+check tells you what action to exercise. Use a disposable app profile and
+record what happened with the viewer and base you tested.
+
+```sh
+porthole probe thunderbird.json --scenario open-save
+porthole probe thunderbird.json --scenario open-save --observe native \
+  --base BASE_IMAGE_ID --viewer VIEWER_BUILD \
+  --evidence 'Save As opened a Mac panel and cancel returned to Compose.' \
+  --report thunderbird-observed.json
+```
+
+Record `linux` when the Linux UI appeared, `adapter-required` when the evidence
+shows that a custom path bypasses the supported bridge, or `unreproduced` when
+the action could not be exercised. Feed the resulting report into the next
+probe or draft to retain the observations. See the
+[native UI coverage matrix](docs/native-ui-coverage.md) for bridge behavior
+and limitations by toolkit.
+
 ## Audio and cameras
 
 Presets with `AUDIO=yes` expose named Mac audio devices in the Linux app's
