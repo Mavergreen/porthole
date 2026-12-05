@@ -51,6 +51,7 @@
         m.nodeId = _nextId++;
         m.role = @"submenu";
         m.label = menuSpec[@"title"] ?: @"";
+        if ([menuSpec[@"slot"] isEqual:@"file"]) m.slot = @"file";
         m.children = [NSMutableArray array];
         for (NSDictionary *it in menuSpec[@"items"]) {
             if (![it isKindOfClass:[NSDictionary class]]) continue;

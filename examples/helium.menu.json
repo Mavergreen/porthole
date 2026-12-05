@@ -1,0 +1,47 @@
+{
+  "menus": [
+    {
+      "title": "File",
+      "slot": "file",
+      "items": [
+        {"title": "New Tab", "key": "t", "send": "ctrl+t"},
+        {"title": "New Window", "key": "n", "send": "ctrl+n"},
+        {"title": "New Incognito Window", "key": "n", "shift": true, "send": "ctrl+shift+n"},
+        {"title": "Reopen Closed Tab", "key": "t", "shift": true, "send": "ctrl+shift+t"},
+        {"separator": true},
+        {"title": "Open File…", "key": "o", "send": "ctrl+o"},
+        {"title": "Save Page As…", "key": "s", "send": "ctrl+s"},
+        {"title": "Print…", "key": "p", "send": "ctrl+p"},
+        {"separator": true},
+        {"title": "Close Tab", "key": "w", "send": "ctrl+w"},
+        {"title": "Close Window", "send": "ctrl+shift+w"}
+      ]
+    },
+    {
+      "title": "View",
+      "items": [
+        {"title": "Focus Address Bar", "key": "l", "send": "ctrl+l"},
+        {"title": "Find…", "key": "f", "send": "ctrl+f"},
+        {"title": "Reload", "key": "r", "send": "ctrl+r"},
+        {"title": "Reload Without Cache", "key": "r", "shift": true, "send": "ctrl+shift+r"},
+        {"title": "Downloads", "key": "j", "shift": true, "send": "ctrl+j"}
+      ]
+    },
+    {
+      "title": "History",
+      "items": [
+        {"title": "Back", "key": "[", "send": "alt+Left"},
+        {"title": "Forward", "key": "]", "send": "alt+Right"},
+        {"title": "Show Full History", "key": "y", "send": "ctrl+h"}
+      ]
+    },
+    {
+      "title": "Bookmarks",
+      "items": [
+        {"title": "Bookmark This Tab…", "key": "d", "send": "ctrl+d"},
+        {"title": "Show Bookmarks Bar", "key": "b", "shift": true, "send": "ctrl+shift+b"},
+        {"title": "Bookmark Manager", "key": "o", "shift": true, "send": "ctrl+shift+o"}
+      ]
+    }
+  ]
+}
