@@ -112,7 +112,7 @@ static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs 
     PortholeAudioPlayer *_audio;     // plays the app's forwarded audio out the speakers
     PortholeMenuController *_menuController;
     PortholeStaticMenuProducer *_staticMenu;   // retained
-    id<PortholeMenuProducer> _remoteMenu;   // retained
+    PortholeRemoteMenuProducer *_remoteMenu;   // retained
     NSString *_lostMarker;         // written just before we exit on a lost backend
     PortholeLaunchSession *_launch;       // the launcher we run with --launch, until it says ready
     PortholeLaunchWindow *_launchWindow;  // its progress window, made on first need
@@ -425,6 +425,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [[NSFileManager defaultManager] removeItemAtPath:_lostMarker error:NULL];
 
     rds_callbacks cb = {0};
+    cb.command_as_meta = PortholeGuestMacKeymapRequested();
     cb.ctx = self;
     cb.new_window = cb_new_window;
     cb.draw = cb_draw;
@@ -1117,6 +1118,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     for (PortholeWindow *w in [_windows allValues]) if ([w isKeyWindow]) return w;
     return nil;
 }
+- (BOOL)usesGuestMacKeymap {
+    return _remoteMenu.guestMacKeymapActive;
+}
 - (void)editCommand:(NSString *)command nativeAction:(SEL)action
                 key:(NSString *)key shift:(BOOL)shift sender:(id)sender {
     PortholeWindow *window = [self keyOPWindow];
@@ -1125,6 +1129,11 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         return;
     }
     if ([command isEqualToString:@"paste"]) [self pollPasteboard];
+    if ([self usesGuestMacKeymap]) {
+        NSArray *mods = shift ? @[@"shift", @"mod4"] : @[@"mod4"];
+        [window sendCombo:mods keyname:key keyval:[key characterAtIndex:0]];
+        return;
+    }
     id editing = PortholeKeyboardOptions()[@"editing"];
     id binding = [editing isKindOfClass:[NSDictionary class]] ? editing[command] : nil;
     if (!binding) {
@@ -1281,6 +1290,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     NSString *sock = [NSString stringWithFormat:@"%@/%@-menu.sock",
         NSTemporaryDirectory(), [self appSlug]];
     _remoteMenu = [[PortholeRemoteMenuProducer alloc] initWithSocketPath:sock];
+    _remoteMenu.allowsGuestMacKeymap = PortholeGuestMacKeymapRequested();
 
     [_menuController useStaticProducer:_staticMenu remoteProducer:_remoteMenu];
 }

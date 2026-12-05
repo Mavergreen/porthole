@@ -41,6 +41,7 @@ int main(void) {
             initWithFileDescriptor:sv[1]] autorelease];
         WireDelegate *del = [[[WireDelegate alloc] init] autorelease];
         rp.delegate = del;
+        rp.allowsGuestMacKeymap = YES;
         [rp start];
 
         // Client should send hello first.
@@ -48,6 +49,8 @@ int main(void) {
         assert(n > 0); buf[n] = 0;
         assert(strstr(buf, "\"hello\"") && strstr(buf, "\"backingPopups\":true"));
         assert(strstr(buf, "\"refreshableMenus\":true"));
+        assert(strstr(buf, "\"guestMacKeymap\":true"));
+        writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":true}");
 
         // Producer sends a menu snapshot.
         writeLine(sv[0], @"{\"t\":\"menu\",\"revision\":7,\"root\":[{\"id\":1,\"role\":\"submenu\","
@@ -56,9 +59,17 @@ int main(void) {
         pump(^BOOL{ return del.snapshot != nil; });
         assert(del.snapshot.count == 1);
         assert([[del.snapshot[0] label] isEqualToString:@"File"]);
+        assert(!rp.guestMacKeymapActive);
 
         n = read(sv[0], buf, sizeof(buf)-1); assert(n > 0); buf[n] = 0;
         assert(strstr(buf, "\"presented\"") && strstr(buf, "\"revision\":7"));
+
+        writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":true}");
+        pump(^BOOL{ return rp.guestMacKeymapActive; });
+        assert(rp.guestMacKeymapActive);
+        writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":false}");
+        pump(^BOOL{ return !rp.guestMacKeymapActive; });
+        assert(!rp.guestMacKeymapActive);
 
         // Producer sends a delta.
         writeLine(sv[0], @"{\"t\":\"delta\",\"changes\":[{\"id\":2,\"enabled\":false}]}");
@@ -78,10 +89,13 @@ int main(void) {
         n = read(sv[0], buf, sizeof(buf)-1); assert(n > 0); buf[n] = 0;
         assert(strstr(buf, "\"close-popup\""));
 
-        // EOF -> producerDidEnd.
+        writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":true}");
+        pump(^BOOL{ return rp.guestMacKeymapActive; });
+        assert(rp.guestMacKeymapActive);
+        // EOF -> producerDidEnd and disables Meta forwarding.
         close(sv[0]);
         pump(^BOOL{ return del.ended; });
-        assert(del.ended);
+        assert(del.ended && !rp.guestMacKeymapActive);
 
         // An AT-SPI producer can send bye on a startup timeout without closing
         // its end. Retire that socket before attempting another connection.

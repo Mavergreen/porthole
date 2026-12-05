@@ -282,3 +282,25 @@ NSUInteger PortholeLiveMenuModifiers(NSString *key, NSUInteger modifiers, NSDict
     // A real Control key still follows the guest's keymap.
     return 0;
 }
+
+BOOL PortholeGuestMacKeymapRequested(void) {
+    return [PortholeKeyboardOptions()[@"guestMacKeymap"] isEqual:@YES];
+}
+
+NSString *PortholeGuestCommandKeysym(NSEvent *event) {
+    if (!(event.modifierFlags & NSCommandKeyMask)) return nil;
+    unichar c = baseCharacter(event);
+    if (event.modifierFlags & NSNumericPadKeyMask) {
+        if (c >= '0' && c <= '9') return [NSString stringWithFormat:@"KP_%C", c];
+        switch (c) {
+            case '*': return @"KP_Multiply";
+            case '+': return @"KP_Add";
+            case '-': return @"KP_Subtract";
+            case '/': return @"KP_Divide";
+            case '.': return @"KP_Decimal";
+            case '=': return @"KP_Equal";
+            case 0x03: return @"KP_Enter";
+        }
+    }
+    return PortholeKeyname(c);
+}

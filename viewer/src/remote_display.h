@@ -27,6 +27,9 @@ typedef struct rds_session rds_session;
 typedef struct rds_callbacks {
     void *ctx;   /* opaque; passed back to every callback */
 
+    /* Reserve a guest modifier for Mac Command with Meta distinct from Alt. */
+    int command_as_meta;
+
     /* A new top-level appeared at its server-side (root) position (x,y) with
      * size (w,h). `override_redirect` marks unmanaged surfaces (menus/popovers)
      * that should be borderless and never take focus. `title` is the window's

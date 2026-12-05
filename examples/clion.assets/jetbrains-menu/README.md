@@ -22,3 +22,8 @@ sits in the Mac application menu, and Close Editor uses Command-W when an editor
 is available. The plugin hides recognized Linux menu controls after the viewer
 acknowledges the menu and restores them on disconnect. Older viewers and
 unsupported JetBrains layouts retain their fallback menus.
+
+The CLion preset exposes the IDE’s bundled Mac keymap. When a compatible
+viewer presents the live menus, the plugin switches a stock Linux keymap
+to the Mac keymap and reports when it is active. A custom keymap stays
+selected. A temporary switch is reverted when that viewer disconnects.

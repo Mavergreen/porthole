@@ -52,13 +52,16 @@ public final class MenuService implements Disposable {
     private static final class Session {
         final SocketChannel socket;
         final JetBrainsMenus menus = new JetBrainsMenus();
+        final GuestMacKeymap guestMacKeymap;
+        boolean reportedMacKeymap;
         final ConcurrentLinkedDeque<MenuRequest> requested = new ConcurrentLinkedDeque<>();
         Map<Integer, MenuWire.State> previous = Map.of();
         volatile int revision;
         volatile boolean replacingSnapshot;
 
-        Session(SocketChannel socket) {
+        Session(SocketChannel socket, boolean wantsMacKeymap) {
             this.socket = socket;
+            guestMacKeymap = wantsMacKeymap ? new GuestMacKeymap() : null;
         }
     }
 
@@ -110,8 +113,7 @@ public final class MenuService implements Disposable {
             return;
         }
         SocketChannel old = connection;
-        active = null;
-        showLinuxMenu();
+        endSession();
         connection = socket;
         close(old);
         reader.execute(() -> serve(socket));
@@ -132,7 +134,7 @@ public final class MenuService implements Disposable {
                     || !(hello.get("v") instanceof JsonPrimitive version)
                     || !version.isNumber() || !"1".equals(version.getAsString())
                     || !new JsonPrimitive(true).equals(hello.get("refreshableMenus"))) return;
-            var session = new Session(socket);
+            var session = new Session(socket, new JsonPrimitive(true).equals(hello.get("guestMacKeymap")));
             synchronized (this) {
                 if (socket != connection) return;
                 active = session;
@@ -153,7 +155,10 @@ public final class MenuService implements Disposable {
                     }
                     case "presented" -> {
                         if (revision > 0) onEdt(() -> {
-                            if (current(session) && session.revision == revision) inWindowMenus.setActive(true);
+                            if (current(session) && session.revision == revision) {
+                                inWindowMenus.setActive(true);
+                                if (session.guestMacKeymap != null) session.guestMacKeymap.activate();
+                            }
                         });
                     }
                     default -> {}
@@ -164,9 +169,8 @@ public final class MenuService implements Disposable {
         } finally {
             synchronized (this) {
                 if (connection == socket) {
-                    active = null;
+                    endSession();
                     connection = null;
-                    showLinuxMenu();
                 }
             }
         }
@@ -191,6 +195,17 @@ public final class MenuService implements Disposable {
         if (session == null) return;
         MenuRequest request = session.revision == 0 ? null : session.requested.pollFirst();
         try {
+            if (session.guestMacKeymap != null && session.revision != 0) {
+                Boolean usingMac = evaluate(session,
+                        (focus, result) -> result.complete(session.guestMacKeymap.active()), 2);
+                if (usingMac != null && usingMac != session.reportedMacKeymap) {
+                    var keyboard = new JsonObject();
+                    keyboard.addProperty("t", "keyboard");
+                    keyboard.addProperty("macKeymap", usingMac);
+                    send(session, keyboard);
+                    session.reportedMacKeymap = usingMac;
+                }
+            }
             if (session.revision == 0 || Boolean.TRUE.equals(evaluate(session,
                     (focus, result) -> result.complete(session.menus.frameChanged(focus)), 2))) {
                 int revision = session.revision + 1;
@@ -272,8 +287,13 @@ public final class MenuService implements Disposable {
         ApplicationManager.getApplication().invokeLater(task, ModalityState.any());
     }
 
-    private void showLinuxMenu() {
-        onEdt(() -> inWindowMenus.setActive(false));
+    private void endSession() {
+        Session old = active;
+        active = null;
+        onEdt(() -> {
+            inWindowMenus.setActive(false);
+            if (old != null && old.guestMacKeymap != null) old.guestMacKeymap.restore();
+        });
     }
 
     private boolean current(Session session) {
@@ -316,8 +336,7 @@ public final class MenuService implements Disposable {
 
     @Override public synchronized void dispose() {
         disposed = true;
-        active = null;
-        showLinuxMenu();
+        endSession();
         close(connection);
         connection = null;
         close(server);

@@ -25,3 +25,10 @@ NSSet *PortholeConfiguredLinuxReplacements(void);
 NSDictionary *PortholeShortcutBindings(void);
 
 NSUInteger PortholeLiveMenuModifiers(NSString *key, NSUInteger modifiers, NSDictionary *shortcuts);
+
+BOOL PortholeGuestMacKeymapRequested(void);
+NSString *PortholeGuestCommandKeysym(NSEvent *event);
+
+@protocol PortholeGuestMacKeymapRouting <NSObject>
+- (BOOL)usesGuestMacKeymap;
+@end

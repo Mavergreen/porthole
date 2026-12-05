@@ -26,6 +26,12 @@
 - (void)dealloc { [_keys release]; [super dealloc]; }
 @end
 
+@interface GuestKeymapFixture : NSObject <NSApplicationDelegate>
+@property(nonatomic) BOOL usesGuestMacKeymap;
+@end
+@implementation GuestKeymapFixture
+@end
+
 static NSEvent *repeatableKey(BOOL repeat, NSEventType kind, NSUInteger flags, NSString *characters, NSString *base, unsigned short code) {
     return [NSEvent keyEventWithType:kind location:NSZeroPoint modifierFlags:flags timestamp:0
                         windowNumber:0 context:nil characters:characters charactersIgnoringModifiers:base
@@ -48,6 +54,19 @@ int main(void) {
         [view keyDown:key(NSKeyDown, NSCommandKeyMask, @"f", @"f", 3)];
         [view keyUp:key(NSKeyUp, 0, @"f", @"f", 3)];
         assert(client.keys.count == 0);
+
+        GuestKeymapFixture *keymap = [[[GuestKeymapFixture alloc] init] autorelease];
+        [NSApp setDelegate:keymap];
+        keymap.usesGuestMacKeymap = YES;
+        [view keyDown:key(NSKeyDown, NSCommandKeyMask | NSNumericPadKeyMask, @"*", @"*", 67)];
+        [view keyUp:key(NSKeyUp, 0, @"*", @"*", 67)];
+        assert(client.keys.count == 4);
+        assert([client.keys[0][2] isEqual:@"Meta_L"]);
+        assert([client.keys[1][2] isEqual:@"KP_Multiply"]);
+        assert([client.keys[1][4] isEqual:@[@"mod4"]]);
+        assert([client.keys[3][2] isEqual:@"Meta_L"] && ![client.keys[3][3] boolValue]);
+        [NSApp setDelegate:nil];
+        [client.keys removeAllObjects];
 
         [view keyDown:key(NSKeyDown, NSControlKeyMask, @"\016", @"n", 45)];
         [view keyDown:repeatableKey(YES, NSKeyDown, 0, @"n", @"n", 45)];

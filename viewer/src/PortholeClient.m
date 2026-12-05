@@ -128,12 +128,15 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         {110,"Home",NULL},{115,"End",NULL},{112,"Prior",NULL},{117,"Next",NULL},{119,"Delete",NULL},
         {50,"Shift_L",NULL},{62,"Shift_R",NULL},{37,"Control_L",NULL},{105,"Control_R",NULL},
         {64,"Alt_L",NULL},{108,"Alt_R",NULL},{66,"Caps_Lock",NULL},
+        {133,"Meta_L",NULL},{134,"Meta_R",NULL},
+        {63,"KP_Multiply",NULL},
     };
     NSMutableArray *codes = [NSMutableArray array];
     NSMutableDictionary *x11 = [NSMutableDictionary dictionary];    // keycode -> [level0, level1]
     NSMutableDictionary *sym2kc = [NSMutableDictionary dictionary]; // keysym name -> keycode
     for (size_t i = 0; i < sizeof(K)/sizeof(K[0]); i++) {
         NSString *lo = @(K[i].lo);
+        if (!_cb.command_as_meta && [lo hasPrefix:@"Meta_"]) continue;
         [codes addObject:@[@0, lo, @(K[i].kc), @0, @0]];
         sym2kc[lo] = @(K[i].kc);
         if (K[i].hi) {
@@ -146,6 +149,15 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         }
     }
     if (!_keysymToKeycode) _keysymToKeycode = [sym2kc copy];
+    NSMutableDictionary *modifiers = [@{
+        @"Shift_L": @"shift", @"Shift_R": @"shift",
+        @"Control_L": @"control", @"Control_R": @"control",
+        @"Alt_L": @"mod1", @"Alt_R": @"mod1", @"Caps_Lock": @"lock",
+    } mutableCopy];
+    if (_cb.command_as_meta) {
+        modifiers[@"Meta_L"] = @"mod4";
+        modifiers[@"Meta_R"] = @"mod4";
+    }
     return @{
         @"keycodes": codes,
         // x11_keycodes makes the server take its NATIVE keycode-injection path
@@ -153,12 +165,9 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         // translating each keysym on the fly -- the per-key translation is what
         // dropped overlapping (rollover) keys.
         @"x11_keycodes": x11,
-        @"mod_meanings": @{
-            @"Shift_L": @"shift", @"Shift_R": @"shift",
-            @"Control_L": @"control", @"Control_R": @"control",
-            @"Alt_L": @"mod1", @"Alt_R": @"mod1", @"Caps_Lock": @"lock",
-        },
+        @"mod_meanings": [modifiers autorelease],
         @"layout": @"us",
+        @"options": _cb.command_as_meta ? @"altwin:meta_win" : @"",
         @"layout_groups": @NO,
     };
 }

@@ -32,6 +32,10 @@ int main(void) {
         assert([PortholeLinuxShortcutChord(@",", NSControlKeyMask) isEqual:@"ctrl+comma"]);
         assert(!PortholeLinuxShortcutChord(@"n", NSControlKeyMask | NSCommandKeyMask));
         assert(!PortholeLinuxShortcutChord(@"n", 0));
+        assert([PortholeGuestCommandKeysym(event(NSCommandKeyMask, @"k", @"k")) isEqual:@"k"]);
+        assert([PortholeGuestCommandKeysym(event(NSCommandKeyMask | NSNumericPadKeyMask, @"*", @"*")) isEqual:@"KP_Multiply"]);
+        assert([PortholeGuestCommandKeysym(event(NSCommandKeyMask, @"*", @"*")) isEqual:@"asterisk"]);
+        assert(!PortholeGuestCommandKeysym(event(NSControlKeyMask, @"k", @"k")));
         PortholeKeyStroke *interrupt = PortholeRawKey(event(NSControlKeyMask, @"\003", @"c"));
         assert([interrupt.name isEqual:@"c"] && [interrupt.modifiers isEqual:@[@"control"]]);
 

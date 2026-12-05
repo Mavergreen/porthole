@@ -1,4 +1,5 @@
 {
+  "keyboard": {"guestMacKeymap": true},
   "_comment": "Native CLion menus forward the Linux keymap. Preferences lives in the Mac app menu and closing an editor uses Command-W.",
   "menus": [
     {

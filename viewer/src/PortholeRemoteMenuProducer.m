@@ -15,8 +15,10 @@
     NSUInteger _attempts;
     NSUInteger _revision;
     BOOL _revisioned;
+    BOOL _guestMacKeymapActive;
 }
 @synthesize delegate = _delegate;
+@synthesize guestMacKeymapActive = _guestMacKeymapActive;
 
 - (id)initWithSocketPath:(NSString *)path {
     if ((self = [super init])) { _path = [path copy]; _fd = -1; _writeLock = [[NSLock alloc] init]; }
@@ -45,7 +47,8 @@
     if (_fd < 0) { [self performSelectorOnMainThread:@selector(deliverEnd) withObject:nil waitUntilDone:NO]; return; }
     int one = 1;
     setsockopt(_fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
-    [self writeJSON:@{@"t": @"hello", @"v": @1, @"backingPopups": @YES, @"refreshableMenus": @YES}];
+    [self writeJSON:@{@"t": @"hello", @"v": @1, @"backingPopups": @YES, @"refreshableMenus": @YES,
+                      @"guestMacKeymap": @(_allowsGuestMacKeymap)}];
     [_reader release];
     _reader = [[NSThread alloc] initWithTarget:self selector:@selector(readLoop) object:nil];
     [_reader start];
@@ -113,6 +116,8 @@
         [_delegate producer:self didSnapshot:nodes];
         if (revision && _delegate) [self writeJSON:@{@"t":@"presented", @"revision":revision}];
     }
+    else if ([t isEqualToString:@"keyboard"])
+        _guestMacKeymapActive = _allowsGuestMacKeymap && _revision != 0 && [msg[@"macKeymap"] isEqual:@YES];
     else if ([t isEqualToString:@"delta"])
         [_delegate producer:self didDelta:msg[@"changes"]];
     else if ([t isEqualToString:@"subtree"])
@@ -121,6 +126,7 @@
 }
 - (void)deliverEnd {
     _revision = 0;
+    _guestMacKeymapActive = NO;
     [_delegate producerDidEnd:self];
     if (!_stopped && _path && (_revisioned || ++_attempts <= 90))
         [self performSelector:@selector(start) withObject:nil afterDelay:1];
@@ -140,6 +146,7 @@
 
 - (void)stop {
     _stopped = YES;
+    _guestMacKeymapActive = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [_writeLock lock];
     if (_fd >= 0) shutdown(_fd, SHUT_RDWR);

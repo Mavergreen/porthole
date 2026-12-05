@@ -302,11 +302,20 @@
             return;
         }
     }
+    id<PortholeGuestMacKeymapRouting> router = [NSApp delegate];
+    BOOL guestKeymap = [router respondsToSelector:@selector(usesGuestMacKeymap)] && [router usesGuestMacKeymap];
+
     // AppKit has already offered this event to the native menu and owning responders.
     // An unmatched Command chord must never arrive in the guest as ordinary typing.
     if (event.modifierFlags & NSCommandKeyMask) {
         if ([self hasMarkedText] && PortholeEditingKeys(event).count) {
             [[self inputContext] handleEvent:event];
+            return;
+        }
+        if (guestKeymap) {
+            NSString *name = PortholeGuestCommandKeysym(event);
+            NSArray *mods = [PortholeRawModifiers(event) arrayByAddingObject:@"mod4"];
+            if (name) [self sendCombo:mods keyname:name keyval:name.length == 1 ? [name characterAtIndex:0] : 0];
             return;
         }
         NSArray *editing = PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
@@ -322,7 +331,7 @@
     }
     BOOL marked = [self hasMarkedText];
     BOOL rawOption = PortholeUsesRawOption(event);
-    NSArray *editing = !marked && !rawOption && PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
+    NSArray *editing = !marked && !rawOption && !guestKeymap && PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
     if (editing.count) {
         for (PortholeKeyStroke *stroke in editing)
             [self sendCombo:stroke.modifiers keyname:stroke.name keyval:stroke.keyval];
@@ -447,7 +456,8 @@
 - (void)sendCombo:(NSArray *)mods keyname:(NSString *)keyname keyval:(uint32_t)keyval {
     NSDictionary *modKeysym = @{ @"control": @[@"Control_L", @0xffe3],
                                  @"shift":   @[@"Shift_L",   @0xffe1],
-                                 @"mod1":    @[@"Alt_L",     @0xffe9] };
+                                 @"mod1":    @[@"Alt_L",     @0xffe9],
+                                 @"mod4":    @[@"Meta_L",    @0xffe7] };
     NSMutableArray *held = [NSMutableArray array];
     for (NSString *m in mods) {
         NSArray *mk = modKeysym[m]; if (!mk) continue;
