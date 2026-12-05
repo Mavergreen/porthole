@@ -3,6 +3,7 @@ package dev.mavergreen.porthole;
 import java.io.File;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
+import java.security.CodeSource;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -25,8 +26,26 @@ public final class ChooserAgent {
         }
     }
 
-    public static void premain(String options,Instrumentation instrumentation) throws Exception {
-        File jar=new File(ChooserAgent.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    public static void premain(String options, Instrumentation instrumentation) {
+        try {
+            File jar;
+            if (options != null && !options.isEmpty()) {
+                jar = new File(options);
+            } else {
+                CodeSource source = ChooserAgent.class.getProtectionDomain().getCodeSource();
+                if (source == null || source.getLocation() == null) {
+                    jar = new File("/usr/local/lib/porthole-java-choosers.jar");
+                } else {
+                    jar = new File(source.getLocation().toURI());
+                }
+            }
+            install(jar, instrumentation);
+        } catch (Exception | LinkageError unavailable) {
+            System.err.println("Porthole Java dialog integration unavailable: " + unavailable);
+        }
+    }
+
+    private static void install(File jar, Instrumentation instrumentation) throws Exception {
         instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(jar));
         boolean retransform=instrumentation.isRetransformClassesSupported();
         instrumentation.addTransformer(new ChooserTransformer(),retransform);

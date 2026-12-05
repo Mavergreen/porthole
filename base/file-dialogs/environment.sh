@@ -41,7 +41,7 @@ if [ "${PORTHOLE_NATIVE_UI:-1}" != 0 ] && [ "${PORTHOLE_NATIVE_UI_COLOR:-0}" = 1
    [ -r /usr/local/lib/porthole-qt-color.so ]; then
   export LD_PRELOAD="/usr/local/lib/porthole-qt-color.so:$LD_PRELOAD"
 fi
-export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/usr/local/lib/porthole-java-choosers.jar"
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }-javaagent:/usr/local/lib/porthole-java-choosers.jar=/usr/local/lib/porthole-java-choosers.jar"
 
 # Preserve application backend discovery when the vendor helper is absent.
 if [ -x /usr/bin/kdialog ]; then
