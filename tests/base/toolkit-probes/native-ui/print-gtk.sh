@@ -3,6 +3,8 @@ export PORTHOLE_NATIVE_UI_PRINT=1
 export PORTHOLE_NATIVE_UI_PROBE_PRINT=1
 export PORTHOLE_NATIVE_UI_PROBE_PDF_PAGES=1
 export GTK_USE_PORTAL=1 GTK_PRINT_BACKENDS=file XDG_CURRENT_DESKTOP=Porthole
+# The print fixture has no text input. Keep IBus from starting its own portal concurrently.
+export XPRA_IBUS=0 GTK_IM_MODULE=xim
 export XDG_CONFIG_HOME=/tmp/native-print-config
 export XDG_RUNTIME_DIR=/tmp/native-print-runtime
 mkdir -p "$XDG_CONFIG_HOME/xdg-desktop-portal"
