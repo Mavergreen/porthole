@@ -146,6 +146,8 @@ def read_peer(fd,condition):
                     mode=request['title'].split(': ',1)[1] if toolkit.startswith('modes-') and request['title'].startswith('Porthole probe: ') else None
                     expected='SaveFile' if mode=='save' else 'OpenFile' if mode else ('SaveFile' if toolkit in ('electron','idea-save') else 'OpenFile')
                     assert request['operation']==expected,request['operation']
+                    if toolkit=='idea':
+                        assert request['options'].get('multiple') is True,request
                     if toolkit=='idea-save':
                         assert request['options'].get('current_folder')==fixture,request
                         assert request['options'].get('current_name')=='idea-result.txt',request
