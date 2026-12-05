@@ -562,6 +562,20 @@ up: cleaned up'
   grep -qx 'PORTHOLE_MAC_FILES=1' "$FAKE/env.demo-gui"
   ! grep -q -- 'SYS_ADMIN\|/dev/fuse' "$STUB_LOG"
 }
+@test "preset and ad-hoc host mounts resolve through the Mac share" {
+  fake_docker; make_spec
+  export HOME="$(cd "$WORK" && pwd -P)/test-user"
+  mkdir -p "$HOME/Downloads" "$HOME/code"
+  cat >> "$SPEC" <<'EOF'
+HOST_MOUNTS='$HOME/Downloads:/home/demo/Downloads'
+EOF
+  export PORTHOLE_EXTRA_MOUNTS='$HOME/code:ro'
+  run "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -Fq -- "-v /mnt/porthole-mac$HOME/Downloads:/home/demo/Downloads" "$STUB_LOG"
+  grep -Fq -- "-v /mnt/porthole-mac$HOME/code:$HOME/code:ro" "$STUB_LOG"
+}
+
 @test "unavailable Mac provider cannot start a container on an empty VM path" {
   fake_docker; make_spec; touch "$FAKE/mac-files-fail"
   run "$REPO/bin/porthole" up "$SPEC"

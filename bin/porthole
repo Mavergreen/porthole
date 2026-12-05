@@ -348,12 +348,16 @@ cmd_up() {
   for _c in $CAPS; do _cap_args="$_cap_args --cap-add $_c"; done
   # Host-FS mounts: app-inherent (spec HOST_MOUNTS) + ad-hoc (PORTHOLE_EXTRA_MOUNTS env, this launch).
   # Each is MACPATH[:CONTAINERPATH][:ro]; MACPATH may use $HOME; CONTAINERPATH defaults to MACPATH.
-  _mount_args=""
+  set --
   for _m in $HOST_MOUNTS ${PORTHOLE_EXTRA_MOUNTS:-}; do
     case "$_m" in *:ro) _ro=":ro"; _m=${_m%:ro} ;; *) _ro="" ;; esac
-    case "$_m" in *:*) _mac=${_m%%:*}; _mc=${_m#*:} ;; *) _mac="$_m"; _mc="$_m" ;; esac
+    case "$_m" in *:*) _mac=${_m%%:*}; _mc=${_m#*:} ;; *) _mac=$_m; _mc= ;; esac
+    case "$_mac" in '$HOME'|'$HOME/'*) _mac="$HOME${_mac#'$HOME'}" ;; esac
     [ -e "$_mac" ] || { echo "porthole up: skipping mount, no such path: $_mac" >&2; continue; }
-    _mount_args="$_mount_args -v $_mac:$_mc$_ro"
+    # Docker binds paths on the VM. The managed share exposes the Mac paths there.
+    _dir=$(cd -P "$(dirname "$_mac")" && pwd -P) || continue
+    _source="${_dir%/}/$(basename "$_mac")"
+    set -- "$@" -v "$_mac_source$_source:${_mc:-$_source}$_ro"
   done
   # 512m is a tmpfs upper bound on /dev/shm, not preallocated RAM; reducing it (a 256-MiB
   # experiment was tried) provided no measurable benefit and lowers headroom for GUI apps.
@@ -363,7 +367,7 @@ cmd_up() {
     --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
     -e "PORTHOLE_TZ=$_tz" -e PORTHOLE_MAC_FILES=1 -e PORTHOLE_NATIVE_UI_PRINT -e PORTHOLE_NATIVE_UI_FONT -e PORTHOLE_NATIVE_UI_FONT_DIR \
     $_cap_args \
-    -v "$VOLUME:$DATADIR" -v "$_mac_source:/Mac" $_mount_args $_vol_args \
+    -v "$VOLUME:$DATADIR" -v "$_mac_source:/Mac" "$@" $_vol_args \
     "$IMAGE" >/dev/null || { echo "porthole up: cannot create container $CONTAINER" >&2; exit 1; }
   say_mark "up: container running"
   [ "$_image_id" != "$_old_id" ] && drop_superseded "$_old_id" "$_ctx"
