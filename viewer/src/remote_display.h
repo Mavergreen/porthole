@@ -39,8 +39,9 @@ typedef struct rds_callbacks {
                        int override_redirect, const char *title, long menu_popup_parent);
 
     /* A pixel region for a window. `encoding` is a generic image format name
-     * ("jpeg", "png", "rgb24", "rgb32"); (pixels,len) is the payload; rowstride
-     * is the source byte stride (0 if not applicable). The backend acknowledges
+     * ("jpeg", "png", "rgb24", "rgb32"); raw "rgb32" pixels are BGRA (opaque
+     * formats have alpha 255). (pixels,len) is the payload; rowstride is the
+     * source byte stride (0 if not applicable). The backend acknowledges
      * the frame itself -- the shell just renders it. */
     void (*draw)(void *ctx, long wid, int x, int y, int w, int h,
                  const char *encoding, const void *pixels, size_t len,

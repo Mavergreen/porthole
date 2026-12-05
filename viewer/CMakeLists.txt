@@ -370,3 +370,8 @@ add_executable(test_native_ui_font tests/test_native_ui_font.m src/PortholeNativ
 target_include_directories(test_native_ui_font PRIVATE src)
 target_link_libraries(test_native_ui_font PRIVATE ${COCOA_LIBRARY})
 add_test(NAME native_ui_font COMMAND test_native_ui_font)
+
+add_executable(test_draw_wire tests/test_draw_wire.m ${RDS_XPRA_SOURCES})
+target_include_directories(test_draw_wire PRIVATE src)
+target_link_libraries(test_draw_wire PRIVATE ${COCOA_LIBRARY})
+add_test(NAME draw_wire COMMAND test_draw_wire)

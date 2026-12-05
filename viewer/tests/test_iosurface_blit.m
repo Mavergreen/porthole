@@ -9,7 +9,7 @@ int main(void) {
     memset(dst, 0xEE, sizeof dst);
     size_t dstStride = 4*4;
 
-    // --- 4-byte BGRX patch copied straight (no swap) at (0,0), 2x1 ---
+    // --- 4-byte BGRA patch copied straight (no swap) at (0,0), 2x1 ---
     uint8_t src4[] = {10,20,30,40,  50,60,70,80};
     op_blit_patch(dst, dstStride, 4, 3, 0, 0, src4, 8, sizeof src4, 2, 1, 4);
     assert(dst[0]==10 && dst[1]==20 && dst[2]==30 && dst[3]==40);

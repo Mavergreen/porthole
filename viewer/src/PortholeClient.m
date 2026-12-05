@@ -1,5 +1,6 @@
 #import "PortholeWindowTitles.h"
 #import "PortholeClient.h"
+#include <limits.h>
 #import "PortholeFileDialogRequest.h"
 #import "PortholeProtocol.h"
 #import "PortholeNotificationReply.h"
@@ -331,6 +332,47 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
     return nil;
 }
 
+// Renderers consume BGRA. Xpra's encoding label can say rgb24 when the
+// pixels are really BGRX, and a row can be padded independently of its format.
+static NSData *bgraDrawData(NSData *pixels, NSString *format, int w, int h, int stride) {
+    if (w <= 0 || w > INT_MAX / 4 || h <= 0 || stride <= 0) return nil;
+    // Older servers omitted rgb_format; keep their historical decoding.
+    if (!format) format = stride >= w * 4 ? @"BGRA" : @"RGB";
+    BOOL bgra = [format isEqualToString:@"BGRA"];
+    BOOL bgrx = [format isEqualToString:@"BGRX"];
+    BOOL rgba = [format isEqualToString:@"RGBA"];
+    BOOL rgbx = [format isEqualToString:@"RGBX"];
+    BOOL rgb = [format isEqualToString:@"RGB"];
+    if (!(bgra || bgrx || rgba || rgbx || rgb)) return nil;
+    NSUInteger srcBpp = rgb ? 3 : 4;
+    NSUInteger srcRow = (NSUInteger)w * srcBpp;
+    NSUInteger dstRow = (NSUInteger)w * 4;
+    if ((NSUInteger)stride < srcRow || pixels.length < srcRow ||
+        (NSUInteger)(h - 1) > (pixels.length - srcRow) / (NSUInteger)stride ||
+        (NSUInteger)h > NSUIntegerMax / dstRow) return nil;
+    NSUInteger length = dstRow * (NSUInteger)h;
+    if (bgra && (NSUInteger)stride == dstRow && pixels.length == length) return pixels;
+
+    NSMutableData *normalized = [NSMutableData dataWithLength:length];
+    const uint8_t *src = pixels.bytes;
+    uint8_t *dst = normalized.mutableBytes;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *s = src + (NSUInteger)y * (NSUInteger)stride;
+        uint8_t *d = dst + (NSUInteger)y * dstRow;
+        if (bgra) {
+            memcpy(d, s, dstRow);
+            continue;
+        }
+        for (int x = 0; x < w; x++, s += srcBpp, d += 4) {
+            d[0] = bgrx ? s[0] : s[2];
+            d[1] = s[1];
+            d[2] = bgrx ? s[2] : s[0];
+            d[3] = rgba ? s[3] : 255;
+        }
+    }
+    return normalized;
+}
+
 // ---- incoming packets -> shell callbacks ----
 - (void)transport:(PortholeTransport *)t didReceivePayload:(NSData *)payload
         rawChunks:(NSDictionary *)rawChunks {
@@ -473,12 +515,19 @@ static BOOL notificationID(id value, uint32_t *nid, BOOL allowZero) {
         // we advertise lz4); inflate it before handing raw pixels to the renderer.
         // The rowstride still describes the *uncompressed* pixels, so it is unchanged.
         if (pixels && [self wireDict:opts get:@"lz4"]) {
-            NSData *raw = [PortholeProtocol inflateLZ4:pixels];
-            if (raw) pixels = raw;
-            else NSLog(@"[DRAW] lz4 pixel inflate failed (%@ %dx%d)", coding, w, h);
+            pixels = [PortholeProtocol inflateLZ4:pixels];
+            if (!pixels) NSLog(@"[DRAW] lz4 pixel inflate failed (%@ %dx%d)", coding, w, h);
         }
         if (getenv("PORTHOLE_WIRELOG"))
             NSLog(@"[DRAW] %@ %dx%d opts=%@ pixlen=%lu stride=%d", coding, w, h, opts, (unsigned long)pixels.length, stride);
+        if (_cb.draw && pixels && [coding hasPrefix:@"rgb"]) {
+            NSString *format = [self stringFromWire:[self wireDict:opts get:@"rgb_format"]];
+            pixels = bgraDrawData(pixels, format, w, h, stride);
+            if (pixels) {
+                coding = @"rgb32";
+                stride = w * 4;
+            }
+        }
         if (pixels && _cb.draw) _cb.draw(_cb.ctx, wid, x, y, w, h, [coding UTF8String], pixels.bytes, pixels.length, stride);
         [self sendPacket:@[@"damage-sequence", @(seq), @(wid), @(w), @(h), @0, @""]];
     }

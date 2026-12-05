@@ -755,20 +755,10 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
         else                  [_view writeImageRep:jr atX:x y:y];
         return;
     }
-    // Raw RGB. The server picks a format from our advertised list per window: big
-    // frames come as jpeg (above), but small/simple windows (menus, popovers) come
-    // as raw "rgb24" (3 bytes/px) or "rgb32" (4 bytes/px BGRX). Handle both -- a
-    // 24-bit frame fed to a hardcoded 32-bit rep makes initWithBitmapDataPlanes
-    // return nil ("Inconsistent set of values"), and writing through nil bitmapData
-    // segfaults (this is what crashed on the first context menu).
+    // Xpra draws arrive as packed BGRA. The display interface also accepts RGB24.
     NSInteger w = rect.size.width, h = rect.size.height;
-    // The coding string ("rgb24"/"rgb32"/"rgb") does NOT reliably give bytes-per-
-    // pixel: with the RGBX/BGRX formats we advertise, the server sends 4-byte
-    // pixels even under an "rgb24" label. Derive bytes-per-pixel from the row
-    // stride (stride >= w*4 => 4 bytes) so a wide patch doesn't shear.
-    BOOL is24 = !(w > 0 && stride >= w * 4);
-    // Fast path: write the patch straight into the view's IOSurface (no swap; the
-    // GPU composites). ensureSurface picks opaque (normal window) vs. alpha (popup).
+    BOOL is24 = [coding isEqualToString:@"rgb24"];
+    // Write the patch straight into the view's IOSurface for GPU compositing.
     [_view ensureSurfaceOpaque:!_overrideRedirect];
     if (![_view isLegacy]) {
         [_view writePatchRep:rgb x:x y:y width:w height:h stride:stride bpp:(is24 ? 3 : 4)];
@@ -807,10 +797,8 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
         if (is24) {
             memcpy(d, s, (size_t)(w * 3));   // rgb24 already R,G,B in order
         } else {
-            // 4-byte is B,G,R + a 4th byte. For override-redirect popups we
-            // advertise BGRA and want the REAL alpha (so Chromium's shadow margin
-            // renders transparent instead of a black block); for normal opaque
-            // windows the 4th byte is BGRX padding, so force it opaque.
+            // Four-byte draws carry BGRA. Preserve the alpha of popups
+            // (including Chromium shadows) and keep ordinary windows opaque.
             for (NSInteger px = 0; px < w; px++) {
                 d[px*4+0] = s[px*4+2]; d[px*4+1] = s[px*4+1];
                 d[px*4+2] = s[px*4+0]; d[px*4+3] = _overrideRedirect ? s[px*4+3] : 255;

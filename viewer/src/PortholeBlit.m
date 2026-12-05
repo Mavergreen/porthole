@@ -15,7 +15,7 @@ void op_blit_patch(uint8_t *dst, size_t dstStride, int dstW, int dstH,
         const uint8_t *s = src + so;
         uint8_t *d = dst + (size_t)(y + row) * dstStride + (size_t)x * 4;
         if (srcBpp == 4) {
-            memcpy(d, s, (size_t)w * 4);               // BGRX/BGRA -> BGRA, no swap
+            memcpy(d, s, (size_t)w * 4);               // BGRA -> BGRA, no swap
         } else {                                        // 3-byte RGB -> BGRA reorder
             for (int px = 0; px < w; px++) {
                 d[px*4+0] = s[px*3+2];   // B
