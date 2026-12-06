@@ -119,6 +119,15 @@ int main(void) {
         [c menuDidClose:viewMenu];
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.04]];
         assert(fp2.popupCloseCount == 1);
+        NSWindow *guest = [[[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 80, 80)
+            styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:YES] autorelease];
+        NSWindow *another = [[[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 80, 80)
+            styleMask:NSTitledWindowMask backing:NSBackingStoreBuffered defer:YES] autorelease];
+        // Xpra can deliver the popup after the native menu sends its close request.
+        assert([c hidesBackingPopupForWindow:guest fallbackOwner:guest]);
+        assert(![c hidesBackingPopupForWindow:another fallbackOwner:guest]);
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
+        assert(![c hidesBackingPopupForWindow:guest fallbackOwner:guest]);
 
         // Replacing a subtree retires its old items and nested menu registrations.
         PortholeMenuNode *option = mk(112, @"item", @"Toolbar Options");

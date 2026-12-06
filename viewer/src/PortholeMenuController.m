@@ -24,6 +24,7 @@
     NSMapTable *_nodeById;          // nodeId -> PortholeMenuNode (for lazy/open)
     NSMenu *_backingPopupMenu;
     NSWindow *_backingPopupOwner;
+    BOOL _backingPopupDraining;
     NSArray *_pendingSnapshot;
     NSMapTable *_nodeIdByMenu;      // NSMenu -> nodeId(NSNumber)
 }
@@ -300,7 +301,8 @@
 }
 
 - (BOOL)hidesBackingPopupForWindow:(NSWindow *)window fallbackOwner:(NSWindow *)fallbackOwner {
-    return _backingPopupMenu && window && window == (_backingPopupOwner ?: fallbackOwner);
+    return (_backingPopupMenu || _backingPopupDraining) &&
+        window && window == (_backingPopupOwner ?: fallbackOwner);
 }
 
 - (void)menuWillOpen:(NSMenu *)menu {
@@ -313,9 +315,10 @@
     }
     if (![_active respondsToSelector:@selector(openNode:backingPopupRoot:)]) return;
     if (_backingPopupMenu != root) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(finishBackingPopupDrain) object:nil];
+        [self finishBackingPopupDrain];
         [_backingPopupMenu release];
         _backingPopupMenu = [root retain];
-        [_backingPopupOwner release];
         _backingPopupOwner = [([NSApp keyWindow] ?: [NSApp mainWindow]) retain];
     }
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(finishBackingPopup) object:nil];
@@ -334,13 +337,21 @@
     if ([_active respondsToSelector:@selector(closeBackingPopup)]) [_active closeBackingPopup];
     [_backingPopupMenu release];
     _backingPopupMenu = nil;
-    [_backingPopupOwner release];
-    _backingPopupOwner = nil;
+    // The menu and Xpra use separate streams. A popup already in flight
+    // can arrive from Xpra just after the menu close request leaves this viewer.
+    _backingPopupDraining = YES;
+    [self performSelector:@selector(finishBackingPopupDrain) withObject:nil afterDelay:0.15];
     if (_pendingSnapshot) {
         NSArray *snapshot = [_pendingSnapshot autorelease];
         _pendingSnapshot = nil;
         [self rebuildTopLevel:snapshot];
     }
+}
+
+- (void)finishBackingPopupDrain {
+    _backingPopupDraining = NO;
+    [_backingPopupOwner release];
+    _backingPopupOwner = nil;
 }
 
 - (void)menuNeedsUpdate:(NSMenu *)menu {
