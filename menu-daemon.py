@@ -301,6 +301,7 @@ class MenuServer:
         self._supports_backing_popups = False
         self._backing_popup_roots = set()
         self._backing_popup_root = None
+        self._backing_popup_timer = None
         self._saw_active_window = False
         self._srv = None
         self._buf = b""
@@ -368,7 +369,9 @@ class MenuServer:
                 if self._supports_backing_popups:
                     node["backingPopup"] = True
                     self._backing_popup_roots.add(node["id"])
-                if top.dom_id == "menu_Edit":
+                if top.dom_id == "menu_File":
+                    node["slot"] = "file"
+                elif top.dom_id == "menu_Edit":
                     node["slot"] = "replace-edit"
                     self._native_edit_id = node["id"]
                     use_mac_edit_shortcuts(node.get("children", ()))
@@ -412,7 +415,8 @@ class MenuServer:
         # if it's transiently gone (app churn), KEEP the current menu -- never bye
         # on a refresh, or the menu would flicker away during startup storms.
         self._pending_refresh = False
-        if self._client is None or self._backing_popup_root is not None:
+        if (self._client is None or self._backing_popup_root is not None
+                or self._backing_popup_timer is not None):
             return False
         bar = self._find_bar()
         if bar is not None:
@@ -472,33 +476,59 @@ class MenuServer:
             self._send({"t": "delta", "changes": [delta_for(nid, checked=view.checked)]})
         return False
 
+    def _cancel_backing_popup_timer(self):
+        if self._backing_popup_timer is not None:
+            self._glib.source_remove(self._backing_popup_timer)
+            self._backing_popup_timer = None
+
     def _close_backing_popup(self):
+        self._cancel_backing_popup_timer()
         root, self._backing_popup_root = self._backing_popup_root, None
         if root is not None and root.expanded and root.can_invoke():
             # Gecko's top menu toggles the entire popup stack, including submenus.
             root.do_click()
 
+    def _activate_backing_popup(self, nid, root_id):
+        self._backing_popup_timer = None
+        v = self._idg.view_for_id(nid)
+        root = self._idg.view_for_id(root_id)
+        if v is None or root is None:
+            return False
+        if self._backing_popup_root is not None and self._backing_popup_root.key != root.key:
+            self._close_backing_popup()
+        # Adopt a root only when this client opens it. A menu opened with
+        # the Linux keyboard is owned by that path.
+        if not root.expanded and root.do_click():
+            self._backing_popup_root = root
+        if nid != root_id and not v.expanded:
+            v.do_click()
+
+        def populate():
+            self._backing_popup_timer = None
+            self._populate(nid, v)
+            return False
+
+        self._backing_popup_timer = self._glib.timeout_add(350, populate)
+        return False
+
     def _open(self, nid, root_id=None):
-        # Lazy submenu: open the menu so the app populates its items, then walk
-        # the now-materialized children and reply with a subtree.
-        import os
         import time
         v = self._idg.view_for_id(nid)
         if v is None:
             return
         if type(root_id) is int and root_id in self._backing_popup_roots:
-            root = self._idg.view_for_id(root_id)
-            if self._backing_popup_root is not None and self._backing_popup_root.key != root.key:
-                self._close_backing_popup()
-            # Adopt a root only when this client actually opened it. A visible
-            # menu opened with the Linux keyboard is owned by that path.
-            if nid == root_id and not root.expanded and v.do_click():
-                self._backing_popup_root = root
-            elif nid != root_id and not v.expanded:
-                v.do_click()
-        else:
-            v.do_click()
-        time.sleep(0.35)      # let the app build the popup
+            # A fast sweep across the native menu bar can enqueue many opens.
+            # Coalesce them and keep servicing close while Gecko builds the popup.
+            self._cancel_backing_popup_timer()
+            self._backing_popup_timer = self._glib.timeout_add(
+                50, lambda: self._activate_backing_popup(nid, root_id))
+            return
+        v.do_click()
+        time.sleep(0.35)
+        self._populate(nid, v)
+
+    def _populate(self, nid, v):
+        import os
         kids = list(v.children)
         if os.environ.get("PORTHOLE_MENU_DEBUG"):
             import sys

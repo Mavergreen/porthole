@@ -243,3 +243,55 @@ def test_close_backing_popup_toggles_only_still_open_root():
     menu._backing_popup_root = root
     menu._handle(md.encode_line({"t": "close-popup"}))
     root.do_click.assert_called_once_with()
+
+
+def test_thunderbird_file_slot_uses_identity_not_translation():
+    file = FakeView("file", "menu", "Datei")
+    file.dom_id = "menu_File"
+    unrelated = FakeView("unrelated", "menu", "File")
+    bar = FakeView("bar", "menu bar", children=[file, unrelated])
+    bar.dom_id = "mail-menubar"
+    menu = md.MenuServer(None, None, None)
+    menu._send = Mock()
+
+    with patch.object(md, "AtspiView", side_effect=lambda view, _: view):
+        menu._push_menu(bar)
+        root = menu._send.call_args.args[0]["root"]
+        assert root[0]["slot"] == "file"
+        assert "slot" not in root[1]
+
+
+def test_backed_menu_hover_only_activates_latest_root_and_close_cancels_work():
+    pending = {}
+    glib = Mock()
+    glib.timeout_add.side_effect = lambda delay, callback: pending.setdefault(callback, callback)
+    glib.source_remove.side_effect = pending.pop
+    menu = md.MenuServer(None, None, glib)
+    menu._idg = md.IdGen()
+    menu._send = Mock()
+    file, edit = (FakeView(label, "menu", label) for label in ("File", "Edit"))
+    file.expanded = edit.expanded = False
+    file.do_click = Mock(return_value=True)
+    edit.do_click = Mock(return_value=True)
+    file_id, edit_id = (menu._idg.id_for(view) for view in (file, edit))
+    menu._backing_popup_roots = {file_id, edit_id}
+
+    menu._open(file_id, file_id)
+    menu._open(edit_id, edit_id)
+    assert len(pending) == 1
+    callback, _ = pending.popitem()
+    assert callback() is False
+    file.do_click.assert_not_called()
+    edit.do_click.assert_called_once()
+    menu._send.assert_not_called()
+
+    edit.expanded = True
+    menu._handle(md.encode_line({"t": "close-popup"}))
+    assert not pending
+    assert edit.do_click.call_count == 2
+    menu._send.assert_not_called()
+
+    menu._open(file_id, file_id)
+    menu._handle(md.encode_line({"t": "close-popup"}))
+    assert not pending
+    file.do_click.assert_not_called()
