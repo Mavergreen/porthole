@@ -39,7 +39,7 @@ grep -qE "^COPY --from=[a-z0-9]+ .*/porthole-standin-at( |\$)" "$DFI" \
   || fail "base/Dockerfile: the final image does not COPY porthole-standin-at from the s6 build stage"
 grep -qE 'mkdir -p /usr/local/lib/porthole-standin/mnt' "$DFI" \
   || fail "base/Dockerfile: no empty /usr/local/lib/porthole-standin/mnt for porthole-standin-at's mirror"
-grep -qE '^COPY porthole-standin-ctl /usr/local/bin/' "$DFI" \
+grep -qE '^COPY (--chmod=[0-7]+ )?porthole-standin-ctl /usr/local/bin/' "$DFI" \
   || fail "base/Dockerfile: the final image does not COPY porthole-standin-ctl into /usr/local/bin/"
 for f in porthole-standin.c porthole-standin-ctl; do
   [ -f "$ROOT/base/$f" ] || fail "base/$f: missing"

@@ -5,7 +5,7 @@
 REPO="$BATS_TEST_DIRNAME/.."
 
 @test "the package requires Container Tools, through shipyard's generated check" {
-  grep -q -- '--requires container-tools' "$REPO/packaging/macos/build_pkg.sh"
+  grep -qF -- "--requires 'container-tools>=20261206.1'" "$REPO/packaging/macos/build_pkg.sh"
 }
 
 @test "no hand-written requirement check is left to drift" {

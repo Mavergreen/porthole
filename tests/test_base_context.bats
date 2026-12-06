@@ -8,7 +8,7 @@
 #!/bin/sh
 [ "$1" = build ] || exit 99
 for context do :; done
-awk '$1 == "COPY" && $2 !~ /^--from=/ { for (i=2;i<NF;i++) print $i }' "$context/Dockerfile" |
+awk '$1 == "COPY" && $0 !~ / --from=/ { for (i=2;i<NF;i++) if ($i !~ /^--/) print $i }' "$context/Dockerfile" |
 while IFS= read -r file; do
   [ -e "$context/$file" ] || { echo "missing context source: $file"; exit 42; }
 done || exit 42

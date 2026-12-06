@@ -106,8 +106,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # The AT-SPI menu daemon (ours) + the Mac/CSS system-font alias (no font data). Present in every
 # viewer; a per-app recipe only enables the daemon (MENU_PRODUCER) -- it does not re-ship these.
-COPY porthole-menu-daemon.py /usr/local/bin/porthole-menu-daemon.py
-RUN chmod 755 /usr/local/bin/porthole-menu-daemon.py
+COPY --chmod=755 porthole-menu-daemon.py /usr/local/bin/porthole-menu-daemon.py
 COPY mac-fonts.conf /etc/fonts/conf.d/09-mac-fonts.conf
 COPY porthole_camera_endpoint.py porthole_camera_session.py porthole_camera_access.py /usr/local/lib/
 COPY camera/porthole-camera.portal /usr/share/xdg-desktop-portal/portals/
@@ -117,24 +116,20 @@ COPY porthole_device_endpoints.py porthole_device_session.py /usr/local/lib/
 RUN mkdir -p /usr/local/share/porthole/pulse \
     && printf '.include /etc/pulse/daemon.conf\nrescue-streams = no\n' > /usr/local/share/porthole/pulse/daemon.conf
 COPY porthole-notification-replies.py /usr/local/lib/porthole-notification-replies.py
-COPY porthole-notification-broker /usr/local/bin/porthole-notification-broker
-RUN chmod 755 /usr/local/bin/porthole-notification-broker \
-    && python3 /usr/local/lib/porthole-notification-replies.py --install
-COPY porthole-desktop-state /usr/local/bin/porthole-desktop-state
-RUN chmod 755 /usr/local/bin/porthole-desktop-state
-COPY porthole-x-screen-state /usr/local/bin/porthole-x-screen-state
-RUN chmod 755 /usr/local/bin/porthole-x-screen-state
+COPY --chmod=755 porthole-notification-broker /usr/local/bin/porthole-notification-broker
+RUN python3 /usr/local/lib/porthole-notification-replies.py --install
+COPY --chmod=755 porthole-desktop-state /usr/local/bin/porthole-desktop-state
+COPY --chmod=755 porthole-x-screen-state /usr/local/bin/porthole-x-screen-state
 COPY --from=s6 /stage/bin/s6-ipcclient /stage/bin/s6-ioconnect /stage/bin/porthole-standin /stage/bin/porthole-standin-at /usr/local/bin/
 # The empty mount point porthole-standin-at builds its mirror on (base/porthole-standin-at.c).
 RUN mkdir -p /usr/local/lib/porthole-standin/mnt
 # Places, starts and stops the stand-ins; driven from the Mac by porthole-standin-bridge.
-COPY porthole-standin-ctl /usr/local/bin/porthole-standin-ctl
-RUN chmod 755 /usr/local/bin/porthole-standin-ctl
+COPY --chmod=755 porthole-standin-ctl /usr/local/bin/porthole-standin-ctl
 
 # Shared native Open/Save infrastructure; independent of notification options.
 COPY porthole-file-dialog-transport.py /usr/local/lib/porthole-file-dialog-transport.py
-COPY porthole-file-chooser /usr/local/bin/porthole-file-chooser
-COPY porthole-print-portal.py /usr/local/bin/porthole-print-portal
+COPY --chmod=755 porthole-file-chooser /usr/local/bin/porthole-file-chooser
+COPY --chmod=755 porthole-print-portal.py /usr/local/bin/porthole-print-portal
 COPY print/portal/porthole-print.portal /usr/share/xdg-desktop-portal/portals/
 COPY print/portal/org.freedesktop.impl.portal.desktop.porthole_print.service /usr/share/dbus-1/services/
 COPY file-dialogs/porthole.portal /usr/share/xdg-desktop-portal/portals/porthole.portal
@@ -144,22 +139,20 @@ COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/porthole-por
 COPY file-dialogs/porthole-portals.conf /etc/xdg/xdg-desktop-portal/xpra-portals.conf
 COPY file-dialogs/environment.sh /usr/local/lib/porthole-file-dialog-env.sh
 COPY file-dialogs/ready.py /usr/local/lib/porthole-file-dialog-ready.py
-RUN chmod 755 /usr/local/bin/porthole-file-chooser /usr/local/bin/porthole-print-portal \
-    && python3 /usr/local/lib/porthole-file-dialog-transport.py --install
+RUN python3 /usr/local/lib/porthole-file-dialog-transport.py --install
 
-COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog
-COPY porthole-folder-open /usr/local/lib/porthole-folder-tools/xdg-open
+COPY --chmod=755 porthole-file-dialog /usr/local/bin/porthole-file-dialog
+COPY --chmod=755 porthole-folder-open /usr/local/lib/porthole-folder-tools/xdg-open
 COPY url-open/porthole-open-url /usr/local/bin/porthole-open-url
 COPY url-open/porthole-open-url.desktop /usr/share/applications/porthole-open-url.desktop
 COPY url-open/mimeapps.list /etc/xdg/mimeapps.list
-COPY file-dialog-connectors/kdialog file-dialog-connectors/zenity file-dialog-connectors/native_ui_cli.py /usr/local/lib/porthole-command-adapters/
+COPY --chmod=755 file-dialog-connectors/kdialog file-dialog-connectors/zenity /usr/local/lib/porthole-command-adapters/
+COPY file-dialog-connectors/native_ui_cli.py /usr/local/lib/porthole-command-adapters/
 COPY native-ui/electron.cjs /usr/local/lib/porthole-native-ui/electron.cjs
 COPY file-dialog-connectors/tk-choosers.tcl /usr/local/lib/porthole-tk-choosers.tcl
 COPY file-dialog-connectors/tk-ui.tcl /usr/local/lib/porthole-tk-ui.tcl
 COPY --from=file-dialogs /stage/porthole-qt-color.so /stage/porthole-gtk-ui.so /stage/porthole-gtk-symbol-audit.so /stage/porthole-file-dialogs.so /stage/porthole-qt5-chooser.so /stage/porthole-qt6-chooser.so /stage/porthole-java-choosers.jar /stage/porthole-kdialog-format /stage/porthole-qt4-chooser.so /stage/porthole-kio5-chooser.so /stage/porthole-kio6-chooser.so /stage/porthole-qt5-theme.so /stage/porthole-qt6-theme.so /usr/local/lib/
-RUN chmod 755 /usr/local/bin/porthole-file-dialog /usr/local/lib/porthole-folder-tools/xdg-open \
-    /usr/local/lib/porthole-command-adapters/kdialog /usr/local/lib/porthole-command-adapters/zenity \
-    && cd /usr/local/lib/porthole-command-adapters \
+RUN cd /usr/local/lib/porthole-command-adapters \
     && mkdir kdialog-bin zenity-bin \
     && ln -s ../kdialog kdialog-bin/kdialog \
     && ln -s ../zenity zenity-bin/zenity
