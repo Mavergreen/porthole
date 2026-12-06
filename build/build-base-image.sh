@@ -54,6 +54,7 @@ cp "$ROOT/base/porthole-file-dialog-transport.py" "$CTX/porthole-file-dialog-tra
 cp "$ROOT/base/porthole-file-chooser" "$CTX/porthole-file-chooser"
 cp "$ROOT/base/porthole-file-dialog" "$CTX/porthole-file-dialog"
 cp "$ROOT/base/porthole-folder-open" "$CTX/porthole-folder-open"
+cp -R "$ROOT/base/url-open" "$CTX/url-open"
 cp -R "$ROOT/base/file-dialog-connectors" "$CTX/file-dialog-connectors"
 cp -R "$ROOT/base/file-dialogs" "$CTX/file-dialogs"
 cp -R "$ROOT/base/native-ui" "$CTX/native-ui"

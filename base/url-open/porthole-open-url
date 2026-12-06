@@ -1,0 +1,10 @@
+#!/bin/sh
+# platform: host-agnostic -- runs in the Linux guest
+set -eu
+[ "$#" = 1 ] || exit 2
+case "$1" in
+  http:*|https:*|ftp:*|mailto:*|tel:*|sms:*|webcal:*|webcals:*) ;;
+  *) exit 2 ;;
+esac
+socket=${XPRA_SERVER_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/1000}/porthole-xpra.sock}
+exec /usr/bin/xpra control "socket://$socket" open-url "$1"

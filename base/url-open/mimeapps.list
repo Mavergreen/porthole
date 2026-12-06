@@ -1,0 +1,9 @@
+[Default Applications]
+x-scheme-handler/http=porthole-open-url.desktop;
+x-scheme-handler/https=porthole-open-url.desktop;
+x-scheme-handler/ftp=porthole-open-url.desktop;
+x-scheme-handler/mailto=porthole-open-url.desktop;
+x-scheme-handler/tel=porthole-open-url.desktop;
+x-scheme-handler/sms=porthole-open-url.desktop;
+x-scheme-handler/webcal=porthole-open-url.desktop;
+x-scheme-handler/webcals=porthole-open-url.desktop;

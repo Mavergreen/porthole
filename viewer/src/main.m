@@ -787,17 +787,16 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     rds_provide_clipboard_text(_session, d.length ? d.bytes : NULL, d.length);
 }
 
-// ---- open-url (remote link -> local browser) ----
+// ---- open-url (remote link -> Mac default application) ----
 - (void)openURL:(NSString *)urlString {
     NSURL *url = [NSURL URLWithString:urlString];
     NSString *scheme = [[url scheme] lowercaseString];
-    // Only hand safe web/mail schemes to LaunchServices. A remote request must
-    // never be able to launch arbitrary URL handlers (file:, custom app schemes).
-    if (url && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] ||
-                [scheme isEqualToString:@"mailto"])) {
+    // Installed custom schemes can trigger arbitrary application commands.
+    NSArray *externalSchemes = @[@"http", @"https", @"ftp", @"mailto", @"tel", @"sms", @"webcal", @"webcals"];
+    if (scheme && [externalSchemes containsObject:scheme]) {
         [[NSWorkspace sharedWorkspace] openURL:url];
     } else {
-        NSLog(@"open-url: refusing non-web URL: %@", urlString);
+        NSLog(@"open-url: refusing unsupported URL scheme");
     }
 }
 

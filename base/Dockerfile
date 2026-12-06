@@ -149,6 +149,9 @@ RUN chmod 755 /usr/local/bin/porthole-file-chooser /usr/local/bin/porthole-print
 
 COPY porthole-file-dialog /usr/local/bin/porthole-file-dialog
 COPY porthole-folder-open /usr/local/lib/porthole-folder-tools/xdg-open
+COPY url-open/porthole-open-url /usr/local/bin/porthole-open-url
+COPY url-open/porthole-open-url.desktop /usr/share/applications/porthole-open-url.desktop
+COPY url-open/mimeapps.list /etc/xdg/mimeapps.list
 COPY file-dialog-connectors/kdialog file-dialog-connectors/zenity file-dialog-connectors/native_ui_cli.py /usr/local/lib/porthole-command-adapters/
 COPY native-ui/electron.cjs /usr/local/lib/porthole-native-ui/electron.cjs
 COPY file-dialog-connectors/tk-choosers.tcl /usr/local/lib/porthole-tk-choosers.tcl

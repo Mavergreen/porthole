@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Open with the Mac default application
+Exec=/usr/local/bin/porthole-open-url %u
+NoDisplay=true
+MimeType=x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/ftp;x-scheme-handler/mailto;x-scheme-handler/tel;x-scheme-handler/sms;x-scheme-handler/webcal;x-scheme-handler/webcals;
