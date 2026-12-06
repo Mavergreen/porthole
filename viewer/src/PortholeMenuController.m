@@ -18,6 +18,7 @@
     NSMenu *_originalEdit;
     NSMenu *_guestEdit;
     BOOL _localEditing;
+    BOOL _guestCloseShortcutEnabled;
     NSMutableArray *_appHolders;    // NSMenuItem* top-level menus we inserted
     NSMapTable *_itemById;          // nodeId -> NSMenuItem (strong values; flushed by removeAllObjects in rebuildTopLevel before the menu tears items down)
     NSMapTable *_nodeById;          // nodeId -> PortholeMenuNode (for lazy/open)
@@ -107,7 +108,7 @@
 // AppKit can prefer the Window menu when both it and an app action own Cmd-W.
 - (void)updateWindowCloseShortcut {
     if (!_windowClose) return;
-    NSString *key = _windowCloseKey;
+    NSString *key = (_guestCloseShortcutEnabled && !_localEditing) ? @"" : _windowCloseKey;
     for (NSMenuItem *item in [_itemById objectEnumerator]) {
         if (item.menu && item.isEnabled && !item.isHidden &&
             item.keyEquivalentModifierMask == _windowCloseModifiers &&
@@ -209,8 +210,12 @@
 - (void)setLocalEditing:(BOOL)localEditing {
     if (_localEditing == localEditing) return;
     _localEditing = localEditing;
-    if (!_replacedEditHolder) return;
-    [_replacedEditHolder setSubmenu:localEditing ? _originalEdit : _guestEdit];
+    if (_replacedEditHolder) [_replacedEditHolder setSubmenu:localEditing ? _originalEdit : _guestEdit];
+    [self updateWindowCloseShortcut];
+}
+
+- (void)setGuestCloseShortcutEnabled:(BOOL)enabled {
+    _guestCloseShortcutEnabled = enabled;
     [self updateWindowCloseShortcut];
 }
 

@@ -1276,6 +1276,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     for (NSMenuItem *it in [main itemArray]) if ([[it title] isEqualToString:@"Window"]) winHolder = it;
     if (!winHolder) return;
     _menuController = [[PortholeMenuController alloc] initWithMainMenu:main windowHolder:winHolder];
+    id closeBinding = PortholeShortcutBindings()[@"cmd+w"];
+    [_menuController setGuestCloseShortcutEnabled:[closeBinding isKindOfClass:[NSString class]] &&
+        [closeBinding length] && ![closeBinding hasPrefix:@"@"]];
 
     NSString *jsonPath = [[NSBundle mainBundle] pathForResource:@"menu" ofType:@"json"];
     _staticMenu = [[PortholeStaticMenuProducer alloc] initWithJSONPath:jsonPath invoker:self];

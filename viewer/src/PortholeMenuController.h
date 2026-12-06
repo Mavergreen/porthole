@@ -22,6 +22,8 @@
 - (NSMenuItem *)itemForNodeId:(NSInteger)nodeId;
 // Select the standard Edit menu when the key window belongs to AppKit.
 - (void)setLocalEditing:(BOOL)localEditing;
+// Reserve Command-W for the guest-specific binding while a guest window has focus.
+- (void)setGuestCloseShortcutEnabled:(BOOL)enabled;
 // Includes disabled commands, which must not fall through to preset keystrokes.
 - (BOOL)hasCommandShortcut:(NSString *)key modifiers:(NSUInteger)modifiers;
 @end

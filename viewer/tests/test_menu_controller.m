@@ -209,6 +209,15 @@ int main(void) {
         [browser producer:browserProducer didSnapshot:@[]];
         assert([[closeWindow keyEquivalent] isEqualToString:@"w"]);
 
+        // A preset can own Cmd-W even when the guest exports no Close Tab item.
+        [browser setGuestCloseShortcutEnabled:YES];
+        assert(closeWindow.keyEquivalent.length == 0);
+        assert(![main performKeyEquivalent:commandW]);
+        [browser setLocalEditing:YES];
+        assert([closeWindow.keyEquivalent isEqualToString:@"w"]);
+        [browser setLocalEditing:NO];
+        assert(closeWindow.keyEquivalent.length == 0);
+
         // --- fallback: static shows first; remote upgrades; remote end reverts ---
         NSMenu *main2 = [[[NSMenu alloc] initWithTitle:@""] autorelease];
         [main2 addItemWithTitle:@"" action:NULL keyEquivalent:@""];
