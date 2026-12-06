@@ -5,12 +5,11 @@ load test_helper
 ENGINE="$(cd "${BATS_TEST_DIRNAME}/.." && pwd)"
 
 app() {  # a materialized-style root around the generated thunderbird launcher
-  R="$WORK/app/Contents/Resources"; mkdir -p "$R/bin" "$WORK/app/Contents/MacOS" "$WORK/presets/thunderbird/share/porthole/presets"
+  R="$WORK/app/Contents/Resources"; mkdir -p "$R/bin" "$WORK/app/Contents/MacOS"
   cp "$ENGINE/examples/bin/thunderbird" "$R/bin/"; cp "$ENGINE/bin/porthole-say.sh" "$R/bin/"
   printf "SLUG='thunderbird'\nCONTAINER=thunderbird-gui\nIMAGE=mavericks-thunderbird\n" > "$R/thunderbird.container"
-  : > "$WORK/presets/thunderbird/share/porthole/presets/thunderbird.conf"
   printf '#!/bin/sh\necho "viewer-exec $*"\n' > "$WORK/app/Contents/MacOS/Porthole"; chmod +x "$WORK/app/Contents/MacOS/Porthole"
-  export PORTHOLE_PRESETS_GLOB="$WORK/presets/*/share/porthole/presets" HOME="$WORK/home"
+  export HOME="$WORK/home"
 }
 launch() {  # stdin = answers
   run env PORTHOLE_PROTOCOL=1 DOCKER_HOST=tcp://192.0.2.1:2376 THUNDERBIRD_NO_RECOVER=1 \
@@ -70,27 +69,15 @@ launch() {  # stdin = answers
   [ "$(printf '%s\n' "$output" | grep -c '"t":"error"')" -eq 1 ]
 }
 
-@test "an orphaned volume gets asked about; Delete removes it" {
+@test "launch leaves other apps and trial profiles alone even without installed presets" {
   app
-  printf 'oldapp-gui-data oldapp\nthunderbird-gui-data thunderbird\n' > "$STUB_DIR/docker-volumes"
+  printf 'oldapp-gui-data oldapp\nclion-trial-gui-data clion-trial\nthunderbird-gui-data thunderbird\n' > "$STUB_DIR/docker-volumes"
   launch <<'EOF'
 {"t":"answer","id":"orphan-oldapp-gui-data","choice":"Delete"}
 EOF
-  [[ "$output" == *'{"t":"ask","id":"orphan-oldapp-gui-data"'* ]] || return 1
-  [[ "$output" != *'orphan-thunderbird'* ]] || return 1
-  grep -q '^docker volume rm oldapp-gui-data$' "$STUB_LOG"
-}
-
-@test "Keep is remembered; Ask later is not" {
-  app
-  printf 'oldapp-gui-data oldapp\n' > "$STUB_DIR/docker-volumes"
-  launch <<'EOF'
-{"t":"answer","id":"orphan-oldapp-gui-data","choice":"Keep"}
-EOF
-  grep -qx oldapp-gui-data "$HOME/Library/Application Support/Mavergreen/Porthole/kept-data"
-  launch </dev/null
-  [[ "$output" != *'"t":"ask"'* ]] || return 1
-  ! grep -q '^docker volume rm' "$STUB_LOG" || return 1
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" != *'"t":"ask"'* ]] || { echo "$output"; return 1; }
+  if grep -q '^docker volume ' "$STUB_LOG"; then return 1; fi
 }
 
 @test "a container crash-looping on a full disk is reported as such" {
@@ -98,37 +85,6 @@ EOF
   printf '1\n' > "$STUB_DIR/docker-exec-fails"
   launch </dev/null
   [[ "$output" == *'"t":"error"'*'out of disk space'* ]] || return 1
-}
-
-@test "the orphan question names the uninstalled app and how much data it left" {
-  app; printf 'oldapp-gui-data oldapp\n' > "$STUB_DIR/docker-volumes"
-  printf 'Linux Old App\t1.2 GB\n' > "$STUB_DIR/describe-data"
-  launch </dev/null
-  [[ "$output" == *'"text":"Linux Old App was uninstalled; its data uses 1.2 GB. Keep it, or delete it?"'* ]] || { echo "$output"; return 1; }
-}
-
-@test "an unmeasured orphan is still asked about, without a size" {
-  app; printf 'oldapp-gui-data oldapp\n' > "$STUB_DIR/docker-volumes"
-  printf 'oldapp\t\n' > "$STUB_DIR/describe-data"
-  launch </dev/null
-  [[ "$output" == *'"text":"oldapp was uninstalled; its data is still here. Keep it, or delete it?"'* ]] || { echo "$output"; return 1; }
-}
-
-@test "a kept volume is matched exactly, not as a pattern" {
-  app; printf 'old.app-data oldapp\n' > "$STUB_DIR/docker-volumes"
-  mkdir -p "$HOME/Library/Application Support/Mavergreen/Porthole"
-  echo 'oldXapp-data' > "$HOME/Library/Application Support/Mavergreen/Porthole/kept-data"   # would match old.app-data as a regex
-  launch </dev/null
-  [[ "$output" == *'"id":"orphan-old.app-data"'* ]] || { echo "$output"; return 1; }
-}
-
-@test "an orphan's description is looked up once, not on every launch" {
-  app; printf 'oldapp-gui-data oldapp\n' > "$STUB_DIR/docker-volumes"
-  printf 'Linux Old App\t1.2 GB\n' > "$STUB_DIR/describe-data"
-  export PORTHOLE_LOG="$WORK/porthole.log"
-  launch </dev/null; launch </dev/null                     # Ask later, twice
-  [ "$(grep -c '^porthole describe-data oldapp-gui-data$' "$PORTHOLE_LOG")" -eq 1 ] || { cat "$PORTHOLE_LOG"; return 1; }
-  [[ "$output" == *'Linux Old App was uninstalled; its data uses 1.2 GB.'* ]] || return 1
 }
 
 # An install prepares the app ahead of its launch: the VM, then the image, and nothing that needs the
