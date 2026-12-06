@@ -295,9 +295,13 @@
 }
 
 - (void)addTrackingPlaceholder:(NSMenu *)menu {
-    if (!menu.numberOfItems &&
-        ([self nodeForMenu:menu].refreshOnOpen || [self backingPopupRootForMenu:menu]))
+    if (menu.numberOfItems) return;
+    if ([self backingPopupRootForMenu:menu]) {
+        // AppKit needs a row to begin tracking while a lazy guest menu opens.
+        [self addPlaceholderToMenu:menu title:@""];
+    } else if ([self nodeForMenu:menu].refreshOnOpen) {
         [self addPlaceholderToMenu:menu title:NSLocalizedString(@"Loading…", nil)];
+    }
 }
 
 - (BOOL)hidesBackingPopupForWindow:(NSWindow *)window fallbackOwner:(NSWindow *)fallbackOwner {

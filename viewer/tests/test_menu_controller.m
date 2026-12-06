@@ -105,6 +105,8 @@ int main(void) {
         fp2.snapshot = @[view];
         [c useProducer:fp2];
         NSMenu *viewMenu = [[c itemForNodeId:110] submenu];
+        assert(viewMenu.numberOfItems == 1);
+        assert([viewMenu itemAtIndex:0].title.length == 0);
         [c menuNeedsUpdate:viewMenu];
         assert(fp2.popupRoot == 0);
         [c menuWillOpen:viewMenu];
