@@ -128,8 +128,12 @@ class CameraSession:
         try:
             while True:
                 readable, _, _ = select.select([peer], [], [], .05)
-                if readable:
+                # Take everything already waiting before anything slower (the node poll runs
+                # pw-dump): one message per pass let Mac frames queue in the socket, and the
+                # camera ran seconds behind.
+                while readable:
                     self._receive(self._wire.receive())
+                    readable, _, _ = select.select([peer], [], [], 0)
                 if self._labels and time.monotonic() >= next_poll:
                     self._poll()
                     next_poll = time.monotonic() + .15
