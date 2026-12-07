@@ -119,6 +119,37 @@ class EndpointTests(unittest.TestCase):
                 time.sleep(.02)
             self.assertFalse(bridge.active(mic))
 
+    def test_output_reaches_the_mac_in_real_time(self):
+        # The Mac plays an output's PCM from a few 20 ms buffers. An unpaced pipe sink hands
+        # PulseAudio's whole buffer over at once, so all but its first 80 ms were dropped.
+        speaker = AudioDevice('output', 'e' * 64, 'Paced Output')
+        second = 48000 * 4
+        with isolated_pulse() as (runtime, env), PulseEndpoints(runtime, env) as bridge:
+            bridge.replace([speaker])
+            playback = bridge.open_pcm(speaker)
+            try:
+                play = subprocess.Popen(['pacat', '--raw', '--format=s16le', '--rate=48000',
+                                         '--channels=2', '--playback', '--device=' + speaker.pulse_name],
+                                        env=env, stdin=subprocess.PIPE)
+                try:
+                    play.stdin.write(b'\x01\x02' * second)   # two seconds of sound
+                    play.stdin.flush()
+                    got, first = 0, None
+                    deadline = time.monotonic() + 3
+                    while time.monotonic() < deadline and (first is None or time.monotonic() - first < .5):
+                        with contextlib.suppress(BlockingIOError):
+                            data = os.read(playback, 65536)
+                            if data and first is None:
+                                first = time.monotonic()
+                            got += len(data)
+                        time.sleep(.01)
+                    self.assertIsNotNone(first, 'no audio reached the output pipe')
+                    self.assertLess(got, second * .9, f'{got} bytes in half a second: not paced')
+                finally:
+                    stop_process(play)
+            finally:
+                os.close(playback)
+
     def test_invalid_manifest_never_changes_working_endpoints(self):
         item = AudioDevice('output', 'd' * 64, 'Speakers')
         with isolated_pulse() as (runtime, env), PulseEndpoints(runtime, env) as bridge:

@@ -92,6 +92,9 @@ class PulseEndpoints:
             f'{kind}_name={device.pulse_name}',
             f'{kind}_properties=\'' + module_properties(device.label) + "'",
             f'file="{fifo}"', 'format=s16le', 'rate=48000', f'channels={channels}',
+            # Unpaced, a pipe sink renders as fast as its reader drains it (~1000x real time),
+            # and the Mac keeps only the first 80 ms. The system clock plays it in real time.
+            *(['use_system_clock_for_timing=yes'] if kind == 'sink' else []),
         ).strip())
         return PulseEndpoint(device, index, fifo)
 
