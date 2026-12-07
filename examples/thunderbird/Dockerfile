@@ -12,7 +12,7 @@ RUN apt-get update \
 # alike). USER_GROUP pins an existing group the app's own package created.
 RUN useradd -m -u 1000 thunderbird
 COPY preset-assets/ /usr/local/share/porthole/preset-assets/
-RUN install -m 0755 /usr/local/share/porthole/preset-assets/launch-thunderbird.sh /usr/local/bin/porthole-thunderbird && install -m 0644 /usr/local/share/porthole/preset-assets/porthole-window.js /usr/lib/thunderbird/defaults/pref/porthole-window.js && install -m 0644 /usr/local/share/porthole/preset-assets/porthole-thunderbird.cfg /usr/lib/thunderbird/porthole-thunderbird.cfg
+RUN install -m 0755 /usr/local/share/porthole/preset-assets/launch-thunderbird.sh /usr/local/bin/porthole-thunderbird && install -m 0644 /usr/local/share/porthole/preset-assets/porthole-window.js /usr/lib/thunderbird/defaults/pref/porthole-window.js && install -m 0644 /usr/local/share/porthole/preset-assets/porthole-thunderbird.cfg /usr/lib/thunderbird/porthole-thunderbird.cfg && python3 /usr/local/share/porthole/preset-assets/porthole-mac-shortcut-labels.py /usr/lib/thunderbird/omni.ja
 
 COPY start-thunderbird-gui.sh thunderbird-child.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/start-thunderbird-gui.sh /usr/local/bin/thunderbird-child.sh

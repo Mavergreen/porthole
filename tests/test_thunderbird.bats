@@ -78,3 +78,80 @@ EOF
   grep -q 'at-spi-bus-launcher' "$ch" || return 1
   grep -q 'porthole-menu-daemon.py' "$ch" || return 1
 }
+
+@test "Thunderbird takes Command for its shortcuts and keeps Mac text editing in the viewer" {
+  A="${BATS_TEST_DIRNAME}/../examples"
+  grep -q 'pref("ui.key.accelKey", 224);' "$A/thunderbird.assets/porthole-window.js"
+  python3 - "$A/thunderbird.menu.json" <<'PY'
+import json, sys
+k = json.load(open(sys.argv[1]))["keyboard"]
+assert k["guestMacKeymap"] is True
+# Ctrl no longer runs Thunderbird's shortcuts, so nothing maps Command onto it.
+assert all("ctrl" not in v for v in k.get("shortcuts", {}).values()), k
+assert "replaceShortcuts" not in k
+PY
+  grep -q 'porthole-mac-shortcut-labels.py /usr/lib/thunderbird/omni.ja' "$A/thunderbird.conf"
+}
+
+@test "Thunderbird's keystroke labels become the Mac ones, and nothing else does" {
+  run python3 - "${BATS_TEST_DIRNAME}/../examples/thunderbird.assets/porthole-mac-shortcut-labels.py" "$BATS_TEST_TMPDIR/omni.ja" <<'PY'
+import subprocess, sys, zipfile
+script, ja = sys.argv[1], sys.argv[2]
+keys = 'chrome/en-US/locale/en-US/global-platform/%s/platformKeys.properties'
+toolbar = '''search-bar-placeholder-search-shortcut = {
+  PLATFORM() ->
+    [macos] <kbd>\u2318</kbd> <kbd>K</kbd>
+   *[other] <kbd>Ctrl</kbd>+<kbd>K</kbd>
+}
+search-bar-placeholder-with-key = Search\u2026 {search-bar-placeholder-search-shortcut}
+'''
+finder = '''show-file = { PLATFORM() ->
+    [macos] Show in Finder
+   *[other] Open Containing Folder
+  }
+'''
+calendar = '''filter =
+    .keylabelnonmac = <Ctrl+Shift+K>
+    .keylabelmac = <\u21e7\u2318K>
+'''
+utils = '''  metaKeyIsCommandKey() {
+    return AppConstants.platform == "macosx";
+  },
+  getModifierString(elemMod) {
+    if (elemMod.match("accel")) {
+      if (Services.appinfo.OS == "Darwin") {
+        haveCloverLeaf = true;
+'''
+dtd = '<!ENTITY search.keyLabel.nonmac "&lt;Ctrl+K&gt;">\n<!ENTITY search.keyLabel.mac "&lt;&#x2318;K&gt;">\n'
+with zipfile.ZipFile(ja, 'w') as z:
+    z.writestr(keys % 'mac', 'VK_COMMAND_OR_WIN=\\u2318\nMODIFIER_SEPARATOR=\n')
+    z.writestr(keys % 'unix', 'VK_COMMAND_OR_WIN=Win\nMODIFIER_SEPARATOR=+\n')
+    z.writestr('localization/en-US/messenger/unifiedToolbar.ftl', toolbar)
+    z.writestr('localization/en-US/messenger/finder.ftl', finder)
+    z.writestr('localization/en-US/calendar/calendar.ftl', calendar)
+    z.writestr('chrome/en-US/locale/en-US/messenger/messenger.dtd', dtd)
+    z.writestr('chrome/messenger/content/other.js', 'unchanged')
+    z.writestr('modules/ShortcutUtils.sys.mjs', utils)
+subprocess.run([sys.executable, script, ja], check=True)
+z = zipfile.ZipFile(ja)
+r = lambda n: z.read(n).decode()
+assert r(keys % 'unix') == r(keys % 'mac')
+assert '{ "macos" ->' in r('localization/en-US/messenger/unifiedToolbar.ftl').replace('\n  ', ' ')
+assert r('localization/en-US/messenger/finder.ftl') == finder
+assert '.keylabelnonmac = <\u21e7\u2318K>' in r('localization/en-US/calendar/calendar.ftl')
+assert '<!ENTITY search.keyLabel.nonmac "&lt;&#x2318;K&gt;">' in r('chrome/en-US/locale/en-US/messenger/messenger.dtd')
+assert r('chrome/messenger/content/other.js') == 'unchanged'
+# Tooltips built by ShortcutUtils name the accelerator Command when Meta is the accelerator.
+u = r('modules/ShortcutUtils.sys.mjs')
+assert 'AppConstants.platform == "macosx" ||' in u and 'getIntPref("ui.key.accelKey", 0) == 224' in u
+assert 'if (this.metaKeyIsCommandKey()) {\n        haveCloverLeaf' in u
+# A Thunderbird whose ShortcutUtils changed fails the build rather than lying in a tooltip.
+with zipfile.ZipFile(ja, 'a') as z:
+    z.writestr('modules/ShortcutUtils.sys.mjs', 'changed upstream')
+assert subprocess.run([sys.executable, script, ja], capture_output=True).returncode != 0
+print('ok')
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"5 Mac keystroke labels in 5 files"* ]]
+}
