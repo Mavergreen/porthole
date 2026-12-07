@@ -316,3 +316,30 @@ version_conf() {  # $1 = dir, $2 = APP_VERSION line or empty
     || { echo "rendered: $from"; rm -rf "$e" "$out"; return 1; }
   rm -rf "$e" "$out"
 }
+
+@test "a camera app keeps WirePlumber running however slowly PipeWire starts" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  [ -x bin/generate-viewer ] || skip "generator not built yet"
+  d="$(mktemp -d "${TMPDIR:-/tmp}/wp.XXXXXX")"
+  printf 'APP=Demo\nAPT_PKGS=demo-pkg\nUPDATE=float\nLIFECYCLE=ondemand\nDATADIR=/home/demo/.config/Demo\nUSER=demo\nCAMERA=yes\n' > "$d/demo.conf"
+  ./bin/generate-viewer "$d/demo.conf" --out "$d" >/dev/null
+  sed -n '/# porthole-keep-wireplumber {/,/# }/p' "$d/demo/demo-child.sh" > "$d/keep.sh"
+  grep -q wireplumber "$d/keep.sh" || { cat "$d/demo/demo-child.sh"; rm -rf "$d"; return 1; }
+  # A WirePlumber that, like the real one, exits when PipeWire isn't listening.
+  mkdir "$d/fakebin" "$d/run"
+  printf '#!/bin/sh\necho run >> "%s/runs"\n[ -S "$XDG_RUNTIME_DIR/pipewire-0" ] || exit 1\necho up >> "%s/runs"\necho $$ > "%s/wp.pid"\nexec sleep 30\n' "$d" "$d" "$d" > "$d/fakebin/wireplumber"
+  chmod +x "$d/fakebin/wireplumber"
+  # The first one dies on its own: PipeWire isn't up, so the keeper waits, then starts one that stays.
+  XDG_RUNTIME_DIR="$d/run" PATH="$d/fakebin:$PATH" sh -c ". '$d/keep.sh'; echo \$! > '$d/keeper'"
+  sleep 1
+  [ ! -s "$d/runs" ] || { echo "started before PipeWire was up"; cat "$d/runs"; kill "$(cat "$d/keeper")"; rm -rf "$d"; return 1; }
+  python3 -c "import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); time.sleep(20)" "$d/run/pipewire-0" &
+  pw=$!
+  sleep 2
+  kill "$(cat "$d/wp.pid")"   # WirePlumber ends; the keeper starts it again
+  sleep 2
+  ups=$(grep -c up "$d/runs")
+  kill "$(cat "$d/keeper")" "$(cat "$d/wp.pid")" "$pw" 2>/dev/null || true
+  rm -rf "$d"
+  [ "$ups" -ge 2 ] || { echo "ups=$ups"; return 1; }
+}

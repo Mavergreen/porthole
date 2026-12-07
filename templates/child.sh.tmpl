@@ -54,12 +54,23 @@ printf '[Settings]\ngtk-application-prefer-dark-theme=1\n' > "$HOME/.config/gtk-
 #@IF CAMERA
 if [ -f /usr/local/lib/porthole_camera_session.py ]; then
   pipewire >"$XDG_RUNTIME_DIR/porthole-pipewire.log" 2>&1 &
+  # WirePlumber links a forwarded camera to the app, and exits at once if PipeWire isn't listening
+  # yet. A slow start once outlasted a fixed two-second wait, and the camera stayed black until
+  # relaunch. So it starts when PipeWire is up, and again whenever it ends.
+  # porthole-keep-wireplumber {
+  (
+    while :; do
+      until [ -S "$XDG_RUNTIME_DIR/pipewire-0" ]; do sleep .1; done
+      wireplumber >>"$XDG_RUNTIME_DIR/porthole-wireplumber.log" 2>&1
+      sleep 1
+    done
+  ) &
+  # }
   _pipewire_tries=0
-  while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ] && [ "$_pipewire_tries" -lt 40 ]; do
+  while [ ! -S "$XDG_RUNTIME_DIR/pipewire-0" ] && [ "$_pipewire_tries" -lt 200 ]; do
     _pipewire_tries=$((_pipewire_tries + 1))
     sleep .05
   done
-  wireplumber >"$XDG_RUNTIME_DIR/porthole-wireplumber.log" 2>&1 &
   python3 /usr/local/lib/porthole_camera_session.py >"$XDG_RUNTIME_DIR/porthole-camera.log" 2>&1 &
 fi
 
