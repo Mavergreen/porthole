@@ -24,6 +24,9 @@ static TestQueue *activeQueue;
 static BOOL completeImmediately;
 static NSString *queueDeviceUID;
 static BOOL rejectRouting;
+static int queuesCreated, queuesDisposed;
+static double fakeNow;
+static double testClock(void) { return fakeNow; }
 OSStatus AudioQueueSetProperty(AudioQueueRef queue, AudioQueuePropertyID property,
                                const void *data, UInt32 size) {
     if (property != kAudioQueueProperty_CurrentDevice || size != sizeof(CFStringRef)) abort();
@@ -42,6 +45,7 @@ OSStatus AudioQueueNewOutput(const AudioStreamBasicDescription *format,
     TestQueue *q = calloc(1, sizeof(*q));
     q->callback = callback; q->context = context;
     activeQueue = q;
+    queuesCreated++;
     *outQueue = (AudioQueueRef)q;
     return noErr;
 }
@@ -82,6 +86,7 @@ OSStatus AudioQueueDispose(AudioQueueRef queue, Boolean immediate) {
         free(q->allocated[i]->mAudioData); free(q->allocated[i]);
     }
     free(q); activeQueue = NULL;
+    queuesDisposed++;
     return noErr;
 }
 
@@ -170,6 +175,27 @@ int main(int argc, const char **argv) {
         [player playChunk:tone];
         CHECK([queueDeviceUID isEqual:@"test-output"] && [submitted isEqualToData:tone],
               "playback resumes on the selected output");
+        // Core Audio can stop returning buffers for good (a device stalls mid-call). Once no
+        // buffer has come back for longer than the stall limit, rebuild the queue and play on.
+        [player reset]; finishPlayback(); [player setClockForTesting:testClock];
+        fakeNow = 1000;
+        for (int i = 0; i < 13; i++) [player playChunk:tone];
+        int created = queuesCreated, disposed = queuesDisposed;
+        fakeNow += 1;
+        [player playChunk:tone];
+        CHECK(queuesCreated == created, "a briefly full pool is backpressure, not a stall");
+        fakeNow += 5;
+        before = enqueues;
+        [submitted setLength:0];
+        [player playChunk:tone];
+        CHECK(queuesDisposed == disposed + 1 && queuesCreated == created + 1,
+              "a queue that returns no buffers past the stall limit is replaced");
+        CHECK(enqueues - before == 1 && [submitted isEqualToData:tone] && starts > 0 && activeQueue->started,
+              "playback resumes on the replacement queue with the new chunk");
+        fakeNow += 5;
+        finishPlayback();
+        [player playChunk:tone];
+        CHECK(queuesCreated == created + 1, "a queue that keeps returning buffers is never replaced");
         [queueDeviceUID release];
         [player release]; [first release]; [submitted release];
         puts("PASS: short MP3 starts promptly and reset does not replay it");

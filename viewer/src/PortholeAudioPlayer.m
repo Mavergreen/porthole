@@ -1,6 +1,7 @@
 #import "PortholeAudioPlayer.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <pthread.h>
+#import <mach/mach_time.h>
 
 // Streaming MP3 player: AudioFileStream parses the incoming MP3 bytes into audio
 // packets; we pack those into a small pool of AudioQueue buffers and enqueue them for
@@ -9,6 +10,15 @@
 #define NUM_BUFFERS 12
 #define BUFFER_SIZE 16384
 #define MAX_PACKET_DESCS 512
+// Twelve full buffers hold seconds of audio, so a pool that stays full while Core Audio returns
+// nothing for this long is a stalled queue (a device change or wedge mid-call), not backpressure.
+#define STALL_SECONDS 3.0
+
+static double PortholeAudioNow(void) {
+    static mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return (double)mach_absolute_time() * tb.numer / tb.denom / 1e9;
+}
 
 // Errors on this path were silently swallowed, which hid why "video with sound" stayed
 // mute. Log OSStatus failures always; verbose lifecycle only under PORTHOLE_WIRELOG.
@@ -33,6 +43,8 @@ static inline BOOL PortholeAudioVerbose(void) { static int v = -1; if (v < 0) v 
     BOOL _tornDown;
     pthread_mutex_t _mx;
     BOOL _poolFull;
+    double (*_clock)(void);
+    double _lastProgress;            // last time Core Audio returned a buffer or the queue was built
 }
 
 - (instancetype)init {
@@ -40,6 +52,7 @@ static inline BOOL PortholeAudioVerbose(void) { static int v = -1; if (v < 0) v 
         pthread_mutex_init(&_mx, NULL);
         _fill = -1;
         _outputAvailable = YES;
+        _clock = PortholeAudioNow;
         [self openStream];
     }
     return self;
@@ -97,6 +110,9 @@ static void PortholeAudio_packets(void *ctx, UInt32 nbytes, UInt32 npackets,
             return;
         }
     }
+    pthread_mutex_lock(&_mx);
+    _lastProgress = _clock();
+    pthread_mutex_unlock(&_mx);
     if (PortholeAudioVerbose())
         NSLog(@"[AUDIO] queue built: %u Hz, %u ch, ready to play",
               (unsigned)_fmt.mSampleRate, (unsigned)_fmt.mChannelsPerFrame);
@@ -112,6 +128,7 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     for (int i = 0; i < NUM_BUFFERS; i++) {
         if (_buffers[i] == buf) { _inuse[i] = NO; break; }
     }
+    _lastProgress = _clock();
     pthread_mutex_unlock(&_mx);
 }
 
@@ -133,8 +150,18 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     for (int i = 0; i < NUM_BUFFERS; i++) {
         if (!_inuse[i]) { _fill = i; break; }
     }
+    double idle = _clock() - _lastProgress;
     pthread_mutex_unlock(&_mx);
     if (_fill >= 0) { _poolFull = NO; return YES; }
+    if (idle > STALL_SECONDS) {
+        NSLog(@"[AUDIO] playback stalled for %.0fs; rebuilding the audio queue", idle);
+        [self discardQueue];
+        _attemptedQueue = NO;
+        [self buildQueue];
+        if (!_queue) return NO;
+        _fill = 0;
+        return YES;
+    }
     if (!_poolFull) NSLog(@"[AUDIO] playback queue full; dropping audio to keep the app responsive");
     _poolFull = YES;
     return NO;
@@ -212,6 +239,13 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     _outputDeviceUID = [uid copy];
     _outputAvailable = available;
     _attemptedQueue = NO;
+}
+
+- (void)setClockForTesting:(double (*)(void))clock {
+    pthread_mutex_lock(&_mx);
+    _clock = clock;
+    _lastProgress = clock();
+    pthread_mutex_unlock(&_mx);
 }
 
 - (void)reset {

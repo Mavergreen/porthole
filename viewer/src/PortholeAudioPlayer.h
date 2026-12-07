@@ -12,4 +12,6 @@
 // silent while retaining the stream parser, so it can resume after hotplug.
 - (void)setOutputDeviceUID:(NSString *)uid available:(BOOL)available;
 - (void)reset;
+// Test seam: the monotonic clock, in seconds, that stall detection reads.
+- (void)setClockForTesting:(double (*)(void))clock;
 @end
