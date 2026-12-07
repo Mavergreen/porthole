@@ -77,6 +77,10 @@ test to catch a regression.
 
 - self-upstream-date
 
+## Trust
+
+- trust: deviates: container apps trust Debian ca-certificates only (QUEUE NEW)
+
 ## Conformance deviations
 
 - no-standalone: Porthole is a runtime other apps depend on, not a tree that runs from where it is unpacked. Its pkg installs Porthole.app in /Applications, where every generated app and preset finds the engine, and it requires Container Tools' VM; the apps it serves are generated on the Mac at install time, so none of that exists without the installer.
