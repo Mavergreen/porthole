@@ -16,6 +16,11 @@
 @end
 
 // Own only this remote session's notifications; never clear the app's other alerts.
+// Text with Unicode 6.3's directional isolates (U+2066-2069) rewritten as the embeddings Mavericks
+// knows (U+202A, U+202B, U+202C). Mavericks draws an isolate as a box; Signal wraps every name in
+// one. A first-strong isolate becomes right-to-left when its first strong letter is.
+NSString *PortholeLegacyBidi(NSString *text);
+
 @interface PortholeNotifications : NSObject <NSUserNotificationCenterDelegate>
 @property(assign) id<PortholeNotificationsDelegate> delegate;
 - (instancetype)initWithCenter:(NSUserNotificationCenter *)center;

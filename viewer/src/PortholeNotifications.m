@@ -1,6 +1,40 @@
 #import "PortholeNotifications.h"
 #include <string.h>
 
+static BOOL RightToLeftLetter(unichar c) {
+    return (c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF);
+}
+
+static BOOL StrongLetter(unichar c) {
+    return RightToLeftLetter(c) || [[NSCharacterSet letterCharacterSet] characterIsMember:c];
+}
+
+NSString *PortholeLegacyBidi(NSString *text) {
+    if (!text || [text rangeOfCharacterFromSet:[NSCharacterSet characterSetWithRange:NSMakeRange(0x2066, 4)]].location == NSNotFound)
+        return text;
+    NSUInteger length = text.length;
+    unichar *chars = malloc(length * sizeof(unichar));
+    if (!chars) return text;
+    [text getCharacters:chars range:NSMakeRange(0, length)];
+    for (NSUInteger i = 0; i < length; i++) {
+        switch (chars[i]) {
+        case 0x2066: chars[i] = 0x202A; break;   // LRI -> LRE
+        case 0x2067: chars[i] = 0x202B; break;   // RLI -> RLE
+        case 0x2069: chars[i] = 0x202C; break;   // PDI -> PDF
+        case 0x2068: {                            // FSI -> by its first strong letter
+            BOOL rtl = NO;
+            for (NSUInteger j = i + 1; j < length && chars[j] != 0x2069; j++)
+                if (StrongLetter(chars[j])) { rtl = RightToLeftLetter(chars[j]); break; }
+            chars[i] = rtl ? 0x202B : 0x202A;
+            break;
+        }
+        }
+    }
+    NSString *legacy = [NSString stringWithCharacters:chars length:length];
+    free(chars);
+    return legacy;
+}
+
 @implementation PortholeNotifications {
     NSUserNotificationCenter *_center;
     NSMutableDictionary *_notifications;
@@ -63,8 +97,8 @@
     // A queued click on a replaced alert must not activate a newer delivery
     // that happens to reuse its Linux ID.
     note.identifier = [NSString stringWithFormat:@"porthole.%@.%u.%llu", _prefix, nid, (unsigned long long)++_generation];
-    note.title = summary.length ? summary : [[NSProcessInfo processInfo] processName];
-    note.informativeText = body; // the app has already applied its preview/privacy setting
+    note.title = summary.length ? PortholeLegacyBidi(summary) : [[NSProcessInfo processInfo] processName];
+    note.informativeText = PortholeLegacyBidi(body); // the app has already applied its preview/privacy setting
     note.soundName = nil;       // sound belongs to the app's audio/preference, never play a second tone
     note.userInfo = @{@"porthole": @YES, @"porthole.session": _prefix, @"defaultAction": @(hasDefault)};
     if (PortholeReplyTokenValid(token)) {

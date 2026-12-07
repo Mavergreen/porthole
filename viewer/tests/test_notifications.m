@@ -177,6 +177,12 @@ static NSArray *show(NSString *type, NSNumber *nid, NSNumber *replaces, NSString
 }
 int main(void) {
     @autoreleasepool {
+        // Signal wraps names in first-strong isolates, which Mavericks draws as boxes.
+        assert([PortholeLegacyBidi(@"\u2068Rachel\u2069 in \u2068Group\u2069")
+                isEqual:@"\u202ARachel\u202C in \u202AGroup\u202C"]);
+        assert([PortholeLegacyBidi(@"\u2068 \u05E9\u05DC\u05D5\u05DD\u2069") isEqual:@"\u202B \u05E9\u05DC\u05D5\u05DD\u202C"]);
+        assert([PortholeLegacyBidi(@"\u2066a\u2069\u2067b\u2069") isEqual:@"\u202Aa\u202C\u202Bb\u202C"]);
+        assert([PortholeLegacyBidi(@"plain") isEqual:@"plain"] && PortholeLegacyBidi(nil) == nil);
         NotificationCenter *center = [[[NotificationCenter alloc] init] autorelease];
         NSUserNotification *unrelated = [[[NSUserNotification alloc] init] autorelease];
         unrelated.identifier = @"unrelated"; [center deliverNotification:unrelated];
