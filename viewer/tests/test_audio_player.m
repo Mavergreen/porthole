@@ -24,7 +24,8 @@ static TestQueue *activeQueue;
 static BOOL completeImmediately;
 static NSString *queueDeviceUID;
 static BOOL rejectRouting;
-static int queuesCreated, queuesDisposed;
+static int queuesCreated, queuesDisposed, resets;
+static BOOL resetReturnsNothing;
 static double fakeNow;
 static double testClock(void) { return fakeNow; }
 OSStatus AudioQueueSetProperty(AudioQueueRef queue, AudioQueuePropertyID property,
@@ -80,6 +81,20 @@ OSStatus AudioQueueStart(AudioQueueRef queue, const AudioTimeStamp *time) {
     return noErr;
 }
 OSStatus AudioQueueStop(AudioQueueRef queue, Boolean immediate) { return noErr; }
+// Core Audio returns every queued buffer through the output callback when a queue is reset.
+OSStatus AudioQueueReset(AudioQueueRef queue) {
+    TestQueue *q = (TestQueue *)queue;
+    resets++;
+    if (resetReturnsNothing) return noErr;
+    while (q->pendingCount) q->callback(q->context, queue, q->pending[--q->pendingCount]);
+    return noErr;
+}
+OSStatus AudioQueueGetProperty(AudioQueueRef queue, AudioQueuePropertyID property,
+                               void *data, UInt32 *size) {
+    if (property != kAudioQueueProperty_IsRunning || *size != sizeof(UInt32)) abort();
+    *(UInt32 *)data = ((TestQueue *)queue)->started;
+    return noErr;
+}
 OSStatus AudioQueueDispose(AudioQueueRef queue, Boolean immediate) {
     TestQueue *q = (TestQueue *)queue;
     for (int i = 0; i < q->allocatedCount; i++) {
@@ -143,11 +158,13 @@ int main(int argc, const char **argv) {
         signal(SIGALRM, feedTimedOut); alarm(2);
         for (int i = 0; i < 13; i++) [player playChunk:tone];
         alarm(0);
-        CHECK(enqueues - before == 12, "full buffer pool must neither block nor overwrite in-flight audio");
-        CHECK(submitted.length == 12 * tone.length, "overload drops only complete incoming packets");
+        // Live audio must not fall behind: a burst that fills the pool flushes the backlog
+        // so the newest audio plays now, instead of dropping it behind seconds of stale sound.
+        CHECK(resets == 1 && enqueues - before == 13, "a full pool flushes queued audio and plays the newest chunk");
+        CHECK(submitted.length == 13 * tone.length, "a flush drops only audio that was already queued");
         finishPlayback();
         [player playChunk:tone];
-        CHECK(enqueues - before == 13, "audio resumes as soon as completions free buffers");
+        CHECK(enqueues - before == 14 && resets == 1, "audio continues without another flush once buffers are free");
         finishPlayback();
         // Core Audio may complete before EnqueueBuffer returns. The buffer must
         // already be marked in flight, otherwise that completion is lost.
@@ -178,7 +195,7 @@ int main(int argc, const char **argv) {
         // Core Audio can stop returning buffers for good (a device stalls mid-call). Once no
         // buffer has come back for longer than the stall limit, rebuild the queue and play on.
         [player reset]; finishPlayback(); [player setClockForTesting:testClock];
-        fakeNow = 1000;
+        fakeNow = 1000; resetReturnsNothing = YES;
         for (int i = 0; i < 13; i++) [player playChunk:tone];
         int created = queuesCreated, disposed = queuesDisposed;
         fakeNow += 1;
@@ -196,6 +213,7 @@ int main(int argc, const char **argv) {
         finishPlayback();
         [player playChunk:tone];
         CHECK(queuesCreated == created + 1, "a queue that keeps returning buffers is never replaced");
+        resetReturnsNothing = NO;
         [queueDeviceUID release];
         [player release]; [first release]; [submitted release];
         puts("PASS: short MP3 starts promptly and reset does not replay it");

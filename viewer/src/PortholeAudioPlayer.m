@@ -154,7 +154,7 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
     pthread_mutex_unlock(&_mx);
     if (_fill >= 0) { _poolFull = NO; return YES; }
     if (idle > STALL_SECONDS) {
-        NSLog(@"[AUDIO] playback stalled for %.0fs; rebuilding the audio queue", idle);
+        NSLog(@"[AUDIO] playback stalled for %.0fs (%@); rebuilding the audio queue", idle, [self queueState]);
         [self discardQueue];
         _attemptedQueue = NO;
         [self buildQueue];
@@ -162,9 +162,25 @@ static void PortholeAudio_bufferDone(void *ctx, AudioQueueRef q, AudioQueueBuffe
         _fill = 0;
         return YES;
     }
-    if (!_poolFull) NSLog(@"[AUDIO] playback queue full; dropping audio to keep the app responsive");
-    _poolFull = YES;
+    // Live audio must not fall behind. A burst (the viewer was throttled, or the stream
+    // hiccuped) would otherwise leave the pool full for good, since audio keeps arriving
+    // exactly as fast as it plays. Drop the queued backlog and play the newest audio.
+    if (!_poolFull) {
+        NSLog(@"[AUDIO] playback fell behind (%@, %.1fs since a buffer returned); flushing queued audio",
+              [self queueState], idle);
+        _poolFull = YES;
+        AudioQueueReset(_queue);   // returns every queued buffer through the callback
+        return [self acquireFillBuffer];
+    }
     return NO;
+}
+
+- (NSString *)queueState {
+    UInt32 running = 0, size = sizeof(running);
+    OSStatus status = AudioQueueGetProperty(_queue, kAudioQueueProperty_IsRunning, &running, &size);
+    return [NSString stringWithFormat:@"running=%@ device=%@",
+            status == noErr ? (running ? @"yes" : @"no") : [NSString stringWithFormat:@"error %d", (int)status],
+            _outputDeviceUID ?: @"default"];
 }
 
 - (void)gotPackets:(UInt32)npackets bytes:(UInt32)nbytes data:(const void *)data
