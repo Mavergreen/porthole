@@ -9,7 +9,8 @@ import time
 import subprocess
 import unittest
 
-from porthole_device_session import AudioSession, AudioWriter, DeviceWire, drop_inactive_endpoints
+from porthole_device_session import (AudioSession, AudioWriter, DeviceWire, MAX_QUEUED_PCM,
+                                     drop_inactive_endpoints)
 from porthole_device_endpoints import PulseEndpoints
 from test_device_endpoints import isolated_pulse
 
@@ -154,7 +155,7 @@ class SessionTests(unittest.TestCase):
                 mac.shutdown(socket.SHUT_RDWR)
                 running.result(timeout=6)
 
-    def test_queued_audio_coalesces_while_preserving_partial_frame(self):
+    def test_queued_audio_keeps_order_and_partial_frame(self):
         class PartialSender:
             def __init__(self):
                 self.data = bytearray()
@@ -175,7 +176,25 @@ class SessionTests(unittest.TestCase):
             writer.ready_to_write()
         self.assertEqual(pipe.data, DeviceWire.pcm_frame(1, b'1234') +
                          DeviceWire.control_frame({'type': 'opened', 'stream': 2}) +
-                         DeviceWire.pcm_frame(1, b'90ab'))
+                         DeviceWire.pcm_frame(1, b'5678') + DeviceWire.pcm_frame(1, b'90ab'))
+
+    def test_queued_audio_drops_the_oldest_past_its_bound(self):
+        class Sender:
+            def __init__(self):
+                self.data = bytearray()
+
+            def send(self, data):
+                self.data.extend(data)
+                return len(data)
+
+        pipe = Sender()
+        writer = AudioWriter(pipe)
+        for i in range(MAX_QUEUED_PCM + 5):
+            writer.pcm(1, b'%04d' % i)
+        while writer.pending:
+            writer.ready_to_write()
+        self.assertEqual(pipe.data, b''.join(DeviceWire.pcm_frame(1, b'%04d' % i)
+                                             for i in range(5, MAX_QUEUED_PCM + 5)))
 
     def test_oversized_header_rejected_without_reading_body(self):
         with socket_pair() as (a, b):

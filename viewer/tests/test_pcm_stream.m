@@ -83,14 +83,26 @@ int main(void) {
         REQUIRE(allocated == 0 && started == 0);
         REQUIRE([output open] == noErr && [boundUID isEqualToString:@"speaker"] && started == 0);
         REQUIRE(![output writePlaybackBytes:stereo length:1]);
-        for (NSUInteger i = 0; i < allocated; i++) {
+        // Nothing plays until 60 ms are waiting: two 20 ms chunks don't start it, a third does,
+        // and every queue buffer goes in at once, the last one silent.
+        REQUIRE([output writePlaybackBytes:stereo length:sizeof(stereo)] && started == 0);
+        REQUIRE([output writePlaybackBytes:stereo length:sizeof(stereo)] && started == 0);
+        REQUIRE([output writePlaybackBytes:stereo length:sizeof(stereo)] && started == 1);
+        REQUIRE(count == allocated && allocated == 4);
+        REQUIRE(memcmp(stereo, buffers[0]->mAudioData, sizeof(stereo)) == 0);
+        REQUIRE(buffers[3]->mAudioDataByteSize == sizeof(stereo) && ((uint8_t *)buffers[3]->mAudioData)[0] == 0);
+        // Running dry plays silence and keeps the queue going.
+        memset(buffers[0]->mAudioData, 9, sizeof(stereo));
+        outputCallback(callbackContext, (AudioQueueRef)&outputCallback, buffers[0]);
+        REQUIRE(count == 5 && ((uint8_t *)buffers[0]->mAudioData)[0] == 0);
+        // Arrivals are never refused while it plays; past 300 ms the oldest goes, the newest stays.
+        for (uint8_t i = 1; i <= 20; i++) {
+            memset(stereo, i, sizeof(stereo));
             REQUIRE([output writePlaybackBytes:stereo length:sizeof(stereo)]);
         }
         REQUIRE(started == 1);
-        REQUIRE(![output writePlaybackBytes:stereo length:sizeof(stereo)]);
-        REQUIRE(memcmp(stereo, buffers[0]->mAudioData, sizeof(stereo)) == 0);
-        outputCallback(callbackContext, (AudioQueueRef)&outputCallback, buffers[0]);
-        REQUIRE([output writePlaybackBytes:stereo length:sizeof(stereo)]);
+        outputCallback(callbackContext, (AudioQueueRef)&outputCallback, buffers[1]);
+        REQUIRE(((uint8_t *)buffers[1]->mAudioData)[0] == 6);   // 15 chunks of 20 ms kept: 6..20
         [output close];
         [output release];
         REQUIRE(disposed == 1);

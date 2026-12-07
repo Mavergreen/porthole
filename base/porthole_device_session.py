@@ -26,6 +26,10 @@ MAX_PCM = 3840
 # A 640x480 camera frame: BGRA, or NV12 when the session asks for it.
 VIDEO_FRAME_SIZES = frozenset({640 * 480 * 4, 640 * 480 * 3 // 2})
 MAX_STREAMS = 8
+# Queued playback per stream, in 20 ms frames: what a slow peer may fall behind by before the
+# oldest sound is dropped. Keeping only the newest frame, as this once did, threw sound away
+# whenever the socket was busy, and the Mac played it as gaps.
+MAX_QUEUED_PCM = 25
 
 
 class DeviceWire:
@@ -93,14 +97,19 @@ class AudioWriter:
         self._controls.append(DeviceWire.control_frame(message))
 
     def pcm(self, stream, data):
-        self._pcm[stream] = DeviceWire.pcm_frame(stream, data)
+        self._pcm.setdefault(stream, deque(maxlen=MAX_QUEUED_PCM)).append(DeviceWire.pcm_frame(stream, data))
 
     def ready_to_write(self):
         if self._current is None:
             if self._controls:
                 self._current = memoryview(self._controls.popleft())
             elif self._pcm:
-                self._current = memoryview(self._pcm.pop(next(iter(self._pcm))))
+                # Streams take turns, a frame each, so one can't starve another.
+                stream = next(iter(self._pcm))
+                frames = self._pcm.pop(stream)
+                self._current = memoryview(frames.popleft())
+                if frames:
+                    self._pcm[stream] = frames
             else:
                 return
         try:
@@ -246,19 +255,26 @@ class AudioSession:
                                   if entry.device.kind == 'output'}
                         writers = [peer] if self._writer.pending else []
                         readable, writable, _ = select.select([peer, *output], writers, [], .05)
-                        if writable:
-                            self._writer.ready_to_write()
-                        if peer in readable:
-                            self._received(self._wire.receive(), pulse)
+                        # Each pass takes all the sound that is waiting and sends all the socket
+                        # takes: one chunk a pass, with the activity poll (pactl) between passes,
+                        # moved sound slower than it plays.
                         for fd in readable:
                             stream = output.get(fd)
                             entry = self._streams.get(stream)
-                            if entry is None:
-                                continue
-                            with contextlib.suppress(BlockingIOError):
-                                data = os.read(fd, MAX_PCM)
+                            while entry is not None:
+                                try:
+                                    data = os.read(fd, MAX_PCM)
+                                except BlockingIOError:
+                                    break
                                 if entry.ready and data:
                                     self._writer.pcm(stream, data)
+                                if len(data) < MAX_PCM:
+                                    break
+                        while writable and self._writer.pending:
+                            self._writer.ready_to_write()
+                            _, writable, _ = select.select([], [peer], [], 0)
+                        if peer in readable:
+                            self._received(self._wire.receive(), pulse)
                         if self._catalog_ready and time.monotonic() >= next_poll:
                             self._poll_activity(pulse)
                             next_poll = time.monotonic() + .1
