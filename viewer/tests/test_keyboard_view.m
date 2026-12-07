@@ -28,6 +28,7 @@
 
 @interface GuestKeymapFixture : NSObject <NSApplicationDelegate>
 @property(nonatomic) BOOL usesGuestMacKeymap;
+@property(nonatomic) BOOL usesGuestMacTextEditing;
 @end
 @implementation GuestKeymapFixture
 @end
@@ -65,6 +66,33 @@ int main(void) {
         assert([client.keys[1][2] isEqual:@"KP_Multiply"]);
         assert([client.keys[1][4] isEqual:@[@"mod4"]]);
         assert([client.keys[3][2] isEqual:@"Meta_L"] && ![client.keys[3][3] boolValue]);
+        [client.keys removeAllObjects];
+
+        // A guest whose keymap takes Command but not Mac text editing (Gecko on Linux):
+        // Command-Left and Option-Left still arrive as the Linux keys that do the same.
+        NSString *arrow = [NSString stringWithFormat:@"%C", (unichar)NSLeftArrowFunctionKey];
+        keymap.usesGuestMacTextEditing = NO;
+        [view keyDown:key(NSKeyDown, NSCommandKeyMask, arrow, arrow, 123)];
+        [view keyUp:key(NSKeyUp, 0, arrow, arrow, 123)];
+        assert(client.keys.count == 2 && [client.keys[0][2] isEqual:@"Home"]);
+        assert([client.keys[0][4] count] == 0);
+        [client.keys removeAllObjects];
+        [view keyDown:key(NSKeyDown, NSAlternateKeyMask, arrow, arrow, 123)];
+        [view keyUp:key(NSKeyUp, 0, arrow, arrow, 123)];
+        assert(client.keys.count == 4 && [client.keys[1][2] isEqual:@"Left"]);
+        assert([client.keys[1][4] isEqual:@[@"control"]]);
+        [client.keys removeAllObjects];
+        [view keyDown:key(NSKeyDown, NSCommandKeyMask, @"k", @"k", 40)];
+        [view keyUp:key(NSKeyUp, 0, @"k", @"k", 40)];
+        assert(client.keys.count == 4 && [client.keys[1][2] isEqual:@"k"]);
+        assert([client.keys[1][4] isEqual:@[@"mod4"]]);
+        [client.keys removeAllObjects];
+        // One that takes both (CLion's Mac keymap) gets Command-Left itself.
+        keymap.usesGuestMacTextEditing = YES;
+        [view keyDown:key(NSKeyDown, NSCommandKeyMask, arrow, arrow, 123)];
+        [view keyUp:key(NSKeyUp, 0, arrow, arrow, 123)];
+        assert(client.keys.count == 4 && [client.keys[1][2] isEqual:@"Left"]);
+        assert([client.keys[1][4] isEqual:@[@"mod4"]]);
         [NSApp setDelegate:nil];
         [client.keys removeAllObjects];
 

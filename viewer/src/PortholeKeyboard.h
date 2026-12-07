@@ -31,4 +31,7 @@ NSString *PortholeGuestCommandKeysym(NSEvent *event);
 
 @protocol PortholeGuestMacKeymapRouting <NSObject>
 - (BOOL)usesGuestMacKeymap;
+@optional
+// Whether the guest's keymap also does Mac text editing; if not, the viewer translates it.
+- (BOOL)usesGuestMacTextEditing;
 @end

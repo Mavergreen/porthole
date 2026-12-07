@@ -1,0 +1,30 @@
+#!/usr/bin/env bats
+# platform: host-agnostic
+# Python unit suites that need no guest: the menu daemon's core and the per-terminal CLI
+# session helper. They use plain asserts and unittest, so no pytest is needed.
+
+setup() { ROOT="$BATS_TEST_DIRNAME/.."; }
+
+@test "the menu daemon's core passes its tests" {
+  run python3 - "$ROOT/menu-daemon-tests/test_menu_daemon.py" <<'PY'
+import importlib.util, sys, traceback
+spec = importlib.util.spec_from_file_location("t", sys.argv[1])
+t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+failed = 0
+for name in sorted(n for n in dir(t) if n.startswith("test_")):
+    try:
+        getattr(t, name)()
+    except Exception:
+        failed += 1
+        print("FAIL", name); traceback.print_exc()
+sys.exit(1 if failed else 0)
+PY
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the per-terminal CLI session helper passes its tests" {
+  cd "$ROOT" && run python3 -m unittest tests/base/test_cli_session.py
+  echo "$output"
+  [ "$status" -eq 0 ]
+}

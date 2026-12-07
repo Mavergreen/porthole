@@ -73,7 +73,10 @@ int main(void) {
 
         writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":true}");
         pump(^BOOL{ return rp.guestMacKeymapActive; });
-        assert(rp.guestMacKeymapActive);
+        assert(rp.guestMacKeymapActive && rp.guestMacTextEditingActive);   // unsaid: the keymap's own
+        writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":true,\"macTextEditing\":false}");
+        pump(^BOOL{ return !rp.guestMacTextEditingActive; });
+        assert(rp.guestMacKeymapActive && !rp.guestMacTextEditingActive);
         writeLine(sv[0], @"{\"t\":\"keyboard\",\"macKeymap\":false}");
         pump(^BOOL{ return !rp.guestMacKeymapActive; });
         assert(!rp.guestMacKeymapActive);
@@ -120,6 +123,27 @@ int main(void) {
         assert(waitingDelegate.ended);
         assert(recv(pending[0], buf, sizeof(buf), MSG_DONTWAIT) == 0);
         close(pending[0]);
+
+        // The AT-SPI producer sends no revisions; its keymap report counts after its first menu.
+        int plain[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, plain) == 0);
+        PortholeRemoteMenuProducer *atspi = [[[PortholeRemoteMenuProducer alloc]
+            initWithFileDescriptor:plain[1]] autorelease];
+        WireDelegate *atspiDelegate = [[[WireDelegate alloc] init] autorelease];
+        atspi.delegate = atspiDelegate;
+        atspi.allowsGuestMacKeymap = YES;
+        [atspi start];
+        assert(read(plain[0], buf, sizeof(buf)) > 0);
+        writeLine(plain[0], @"{\"t\":\"keyboard\",\"macKeymap\":true,\"macTextEditing\":false}");
+        writeLine(plain[0], @"{\"t\":\"menu\",\"root\":[{\"id\":1,\"role\":\"submenu\",\"label\":\"File\"}]}");
+        pump(^BOOL{ return atspiDelegate.snapshot != nil; });
+        assert(!atspi.guestMacKeymapActive);
+        writeLine(plain[0], @"{\"t\":\"keyboard\",\"macKeymap\":true,\"macTextEditing\":false}");
+        pump(^BOOL{ return atspi.guestMacKeymapActive; });
+        assert(atspi.guestMacKeymapActive && !atspi.guestMacTextEditingActive);
+        close(plain[0]);
+        pump(^BOOL{ return atspiDelegate.ended; });
+        assert(!atspi.guestMacKeymapActive);
 
         printf("test_menu_wire: OK\n");
     }

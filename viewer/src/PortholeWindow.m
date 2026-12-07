@@ -304,6 +304,8 @@
     }
     id<PortholeGuestMacKeymapRouting> router = [NSApp delegate];
     BOOL guestKeymap = [router respondsToSelector:@selector(usesGuestMacKeymap)] && [router usesGuestMacKeymap];
+    BOOL guestEditing = guestKeymap && (![router respondsToSelector:@selector(usesGuestMacTextEditing)] ||
+                                        [router usesGuestMacTextEditing]);
 
     // AppKit has already offered this event to the native menu and owning responders.
     // An unmatched Command chord must never arrive in the guest as ordinary typing.
@@ -312,16 +314,17 @@
             [[self inputContext] handleEvent:event];
             return;
         }
+        NSArray *editing = !guestEditing && PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
+        for (PortholeKeyStroke *stroke in editing)
+            [self sendCombo:stroke.modifiers keyname:stroke.name keyval:stroke.keyval];
+        if (editing.count) return;
         if (guestKeymap) {
             NSString *name = PortholeGuestCommandKeysym(event);
             NSArray *mods = [PortholeRawModifiers(event) arrayByAddingObject:@"mod4"];
             if (name) [self sendCombo:mods keyname:name keyval:name.length == 1 ? [name characterAtIndex:0] : 0];
             return;
         }
-        NSArray *editing = PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
-        for (PortholeKeyStroke *stroke in editing)
-            [self sendCombo:stroke.modifiers keyname:stroke.name keyval:stroke.keyval];
-        if (!editing.count && !event.isARepeat)
+        if (!event.isARepeat)
             [NSApp sendAction:@selector(portholeUnmatchedShortcut:) to:[NSApp delegate] from:event];
         return;
     }
@@ -331,7 +334,7 @@
     }
     BOOL marked = [self hasMarkedText];
     BOOL rawOption = PortholeUsesRawOption(event);
-    NSArray *editing = !marked && !rawOption && !guestKeymap && PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
+    NSArray *editing = !marked && !rawOption && !guestEditing && PortholeUsesMacTextNavigation() ? PortholeEditingKeys(event) : @[];
     if (editing.count) {
         for (PortholeKeyStroke *stroke in editing)
             [self sendCombo:stroke.modifiers keyname:stroke.name keyval:stroke.keyval];

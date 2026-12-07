@@ -295,3 +295,37 @@ def test_backed_menu_hover_only_activates_latest_root_and_close_cancels_work():
     menu._handle(md.encode_line({"t": "close-popup"}))
     assert not pending
     file.do_click.assert_not_called()
+
+
+def test_thunderbird_reports_a_command_keymap_once_its_shortcuts_use_meta():
+    # Gecko with ui.key.accelKey=Meta takes Command (sent as Super) for its shortcuts, but
+    # edits text the Linux way, so the viewer keeps translating Command-Left and friends.
+    find = FakeView("find", "menu item", "Find", keybinding="F;<Alt>E:F;<Meta>F")
+    edit = FakeView("edit", "menu", "Edit", children=[find])
+    bar = FakeView("bar", "menu bar", children=[edit])
+    bar.dom_id = "mail-menubar"
+    menu = md.MenuServer(None, None, None)
+    menu._send = Mock()
+    menu._supports_guest_keymap = True
+
+    with patch.object(md, "AtspiView", side_effect=lambda view, _: view):
+        menu._push_menu(bar)
+        sent = [c.args[0] for c in menu._send.call_args_list]
+        assert sent[0]["t"] == "menu"
+        assert sent[1] == {"t": "keyboard", "macKeymap": True, "macTextEditing": False}
+        menu._push_menu(bar)
+        assert [c.args[0]["t"] for c in menu._send.call_args_list] == ["menu", "keyboard", "menu"]
+        find.keybinding = "F;<Alt>E:F;<Control>F"
+        menu._push_menu(bar)
+        assert menu._send.call_args.args[0] == {"t": "keyboard", "macKeymap": False,
+                                                "macTextEditing": False}
+        # A viewer that didn't ask hears nothing about it; nor does any other app's bar.
+        menu._send.reset_mock()
+        menu._supports_guest_keymap = False
+        find.keybinding = "F;<Alt>E:F;<Meta>F"
+        menu._push_menu(bar)
+        assert [c.args[0]["t"] for c in menu._send.call_args_list] == ["menu"]
+        menu._supports_guest_keymap = True
+        bar.dom_id = "other-menubar"
+        menu._push_menu(bar)
+        assert [c.args[0]["t"] for c in menu._send.call_args_list] == ["menu", "menu"]

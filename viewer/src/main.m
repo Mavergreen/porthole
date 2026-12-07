@@ -1126,6 +1126,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (BOOL)usesGuestMacKeymap {
     return _remoteMenu.guestMacKeymapActive;
 }
+- (BOOL)usesGuestMacTextEditing {
+    return _remoteMenu.guestMacTextEditingActive;
+}
 - (void)editCommand:(NSString *)command nativeAction:(SEL)action
                 key:(NSString *)key shift:(BOOL)shift sender:(id)sender {
     PortholeWindow *window = [self keyOPWindow];
@@ -1188,6 +1191,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         if ([m isEqualToString:@"ctrl"] || [m isEqualToString:@"control"]) [mods addObject:@"control"];
         else if ([m isEqualToString:@"shift"]) [mods addObject:@"shift"];
         else if ([m isEqualToString:@"alt"] || [m isEqualToString:@"mod1"] || [m isEqualToString:@"option"]) [mods addObject:@"mod1"];
+        // Super, as the viewer sends Command to a guest whose keymap takes it.
+        else if ([m isEqualToString:@"super"] || [m isEqualToString:@"mod4"]) [mods addObject:@"mod4"];
     }
     NSString *bindingKey = [parts lastObject];
     NSString *key = PortholeKeysymForChordName(bindingKey) ?: bindingKey;

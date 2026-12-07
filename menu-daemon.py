@@ -133,6 +133,11 @@ def use_mac_edit_shortcuts(children):
             accel["mods"] = ["cmd" if mod == "ctrl" else mod for mod in mods]
 
 
+def _uses_cmd(nodes):
+    return any("cmd" in (n.get("accel") or {}).get("mods", ()) or _uses_cmd(n.get("children", ()))
+               for n in nodes)
+
+
 def encode_line(obj):
     """JSON object -> newline-terminated UTF-8 bytes (the wire frame)."""
     return (json.dumps(obj) + "\n").encode("utf-8")
@@ -299,6 +304,8 @@ class MenuServer:
         self._bar_key = None
         self._native_edit_id = None
         self._supports_backing_popups = False
+        self._supports_guest_keymap = False
+        self._reported_mac_keymap = None
         self._backing_popup_roots = set()
         self._backing_popup_root = None
         self._backing_popup_timer = None
@@ -361,7 +368,11 @@ class MenuServer:
         root = self._idg.snapshot(tops)
         self._backing_popup_roots.clear()
         self._native_edit_id = None
-        if view is not None and view.dom_id == "mail-menubar":
+        thunderbird = view is not None and view.dom_id == "mail-menubar"
+        # Gecko with ui.key.accelKey=Meta (the Thunderbird preset) takes Command, sent as Super,
+        # for its shortcuts. Gecko never says <Primary>, so a cmd accelerator here is Meta.
+        mac_keymap = thunderbird and _uses_cmd(root)
+        if thunderbird:
             # Thunderbird uses the same XUL menu IDs in main and compose windows.
             for top, node in zip(tops, root):
                 if top.role != "menu":
@@ -376,6 +387,10 @@ class MenuServer:
                     self._native_edit_id = node["id"]
                     use_mac_edit_shortcuts(node.get("children", ()))
         self._send({"t": "menu", "root": root})
+        if self._supports_guest_keymap and thunderbird and mac_keymap != self._reported_mac_keymap:
+            # It edits text the Linux way, so the viewer still translates Command-Left and kin.
+            self._send({"t": "keyboard", "macKeymap": mac_keymap, "macTextEditing": False})
+            self._reported_mac_keymap = mac_keymap
 
     def _find_bar(self):
         bar, active = find_menu_bar(self._p, allow_inactive=not self._saw_active_window)
@@ -451,6 +466,8 @@ class MenuServer:
         t = msg.get("t")
         if t == "hello":
             self._supports_backing_popups = msg.get("backingPopups") is True
+            self._supports_guest_keymap = msg.get("guestMacKeymap") is True
+            self._reported_mac_keymap = None
             self._snapshot()
         elif t == "close-popup":
             self._close_backing_popup()

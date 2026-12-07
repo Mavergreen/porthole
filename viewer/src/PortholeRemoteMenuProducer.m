@@ -16,10 +16,13 @@
     NSUInteger _revision;
     BOOL _revisioned;
     BOOL _guestMacKeymapActive;
+    BOOL _guestMacTextEditingActive;
+    BOOL _presented;   // a menu arrived on this connection
     NSArray *_appActions;
 }
 @synthesize delegate = _delegate;
 @synthesize guestMacKeymapActive = _guestMacKeymapActive;
+@synthesize guestMacTextEditingActive = _guestMacTextEditingActive;
 
 - (id)initWithSocketPath:(NSString *)path {
     if ((self = [super init])) { _path = [path copy]; _fd = -1; _writeLock = [[NSLock alloc] init]; }
@@ -122,6 +125,7 @@
             _revisioned = YES;
             _revision = revision.unsignedIntegerValue;
         }
+        _presented = YES;
         [_delegate producer:self didSnapshot:nodes];
         if (revision && _delegate) [self writeJSON:@{@"t":@"presented", @"revision":revision}];
     }
@@ -131,8 +135,11 @@
         _appActions = [actions isKindOfClass:[NSArray class]] ? [actions copy] : nil;
         if (_appActions.count) _attempts = 0;
     }
-    else if ([t isEqualToString:@"keyboard"])
-        _guestMacKeymapActive = _allowsGuestMacKeymap && _revision != 0 && [msg[@"macKeymap"] isEqual:@YES];
+    else if ([t isEqualToString:@"keyboard"]) {
+        // Only a producer that has presented a menu speaks for the guest's keymap.
+        _guestMacKeymapActive = _allowsGuestMacKeymap && _presented && [msg[@"macKeymap"] isEqual:@YES];
+        _guestMacTextEditingActive = _guestMacKeymapActive && ![msg[@"macTextEditing"] isEqual:@NO];
+    }
     else if ([t isEqualToString:@"delta"])
         [_delegate producer:self didDelta:msg[@"changes"]];
     else if ([t isEqualToString:@"subtree"])
@@ -143,6 +150,8 @@
     [_appActions release];
     _appActions = nil;
     _revision = 0;
+    _presented = NO;
+    _guestMacTextEditingActive = NO;
     _guestMacKeymapActive = NO;
     [_delegate producerDidEnd:self];
     if (!_stopped && _path && (_revisioned || ++_attempts <= 90))
@@ -169,6 +178,7 @@
 - (void)stop {
     _stopped = YES;
     _guestMacKeymapActive = NO;
+    _guestMacTextEditingActive = NO;
     [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [_writeLock lock];
     if (_fd >= 0) shutdown(_fd, SHUT_RDWR);
