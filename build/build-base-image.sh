@@ -47,6 +47,7 @@ cp "$ROOT/base/porthole_camera_endpoint.py" "$ROOT/base/porthole_camera_session.
    "$ROOT/base/porthole_camera_access.py" "$CTX/"
 cp -R "$ROOT/base/camera" "$CTX/camera"
 cp "$ROOT/base/porthole_device_endpoints.py" "$ROOT/base/porthole_device_session.py" "$CTX/"
+cp "$ROOT/base/porthole-cli-session.py" "$CTX/"
 cp "$ROOT/base/porthole-notification-replies.py" "$CTX/porthole-notification-replies.py"
 cp "$ROOT/base/porthole-notification-broker" "$CTX/porthole-notification-broker"
 
@@ -116,6 +117,17 @@ tar -C "$ROOT" -cf - tests/base/test_device_endpoints.py tests/base/test_device_
     chmod -R a+rX /tmp/porthole-audio-test
     cd /tmp/porthole-audio-test
     runuser -u nobody -- env PYTHONPATH=/usr/local/lib python3 -m unittest discover -s tests/base -v'
+
+# Exercise the installed per-terminal CLI session helper, led by its named interpreter.
+tar -C "$ROOT" -cf - tests/base/test_cli_session.py |
+  docker run --rm -i --network none --entrypoint sh "$1" -ec '
+    mkdir /tmp/porthole-cli-test
+    tar -xf - -C /tmp/porthole-cli-test
+    chmod -R a+rX /tmp/porthole-cli-test
+    cd /tmp/porthole-cli-test
+    "/usr/local/libexec/porthole/Mac Terminal" -c "import json, selectors, socket"
+    runuser -u nobody -- env PORTHOLE_CLI_SESSION_HELPER=/usr/local/lib/porthole-cli-session.py \
+      python3 -m unittest tests/base/test_cli_session.py -v'
 
 # Exercise the installed chooser router and backend on a private bus. These
 # empty directories are a fixture, not a host share or a permission grant.

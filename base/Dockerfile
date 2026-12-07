@@ -113,6 +113,11 @@ COPY camera/porthole-camera.portal /usr/share/xdg-desktop-portal/portals/
 COPY camera/org.freedesktop.impl.portal.desktop.porthole_camera.service /usr/share/dbus-1/services/
 COPY camera/porthole-camera.conf /usr/local/share/porthole/camera/
 COPY porthole_device_endpoints.py porthole_device_session.py /usr/local/lib/
+# A CLI kept per Mac terminal session (porthole-cli) runs in one long-lived session here. Its
+# leader is what an app names when it asks the user to authorize the CLI, so it is a copy of
+# the interpreter under a readable name, not /usr/bin/python3.13.
+COPY porthole-cli-session.py /usr/local/lib/porthole-cli-session.py
+RUN install -D -m 755 "$(readlink -f /usr/bin/python3)" "/usr/local/libexec/porthole/Mac Terminal"
 RUN mkdir -p /usr/local/share/porthole/pulse \
     && printf '.include /etc/pulse/daemon.conf\nrescue-streams = no\n' > /usr/local/share/porthole/pulse/daemon.conf
 COPY porthole-notification-replies.py /usr/local/lib/porthole-notification-replies.py

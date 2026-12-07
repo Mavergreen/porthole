@@ -17,6 +17,7 @@ spec() { ( . "$WORK/out/demo.container"; eval "printf '%s' \"\$$1\"" ); }
 @test "the spec carries declared CLIs, sockets, native hosts and URL schemes, values intact" {
   render "CLI='op'
 CLI_op='/usr/bin/op'
+CLI_op_SESSION='terminal'
 SOCKETS='ssh-agent'
 SOCKET_ssh_agent='/c/a.sock ~/.x/a.sock'
 URL_SCHEMES='sgnl x'
@@ -27,6 +28,7 @@ EXTRA_ENV='A=1 B=two'
 APP_FLAGS=\"--x='it''s' \\\$HOME\""
   [ "$(spec CLI)" = op ]
   [ "$(spec CLI_op)" = /usr/bin/op ]
+  [ "$(spec CLI_op_SESSION)" = terminal ]
   [ "$(spec SOCKETS)" = ssh-agent ]
   [ "$(spec SOCKET_ssh_agent)" = '/c/a.sock ~/.x/a.sock' ]
   [ "$(spec URL_SCHEMES)" = 'sgnl x' ]

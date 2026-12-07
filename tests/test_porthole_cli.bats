@@ -86,3 +86,24 @@ teardown() { rm -rf "$W"; }
   [ "$status" -eq 1 ]
   [ "$output" = "Linux Demo can't be reached: the Docker VM isn't answering (check Container Tools)." ]
 }
+
+@test "a CLI kept per terminal session runs under that session's long-lived parent in the container" {
+  : > "$STATE/running"
+  printf "CLI_op_SESSION='terminal'\n" >> "$R/demo.container"
+  run sh -c 'PATH="$1:$PATH"; "$2" demo op read x </dev/null >/dev/null; "$2" demo op inject </dev/null >/dev/null' _ "$BIN" "$CLI"
+  first=$(sed -n 1p "$STATE/exec.log"); second=$(sed -n 2p "$STATE/exec.log")
+  [[ "$first" == *"[demo-gui][python3][/usr/local/lib/porthole-cli-session.py][run][mac-"*"][/usr/bin/op][read][x]" ]] || false
+  key() { printf '%s' "$1" | sed 's/.*\[run\]\[\([^]]*\)\].*/\1/'; }
+  [ "$(key "$first")" = "$(key "$second")" ]
+  [[ "$second" == *"[/usr/bin/op][inject]" ]] || false
+}
+
+@test "another Mac terminal session gets its own parent" {
+  : > "$STATE/running"
+  printf "CLI_op_SESSION='terminal'\n" >> "$R/demo.container"
+  PATH="$BIN:$PATH" "$CLI" demo op read x </dev/null >/dev/null || :
+  perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c 'PATH="$1:$PATH" "$2" demo op read x </dev/null >/dev/null' _ "$BIN" "$CLI" || :
+  a=$(sed -n 1p "$STATE/exec.log" | sed 's/.*\[run\]\[\([^]]*\)\].*/\1/')
+  b=$(sed -n 2p "$STATE/exec.log" | sed 's/.*\[run\]\[\([^]]*\)\].*/\1/')
+  [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]
+}

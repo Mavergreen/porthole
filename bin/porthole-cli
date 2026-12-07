@@ -3,6 +3,9 @@
 # porthole-cli SLUG NAME [ARG...] -- run the CLI an app declares (its spec's CLI, CLI_<name>), in the
 # app's container, the way a native CLI talks to its running app (1Password's `op` shim execs this).
 #
+# A CLI kept per terminal session (CLI_<name>_SESSION=terminal) runs as a child of one long-lived
+# session per Mac terminal session in the container.
+#
 # Nothing is started behind the user's back: an app that isn't running is said so, exit 1. Otherwise
 # one `docker exec -i` (-t too when stdin and stdout are terminals) as the app's user, with its HOME,
 # runtime directory and EXTRA_ENV; every argument one argv element; stdout's bytes, stderr and
@@ -15,12 +18,31 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 [ $# -ge 2 ] || { echo "usage: $me SLUG NAME [ARG...]" >&2; exit 2; }
 slug=$1 name=$2; shift 2
 spec=$(spec_find "$slug") || exit 2
+v=$(printf '%s' "$name" | tr - _)
+case $v in *[!A-Za-z0-9_]*|'') echo "$me: $slug declares no CLI '$name'" >&2; exit 2 ;; esac
 NAME= CONTAINER= APP_USER= APP_HOME= EXTRA_ENV= CLI=
+eval "CLI_$v= CLI_${v}_SESSION="
 . "$spec"
 case " $CLI " in *" $name "*) ;; *) echo "$me: $slug declares no CLI '$name'" >&2; exit 2 ;; esac
-v=$(printf '%s' "$name" | tr - _)
-eval "prog=\${CLI_$v:-}"
+eval "prog=\${CLI_$v:-} session=\${CLI_${v}_SESSION:-}"
 [ -n "$prog" ] || { echo "$me: $slug declares no CLI '$name'" >&2; exit 2; }
+
+# CLI_<name>_SESSION=terminal: Linux 1Password authorizes `op` per session and every `docker exec`
+# is a new one, so each call asked again. Run each call from one Mac terminal session in one
+# long-lived session in the container (porthole-cli-session), as a native CLI is authorized once
+# per terminal window. The key is this Mac session's id and its leader's start time.
+wrap=
+case $session in
+  '') ;;
+  terminal)
+    sid=$(perl -e 'print syscall(310, 0)')   # getsid(0); every macOS has perl, not every one python
+    born=$(ps -o lstart= -p "$sid" 2>/dev/null | cksum | cut -d' ' -f1)
+    case ${TERM_PROGRAM:-} in
+      iTerm.app) label=iTerm2 ;; Apple_Terminal) label=Terminal ;; *) label=Terminal ;;
+    esac
+    wrap="python3 /usr/local/lib/porthole-cli-session.py run mac-$sid-$born $label" ;;
+  *) echo "$me: $slug: CLI_${v}_SESSION is '$session', not 'terminal'" >&2; exit 2 ;;
+esac
 
 spec_docker_env
 spec_up "$NAME" "$CONTAINER" || exit 1
@@ -31,7 +53,9 @@ set -- "$@" -i
 { [ -t 0 ] && [ -t 1 ]; } && set -- "$@" -t
 set -- "$@" -u "$APP_USER" -e "HOME=$APP_HOME" -e XDG_RUNTIME_DIR=/run/user/1000   # where the app's sockets are
 for e in $EXTRA_ENV; do set -- "$@" -e "$e"; done
-set -- "$@" "$CONTAINER" "$prog"
+set -- "$@" "$CONTAINER"
+for w in $wrap; do set -- "$@" "$w"; done
+set -- "$@" "$prog"
 i=0; while [ "$i" -lt "$n" ]; do set -- "$@" "$1"; shift; i=$((i + 1)); done
 
 err=$(mktemp "${TMPDIR:-/tmp}/porthole-cli.XXXXXX") || exit 1
