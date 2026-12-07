@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreVideo/CoreVideo.h>
 
-enum { PortholeCameraWidth = 640, PortholeCameraHeight = 480, PortholeCameraFPS = 15 };
+enum { PortholeCameraWidth = 640, PortholeCameraHeight = 480, PortholeCameraFPS = 30 };
 
 // A tightly packed frame: BGRA, or NV12 (the luma plane, then the interleaved chroma plane) from a
 // biplanar 4:2:0 buffer. nil for any other format or size.

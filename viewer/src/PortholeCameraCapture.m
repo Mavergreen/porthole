@@ -109,7 +109,9 @@ NSDictionary *PortholeCameraOutputSettings(BOOL nv12) {
         if (now < _nextFrame) return;
         NSData *frame = PortholeCopyCameraFrame(CMSampleBufferGetImageBuffer(sample));
         if (!frame) return;
-        _nextFrame = now + 1.0 / PortholeCameraFPS;
+        // Most of a frame period, not all of it: a camera at exactly the bridge's rate delivers
+        // frames a hair early as often as late, and a full period dropped every other one.
+        _nextFrame = now + 0.75 / PortholeCameraFPS;
         @synchronized(self) {
             [_latest release];
             _latest = frame;

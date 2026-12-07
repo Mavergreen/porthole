@@ -13,7 +13,7 @@ from gi.repository import Gst
 
 WIDTH = 640
 HEIGHT = 480
-FPS = 15
+FPS = 30
 FRAME_BYTES = WIDTH * HEIGHT * 4
 NV12_FRAME_BYTES = WIDTH * HEIGHT * 3 // 2
 
@@ -69,7 +69,10 @@ class PipeWireCamera:
             self._source.set_property('caps', Gst.Caps.from_string(frame_caps(pixel_format)))
             self._format = pixel_format
         buffer = Gst.Buffer.new_allocate(None, len(frame), None)
-        buffer.fill(0, frame)
+        # bytes, never a bytearray: PyGObject copies a bytearray element by element (40 ms for an
+        # NV12 frame, longer than a frame lasts at 30 a second), so frames queued and the picture
+        # ran late. bytes go across in one copy (under a millisecond).
+        buffer.fill(0, bytes(frame))
         buffer.duration = Gst.SECOND // FPS
         return self._source.emit('push-buffer', buffer) == Gst.FlowReturn.OK
 

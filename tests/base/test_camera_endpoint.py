@@ -32,7 +32,39 @@ class FrameFormat(unittest.TestCase):
 
     def test_caps_name_the_format_at_the_bridge_size(self):
         self.assertEqual(endpoint.frame_caps('NV12'),
-                         'video/x-raw,format=NV12,width=640,height=480,framerate=15/1')
+                         'video/x-raw,format=NV12,width=640,height=480,framerate=30/1')
+
+
+class PushFrame(unittest.TestCase):
+    def test_a_frame_reaches_gstreamer_as_bytes(self):
+        filled = []
+
+        class Buffer:
+            @staticmethod
+            def new_allocate(_allocator, size, _params):
+                return Buffer()
+
+            def fill(self, offset, data):
+                filled.append(data)
+
+        class Source:
+            def emit(self, *_):
+                return 'ok'
+
+        class Gst:
+            SECOND = 1000000000
+            FlowReturn = types.SimpleNamespace(OK='ok')
+
+        Gst.Buffer = Buffer
+        saved = endpoint.Gst
+        endpoint.Gst = Gst
+        try:
+            camera = object.__new__(endpoint.PipeWireCamera)
+            camera._source, camera._format = Source(), 'NV12'
+            self.assertTrue(camera.push_frame(bytearray(640 * 480 * 3 // 2)))
+        finally:
+            endpoint.Gst = saved
+        self.assertIs(type(filled[0]), bytes)
 
 
 if __name__ == '__main__':
