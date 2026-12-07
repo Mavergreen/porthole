@@ -5,6 +5,9 @@ enum { PortholeCameraWidth = 640, PortholeCameraHeight = 480, PortholeCameraFPS 
 
 // A tightly packed BGRA frame, or nil when the device delivered another format.
 NSData *PortholeCopyCameraFrame(CVPixelBufferRef pixels) NS_RETURNS_RETAINED;
+// The capture output's settings: BGRA, scaled to the bridge's frame size. A session preset alone
+// doesn't size frames: Mavericks hands a C920 at 640x480 preset 2304x1536 frames.
+NSDictionary *PortholeCameraOutputSettings(void);
 
 @interface PortholeCameraCapture : NSObject
 // Opening starts the physical camera. Call only after consent and consumer

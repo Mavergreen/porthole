@@ -22,6 +22,12 @@ NSData *PortholeCopyCameraFrame(CVPixelBufferRef pixels) {
     return frame;
 }
 
+NSDictionary *PortholeCameraOutputSettings(void) {
+    return @{(NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+             (NSString *)kCVPixelBufferWidthKey : @(PortholeCameraWidth),
+             (NSString *)kCVPixelBufferHeightKey : @(PortholeCameraHeight)};
+}
+
 @interface PortholeCameraCapture () <AVCaptureVideoDataOutputSampleBufferDelegate>
 @end
 
@@ -45,7 +51,7 @@ NSData *PortholeCopyCameraFrame(CVPixelBufferRef pixels) {
     if (!input) return NO;
     AVCaptureSession *session = [[AVCaptureSession alloc] init];
     AVCaptureVideoDataOutput *output = [[AVCaptureVideoDataOutput alloc] init];
-    output.videoSettings = @{(NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)};
+    output.videoSettings = PortholeCameraOutputSettings();
     output.alwaysDiscardsLateVideoFrames = YES;
     if (![session canAddInput:input]) {
         [output release];

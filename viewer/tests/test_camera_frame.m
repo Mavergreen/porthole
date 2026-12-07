@@ -28,6 +28,11 @@ int main(void) {
         [packed release];
         CVPixelBufferRelease(pixels);
         free(source);
+        NSDictionary *settings = PortholeCameraOutputSettings();
+        matches = matches
+            && [settings[(NSString *)kCVPixelBufferWidthKey] intValue] == PortholeCameraWidth
+            && [settings[(NSString *)kCVPixelBufferHeightKey] intValue] == PortholeCameraHeight
+            && [settings[(NSString *)kCVPixelBufferPixelFormatTypeKey] unsignedIntValue] == kCVPixelFormatType_32BGRA;
         return matches ? 0 : 1;
     }
 }
