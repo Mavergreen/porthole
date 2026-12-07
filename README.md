@@ -79,6 +79,10 @@ fixture result. Only an app observation changes the app check’s status. See th
 [native UI coverage matrix](docs/native-ui-coverage.md) for bridge behavior
 and limitations by toolkit.
 
+Before calling a preset done, work through the
+[new app checklist](docs/new-app-checklist.md): launch, window chrome, menus,
+dialogs, audio, camera and operational quality, each with how to check it.
+
 
 ### Run disposable guest checks
 
