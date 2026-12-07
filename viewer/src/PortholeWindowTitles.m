@@ -1,4 +1,7 @@
 #import "PortholeWindowTitles.h"
+#include <ctype.h>
+#include <errno.h>
+#include <stdlib.h>
 
 NSString *PortholeTitleFromMetadata(id metadata) {
     if (![metadata isKindOfClass:[NSDictionary class]]) return nil;
@@ -6,6 +9,22 @@ NSString *PortholeTitleFromMetadata(id metadata) {
     if ([t isKindOfClass:[NSData class]])
         t = [[[NSString alloc] initWithData:t encoding:NSUTF8StringEncoding] autorelease];
     return [t isKindOfClass:[NSString class]] ? t : nil;
+}
+
+long PortholeXidFromMetadata(id metadata) {
+    if (![metadata isKindOfClass:[NSDictionary class]]) return 0;
+    id x = metadata[@"xid"];
+    if ([x isKindOfClass:[NSNumber class]]) {
+        long v = [x longValue];
+        return v > 0 && [x doubleValue] == (double)v ? v : 0;
+    }
+    if (![x isKindOfClass:[NSString class]] || [x length] == 0) return 0;
+    const char *s = [x UTF8String];
+    if (!isxdigit((unsigned char)s[0]) && !(s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))) return 0;
+    char *end = NULL;
+    errno = 0;
+    long v = strtol(s, &end, 16);
+    return (errno == 0 && *end == '\0' && v > 0) ? v : 0;
 }
 
 int PortholeOnePasswordLockState(NSArray *titles) {

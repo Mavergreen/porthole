@@ -7,7 +7,7 @@
 #import <AppKit/AppKit.h>   // NSBitmapImageRep for the frame dump
 #import "remote_display.h"
 
-static void on_new_window(void *ctx, long wid, int x, int y, int w, int h, int overrideRedirect, const char *title, long menuPopupParent) {
+static void on_new_window(void *ctx, long wid, int x, int y, int w, int h, int overrideRedirect, const char *title, long menuPopupParent, long xid) {
     (void)ctx;
     NSLog(@"[probe] NEW-WINDOW wid=%ld  %dx%d @ %d,%d%s title=%s", wid, w, h, x, y, overrideRedirect ? " (OR)" : "", title ? title : "");
 }

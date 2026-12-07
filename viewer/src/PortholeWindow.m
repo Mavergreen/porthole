@@ -514,8 +514,9 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
 - (NSWindow *)nativeWindow { return _window; }
 - (instancetype)initWithSession:(rds_session *)session wid:(NSInteger)wid frame:(NSRect)frame
                overrideRedirect:(BOOL)overrideRedirect parentTopLeft:(NSPoint)parentTopLeft
-                          title:(NSString *)title {
+                          title:(NSString *)title xid:(long)xid {
     if ((self = [super init])) {
+        _xid = xid;
         _wid = wid; _session = session; _overrideRedirect = overrideRedirect;
         NSSize sz = frame.size;
         // Position every window at its server (root) position relative to the main

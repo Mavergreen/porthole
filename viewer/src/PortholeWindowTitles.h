@@ -2,6 +2,7 @@
 // "Lock Screen — 1Password"; that title is how the viewer knows the app is locked.
 #import <Foundation/Foundation.h>
 NSString *PortholeTitleFromMetadata(id metadata);
+long PortholeXidFromMetadata(id metadata);   // the window's X id (xpra sends hex text); 0 = unknown
 int PortholeOnePasswordLockState(NSArray *titles);   // 1 locked, 0 unlocked, -1 unknown
 NSString *PortholeTrackedTitle(BOOL overrideRedirect, NSString *title);   // nil: not a window we track
 BOOL PortholeLockItemEnabled(NSArray *titles);                            // Lock grays out while locked

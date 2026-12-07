@@ -456,9 +456,10 @@ static NSData *bgraDrawData(NSData *pixels, NSString *format, int w, int h, int 
                 [parent isKindOfClass:[NSNumber class]] && parent.longValue > 0 &&
                 parent.doubleValue == (double)parent.longValue) menuParent = parent.longValue;
         }
-        NSLog(@"[WIN] %@ wid=%ld frame=(%d,%d %dx%d) title=%@", type, wid, x, y, w, h, title);
+        long xid = PortholeXidFromMetadata(metadata);
+        NSLog(@"[WIN] %@ wid=%ld frame=(%d,%d %dx%d) title=%@ xid=%#lx", type, wid, x, y, w, h, title, xid);
         if (_cb.new_window) _cb.new_window(_cb.ctx, wid, x, y, w, h, isOR ? 1 : 0,
-                                           title ? [title UTF8String] : NULL, menuParent);
+                                           title ? [title UTF8String] : NULL, menuParent, xid);
         // Tell the server the window is mapped so it starts sending draws.
         [self sendPacket:@[@"map-window", @(wid), @(x), @(y), @(w), @(h), @{}]];
     }

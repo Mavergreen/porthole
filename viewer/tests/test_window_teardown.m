@@ -11,7 +11,8 @@ int main(void) {
         PortholeWindow *w = [[PortholeWindow alloc] initWithSession:NULL wid:7
                                                               frame:NSMakeRect(100, 100, 200, 100)
                                                    overrideRedirect:NO parentTopLeft:NSZeroPoint
-                                                              title:@"prompt"];
+                                                              title:@"prompt" xid:0x1e00007];
+        assert(w.xid == 0x1e00007);
         assert(w.nativeWindow != nil);    // native sheets attach to the managed window
         assert(w.nativeWindow.delegate == w);
         [w showFront];

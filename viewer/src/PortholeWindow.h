@@ -5,12 +5,14 @@ BOOL PortholeIsGuestWindow(NSWindow *window);
 
 @interface PortholeWindow : NSObject
 @property(readonly,nonatomic) NSWindow *nativeWindow;
+// The window's X window id, which names its accessibility object on the Linux side (0 = unknown).
+@property(readonly,nonatomic) long xid;
 // frame.origin = the window's server-side (root) position; frame.size = its size.
 // override-redirect windows (menus/popovers) are shown borderless, never take key
 // focus, and are positioned at their server position relative to `parentTopLeft`.
 - (instancetype)initWithSession:(rds_session *)session wid:(NSInteger)wid frame:(NSRect)frame
                overrideRedirect:(BOOL)overrideRedirect parentTopLeft:(NSPoint)parentTopLeft
-                          title:(NSString *)title;
+                          title:(NSString *)title xid:(long)xid;
 - (void)drawRGB:(NSData *)rgb rect:(NSRect)rect coding:(NSString *)coding rowstride:(NSInteger)stride;
 // Set the remote app's pointer shape over this window (nil = platform default).
 - (void)setAppCursor:(NSCursor *)cursor;

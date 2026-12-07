@@ -59,7 +59,7 @@ static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication
 @interface PortholeAppDelegate : NSObject <NSApplicationDelegate, NSMenuDelegate, PortholeMenuStaticInvoker,
                                            PortholeLaunchSessionDelegate, PortholeLaunchFeedbackSink, PortholeNotificationsDelegate, PortholeBadgeMonitorDelegate, PortholeReplyRecoveryDelegate, PortholeNotificationNavigationDelegate, PortholeFileDialogsDelegate>
 - (void)activateForAppWindow;
-- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent;
+- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent xid:(long)xid;
 - (void)windowWid:(long)wid retitled:(NSString *)title;
 - (void)windowWid:(long)wid resizedTo:(NSSize)size;
 - (void)raiseWindowWid:(long)wid;
@@ -146,10 +146,10 @@ static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication
 }
 
 // ---- session event callbacks (backend -> shell), bridged from C ----
-static void cb_new_window(void *ctx, long wid, int x, int y, int w, int h, int overrideRedirect, const char *title, long menuPopupParent) {
+static void cb_new_window(void *ctx, long wid, int x, int y, int w, int h, int overrideRedirect, const char *title, long menuPopupParent, long xid) {
     NSString *t = title ? [NSString stringWithUTF8String:title] : nil;
     [(PortholeAppDelegate *)ctx newWindowWid:wid frame:NSMakeRect(x, y, w, h)
-                     overrideRedirect:overrideRedirect ? YES : NO title:t menuPopupParent:menuPopupParent];
+                     overrideRedirect:overrideRedirect ? YES : NO title:t menuPopupParent:menuPopupParent xid:xid];
 }
 static void cb_draw(void *ctx, long wid, int x, int y, int w, int h,
                     const char *encoding, const void *pixels, size_t len, int rowstride) {
@@ -548,7 +548,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)titlesChanged {
     [_staticMenu setAppLocked:!PortholeLockItemEnabled([_titles allValues])];
 }
-- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent {
+- (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent xid:(long)xid {
     NSWindow *owner = parent ? [_windows[@(parent)] nativeWindow] : nil;
     NSWindow *soleWindow = _windows.count == 1 ? [_windows[@(_mainWid)] nativeWindow] : nil;
     if ([_menuController hidesBackingPopupForWindow:owner fallbackOwner:soleWindow] ||
@@ -569,7 +569,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     if (_mainWid)
         parentTopLeft = [_windows[@(_mainWid)] contentTopLeftScreen];
     PortholeWindow *w = [[PortholeWindow alloc] initWithSession:_session wid:wid frame:frame
-                        overrideRedirect:overrideRedirect parentTopLeft:parentTopLeft title:title];
+                        overrideRedirect:overrideRedirect parentTopLeft:parentTopLeft title:title xid:xid];
     _windows[@(wid)] = w;
     if (!overrideRedirect && !_mainWid) _mainWid = wid;   // first normal window
     w.closeTellsApp = PortholeCloseTellsApp(wid == _mainWid, overrideRedirect);

@@ -304,6 +304,11 @@ add_executable(test_window_titles tests/test_window_titles.m src/PortholeWindowT
 target_include_directories(test_window_titles PRIVATE src)
 target_link_libraries(test_window_titles PRIVATE ${FOUNDATION_LIBRARY})
 add_test(NAME window_titles COMMAND test_window_titles)
+
+add_executable(test_window_xid tests/test_window_xid.m src/PortholeWindowTitles.m)
+target_include_directories(test_window_xid PRIVATE src)
+target_link_libraries(test_window_xid PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME window_xid COMMAND test_window_xid)
 add_executable(test_menubar_art tests/test_menubar_art.m src/PortholeMenubarArt.m)
 target_include_directories(test_menubar_art PRIVATE src)
 target_link_libraries(test_menubar_art PRIVATE ${COCOA_LIBRARY})
