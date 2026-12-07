@@ -375,3 +375,16 @@ add_executable(test_draw_wire tests/test_draw_wire.m ${RDS_XPRA_SOURCES})
 target_include_directories(test_draw_wire PRIVATE src)
 target_link_libraries(test_draw_wire PRIVATE ${COCOA_LIBRARY})
 add_test(NAME draw_wire COMMAND test_draw_wire)
+
+# --- keep the test suite off the user's screen ---
+# Every viewer test but the host-screen ones loads this: the windows a test opens stay real but transparent and
+# click-through, and no test activates itself over the user's work.
+add_library(porthole-test-offscreen SHARED tests/support/offscreen.m)
+target_link_libraries(porthole-test-offscreen PRIVATE ${COCOA_LIBRARY})
+get_property(_porthole_viewer_tests DIRECTORY PROPERTY TESTS)
+# The host-screen tests watch this process's own activation, and open no windows.
+list(FILTER _porthole_viewer_tests EXCLUDE REGEX "^host_screen_")
+foreach(_test IN LISTS _porthole_viewer_tests)
+  set_property(TEST ${_test} APPEND PROPERTY ENVIRONMENT
+    "DYLD_INSERT_LIBRARIES=$<TARGET_FILE:porthole-test-offscreen>")
+endforeach()
