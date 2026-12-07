@@ -142,6 +142,31 @@ int main(void) {
         [oldOption.target performSelector:oldOption.action withObject:oldOption];
         assert(fp2.invocationCount == oldInvocations);
 
+        // A prefilled menu, opened, gets its fresh state in place: AppKit keeps tracking the
+        // same items, so the row under the pointer and an open submenu stay put.
+        PortholeMenuNode *layout = mk(114, @"submenu", @"Layout"); layout.lazy = YES;
+        PortholeMenuNode *zoom = mk(115, @"item", @"Zoom In");
+        [c producer:fp2 didPopulate:110 children:@[layout, zoom]];
+        NSMenuItem *layoutItem = [c itemForNodeId:114], *zoomItem = [c itemForNodeId:115];
+        assert(layoutItem.submenu.numberOfItems == 1);   // still lazy: the tracking placeholder
+        PortholeMenuNode *layout2 = mk(114, @"submenu", @"Layout");
+        layout2.children = [NSMutableArray arrayWithObject:mk(116, @"item", @"Classic View")];
+        PortholeMenuNode *zoom2 = mk(115, @"item", @"Zoom In"); zoom2.enabled = NO;
+        zoom2.accelKey = @"+"; zoom2.accelMods = NSCommandKeyMask;
+        [c producer:fp2 didPopulate:110 children:@[layout2, zoom2]];
+        assert([c itemForNodeId:114] == layoutItem && [c itemForNodeId:115] == zoomItem);
+        assert(!zoomItem.isEnabled && [zoomItem.keyEquivalent isEqualToString:@"+"]);
+        assert(layoutItem.submenu.numberOfItems == 1 &&
+               [[layoutItem.submenu itemAtIndex:0].title isEqualToString:@"Classic View"]);
+        NSMenuItem *classic = [c itemForNodeId:116];
+        // A later lazy report of a built submenu keeps what it has.
+        PortholeMenuNode *layout3 = mk(114, @"submenu", @"Layout"); layout3.lazy = YES;
+        [c producer:fp2 didPopulate:110 children:@[layout3, zoom2]];
+        assert([c itemForNodeId:116] == classic && layoutItem.submenu.numberOfItems == 1);
+        // A changed structure is rebuilt.
+        [c producer:fp2 didPopulate:110 children:@[zoom2]];
+        assert(![c itemForNodeId:114] && [c itemForNodeId:115] != zoomItem);
+
         // Refresh tracking is independent of lazy loading and remote popups.
         NSMenu *applicationMenu = [[[NSMenu alloc] initWithTitle:@"App"] autorelease];
         [[main itemAtIndex:0] setSubmenu:applicationMenu];

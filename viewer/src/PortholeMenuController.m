@@ -72,16 +72,21 @@
     return m;
 }
 
+- (void)applyShortcutOf:(PortholeMenuNode *)n toItem:(NSMenuItem *)it {
+    NSUInteger mods = PortholeLiveMenuModifiers(n.accelKey, n.accelMods, PortholeShortcutBindings());
+    NSString *key = mods || !(n.accelMods & NSControlKeyMask) ? n.accelKey : nil;
+    [it setKeyEquivalent:(key ?: @"")];
+    [it setKeyEquivalentModifierMask:(key.length ? mods : 0)];
+}
+
 - (NSMenuItem *)buildItem:(PortholeMenuNode *)n intoMenu:(NSMenu *)menu {
     if ([n.role isEqualToString:@"separator"]) {
         [menu addItem:[NSMenuItem separatorItem]];
         return nil;
     }
-    NSUInteger mods = PortholeLiveMenuModifiers(n.accelKey, n.accelMods, PortholeShortcutBindings());
-    NSString *key = mods || !(n.accelMods & NSControlKeyMask) ? n.accelKey : nil;
     NSMenuItem *it = [menu addItemWithTitle:(n.label ?: @"")
-        action:@selector(menuInvoke:) keyEquivalent:(key ?: @"")];
-    if (key.length) [it setKeyEquivalentModifierMask:mods];
+        action:@selector(menuInvoke:) keyEquivalent:@""];
+    [self applyShortcutOf:n toItem:it];
     [it setTarget:self];
     if ([n.slot isEqual:@"fullscreen"]) {
         [it setAction:@selector(toggleFullScreen:)];
@@ -381,19 +386,65 @@
     }
 }
 
+// Whether `menu` holds exactly the items `nodes` describe, in order, by id.
+- (BOOL)menu:(NSMenu *)menu matchesNodes:(NSArray *)nodes {
+    if ((NSUInteger)menu.numberOfItems != nodes.count) return NO;
+    for (NSUInteger i = 0; i < nodes.count; i++) {
+        PortholeMenuNode *n = nodes[i];
+        NSMenuItem *it = [menu itemAtIndex:(NSInteger)i];
+        if ([n.role isEqualToString:@"separator"] ? !it.isSeparatorItem
+                : ([_itemById objectForKey:@(n.nodeId)] != it ||
+                   [n.role isEqualToString:@"submenu"] != (it.submenu != nil)))
+            return NO;
+    }
+    return YES;
+}
+
+- (void)fillMenu:(NSMenu *)menu forNode:(PortholeMenuNode *)node children:(NSArray *)children {
+    if ([self menu:menu matchesNodes:children]) {
+        // A menu built ahead of opening gets its fresh state in place: AppKit keeps tracking
+        // the same items, so the row under the pointer and an open submenu stay put.
+        for (NSUInteger i = 0; i < children.count; i++) {
+            PortholeMenuNode *n = children[i];
+            if ([n.role isEqualToString:@"separator"]) continue;
+            NSMenuItem *it = [menu itemAtIndex:(NSInteger)i];
+            PortholeMenuNode *old = [_nodeById objectForKey:@(n.nodeId)];
+            if ([n.role isEqualToString:@"submenu"] && n.lazy && !n.children.count &&
+                    !old.lazy && old.children.count) {
+                // Reported before the app built it again; keep what we have.
+                n.children = old.children;
+                n.lazy = NO;
+            }
+            n.backingPopup = old.backingPopup;
+            n.slot = old.slot;
+            [_nodeById setObject:n forKey:@(n.nodeId)];
+            if (![it.title isEqualToString:(n.label ?: @"")]) [it setTitle:(n.label ?: @"")];
+            if (![n.slot isEqual:@"fullscreen"]) [self applyShortcutOf:n toItem:it];
+            [it setEnabled:n.enabled];
+            [it setHidden:!n.visible];
+            if (n.hasChecked) [it setState:(n.checked ? NSOnState : NSOffState)];
+            if (it.submenu && (n.children.count || !n.lazy)) {
+                [self fillMenu:it.submenu forNode:n children:n.children];
+                [self addTrackingPlaceholder:it.submenu];
+            }
+        }
+    } else {
+        [self forgetItemsInMenu:menu];
+        [menu removeAllItems];
+        for (PortholeMenuNode *child in children) [self buildItem:child intoMenu:menu];
+    }
+    node.children = [[children mutableCopy] autorelease];
+    node.lazy = NO;   // populated; legacy producers wait for another snapshot
+    if (node.refreshOnOpen && !menu.numberOfItems)
+        [self addPlaceholderToMenu:menu title:NSLocalizedString(@"No Items", nil)];
+}
+
 - (void)producer:(id<PortholeMenuProducer>)p didPopulate:(NSInteger)nodeId children:(NSArray *)children {
     if (p != _active) return;
     NSMenuItem *holder = [_itemById objectForKey:@(nodeId)];
     NSMenu *sub = [holder submenu];
     if (!sub) return;
-    [self forgetItemsInMenu:sub];
-    [sub removeAllItems];
-    PortholeMenuNode *node = [_nodeById objectForKey:@(nodeId)];
-    node.children = [[children mutableCopy] autorelease];
-    node.lazy = NO;   // populated; legacy producers wait for another snapshot
-    for (PortholeMenuNode *child in node.children) [self buildItem:child intoMenu:sub];
-    if (node.refreshOnOpen && !sub.numberOfItems)
-        [self addPlaceholderToMenu:sub title:NSLocalizedString(@"No Items", nil)];
+    [self fillMenu:sub forNode:[_nodeById objectForKey:@(nodeId)] children:children];
     [self updateWindowCloseShortcut];
 }
 - (void)producerDidEnd:(id<PortholeMenuProducer>)p {
