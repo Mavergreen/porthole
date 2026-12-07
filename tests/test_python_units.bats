@@ -28,3 +28,9 @@ PY
   echo "$output"
   [ "$status" -eq 0 ]
 }
+
+@test "the guest camera takes a Mac frame in the format its size says" {
+  cd "$ROOT" && run python3 -m unittest tests/base/test_camera_endpoint.py
+  echo "$output"
+  [ "$status" -eq 0 ]
+}

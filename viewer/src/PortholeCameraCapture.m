@@ -1,29 +1,46 @@
 #import "PortholeCameraCapture.h"
 #import <AVFoundation/AVFoundation.h>
 
+static NSData *CopyRows(NSMutableData *frame, size_t offset, const uint8_t *source, size_t stride,
+                        size_t rowBytes, size_t rows) {
+    uint8_t *destination = (uint8_t *)frame.mutableBytes + offset;
+    for (size_t row = 0; row < rows; row++)
+        memcpy(destination + row * rowBytes, source + row * stride, rowBytes);
+    return frame;
+}
+
 NSData *PortholeCopyCameraFrame(CVPixelBufferRef pixels) {
-    size_t rowBytes = PortholeCameraWidth * 4;
-    if (!pixels || CVPixelBufferIsPlanar(pixels) ||
-        CVPixelBufferGetPixelFormatType(pixels) != kCVPixelFormatType_32BGRA ||
-        CVPixelBufferGetWidth(pixels) != PortholeCameraWidth ||
-        CVPixelBufferGetHeight(pixels) != PortholeCameraHeight ||
-        CVPixelBufferGetBytesPerRow(pixels) < rowBytes ||
-        CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return nil;
-    const uint8_t *source = CVPixelBufferGetBaseAddress(pixels);
+    const size_t width = PortholeCameraWidth, height = PortholeCameraHeight;
+    if (!pixels || CVPixelBufferGetWidth(pixels) != width || CVPixelBufferGetHeight(pixels) != height)
+        return nil;
+    OSType format = CVPixelBufferGetPixelFormatType(pixels);
+    BOOL bgra = format == kCVPixelFormatType_32BGRA && !CVPixelBufferIsPlanar(pixels);
+    BOOL nv12 = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
+                CVPixelBufferIsPlanar(pixels) && CVPixelBufferGetPlaneCount(pixels) == 2;
+    if (bgra && CVPixelBufferGetBytesPerRow(pixels) < width * 4) return nil;
+    if (nv12 && (CVPixelBufferGetBytesPerRowOfPlane(pixels, 0) < width ||
+                 CVPixelBufferGetBytesPerRowOfPlane(pixels, 1) < width ||
+                 CVPixelBufferGetHeightOfPlane(pixels, 1) != height / 2)) return nil;
+    if (!(bgra || nv12) || CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
+        return nil;
     NSMutableData *frame = nil;
-    if (source) {
-        frame = [[NSMutableData alloc] initWithLength:rowBytes * PortholeCameraHeight];
-        uint8_t *destination = frame.mutableBytes;
-        size_t stride = CVPixelBufferGetBytesPerRow(pixels);
-        for (size_t row = 0; row < PortholeCameraHeight; row++)
-            memcpy(destination + row * rowBytes, source + row * stride, rowBytes);
+    if (bgra && CVPixelBufferGetBaseAddress(pixels)) {
+        frame = [[NSMutableData alloc] initWithLength:width * 4 * height];
+        CopyRows(frame, 0, CVPixelBufferGetBaseAddress(pixels), CVPixelBufferGetBytesPerRow(pixels), width * 4, height);
+    } else if (nv12 && CVPixelBufferGetBaseAddressOfPlane(pixels, 0) && CVPixelBufferGetBaseAddressOfPlane(pixels, 1)) {
+        frame = [[NSMutableData alloc] initWithLength:width * height * 3 / 2];
+        CopyRows(frame, 0, CVPixelBufferGetBaseAddressOfPlane(pixels, 0),
+                 CVPixelBufferGetBytesPerRowOfPlane(pixels, 0), width, height);
+        CopyRows(frame, width * height, CVPixelBufferGetBaseAddressOfPlane(pixels, 1),
+                 CVPixelBufferGetBytesPerRowOfPlane(pixels, 1), width, height / 2);
     }
     CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly);
     return frame;
 }
 
-NSDictionary *PortholeCameraOutputSettings(void) {
-    return @{(NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+NSDictionary *PortholeCameraOutputSettings(BOOL nv12) {
+    OSType format = nv12 ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
+    return @{(NSString *)kCVPixelBufferPixelFormatTypeKey : @(format),
              (NSString *)kCVPixelBufferWidthKey : @(PortholeCameraWidth),
              (NSString *)kCVPixelBufferHeightKey : @(PortholeCameraHeight)};
 }
@@ -40,7 +57,7 @@ NSDictionary *PortholeCameraOutputSettings(void) {
     NSTimeInterval _lastFrame;
 }
 
-- (BOOL)openCameraUID:(NSString *)uid error:(NSError **)error {
+- (BOOL)openCameraUID:(NSString *)uid nv12:(BOOL)nv12 error:(NSError **)error {
     [self close];
     AVCaptureDevice *device = uid.length ? [AVCaptureDevice deviceWithUniqueID:uid] : nil;
     if (![device hasMediaType:AVMediaTypeVideo]) {
@@ -51,7 +68,7 @@ NSDictionary *PortholeCameraOutputSettings(void) {
     if (!input) return NO;
     AVCaptureSession *session = [[AVCaptureSession alloc] init];
     AVCaptureVideoDataOutput *output = [[AVCaptureVideoDataOutput alloc] init];
-    output.videoSettings = PortholeCameraOutputSettings();
+    output.videoSettings = PortholeCameraOutputSettings(nv12);
     output.alwaysDiscardsLateVideoFrames = YES;
     if (![session canAddInput:input]) {
         [output release];

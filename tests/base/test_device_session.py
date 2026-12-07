@@ -183,6 +183,22 @@ class SessionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 DeviceWire(b).receive()
 
+    def test_camera_frames_arrive_as_bgra_or_nv12_and_nothing_else(self):
+        for length, accepted in ((640 * 480 * 4, True), (640 * 480 * 3 // 2, True),
+                                 (640 * 480 * 2, False)):
+            with socket_pair() as (a, b):
+                frame = struct.pack('!BII', 3, 4 + length, 7)
+                if accepted:
+                    with concurrent.futures.ThreadPoolExecutor(1) as writer:
+                        sent = writer.submit(a.sendall, frame + bytes(length))
+                        stream, data = DeviceWire(b, video=True).receive()
+                        sent.result(timeout=5)
+                    self.assertEqual((stream, len(data)), (7, length))
+                else:
+                    a.sendall(frame)
+                    with self.assertRaises(ValueError):
+                        DeviceWire(b, video=True).receive()
+
 
 if __name__ == '__main__':
     unittest.main()

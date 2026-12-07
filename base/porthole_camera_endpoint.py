@@ -1,5 +1,5 @@
 # platform: host-agnostic -- runs in the Linux guest or its build
-"""A named userspace PipeWire camera fed with bounded 640x480 BGRA frames."""
+"""A named userspace PipeWire camera fed with bounded 640x480 frames, BGRA or NV12."""
 
 import json
 import re
@@ -15,6 +15,20 @@ WIDTH = 640
 HEIGHT = 480
 FPS = 15
 FRAME_BYTES = WIDTH * HEIGHT * 4
+NV12_FRAME_BYTES = WIDTH * HEIGHT * 3 // 2
+
+
+def frame_format(length):
+    """The format a Mac frame of this many bytes is in. The viewer sends NV12 when asked (it is 2.6
+    times smaller, and BGRA saturated the container link); an older viewer always sends BGRA."""
+    formats = {FRAME_BYTES: 'BGRA', NV12_FRAME_BYTES: 'NV12'}
+    if length not in formats:
+        raise ValueError('invalid camera frame size')
+    return formats[length]
+
+
+def frame_caps(pixel_format):
+    return f'video/x-raw,format={pixel_format},width={WIDTH},height={HEIGHT},framerate={FPS}/1'
 
 
 class PipeWireCamera:
@@ -29,10 +43,11 @@ class PipeWireCamera:
         self._pipeline = Gst.parse_launch(
             'appsrc name=frames is-live=true format=time do-timestamp=true '
             'max-buffers=2 max-bytes=0 block=false leaky-type=downstream '
-            f'caps=video/x-raw,format=BGRA,width={WIDTH},height={HEIGHT},framerate={FPS}/1 '
+            f'caps={frame_caps("BGRA")} '
             '! videoconvert ! video/x-raw,format=I420 ! pipewiresink name=camera mode=provide async=false'
         )
         self._source = self._pipeline.get_by_name('frames')
+        self._format = 'BGRA'
         properties = Gst.Structure.new_empty('properties')
         for key, value in {'media.class': 'Video/Source', 'media.role': 'Camera',
                            'node.name': self.name, 'node.description': label}.items():
@@ -48,9 +63,12 @@ class PipeWireCamera:
             raise RuntimeError('could not prime PipeWire camera')
 
     def push_frame(self, frame):
-        if len(frame) != FRAME_BYTES:
-            raise ValueError('invalid camera frame size')
-        buffer = Gst.Buffer.new_allocate(None, FRAME_BYTES, None)
+        pixel_format = frame_format(len(frame))
+        if pixel_format != self._format:
+            # Only the source side renegotiates; videoconvert keeps the consumer's format.
+            self._source.set_property('caps', Gst.Caps.from_string(frame_caps(pixel_format)))
+            self._format = pixel_format
+        buffer = Gst.Buffer.new_allocate(None, len(frame), None)
         buffer.fill(0, frame)
         buffer.duration = Gst.SECOND // FPS
         return self._source.emit('push-buffer', buffer) == Gst.FlowReturn.OK

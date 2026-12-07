@@ -118,8 +118,10 @@ class CameraSession:
             stream = self._next_stream
             self._next_stream += 1
             self._streams[stream] = CameraStream(endpoint)
-            self._wire.send_control({'type': 'open', 'stream': stream,
-                                     'kind': 'camera', 'endpoint_id': endpoint})
+            # NV12 keeps 15 frames a second within what the container link carries; a viewer that
+            # predates it ignores the request and sends BGRA, which the node also takes.
+            self._wire.send_control({'type': 'open', 'stream': stream, 'kind': 'camera',
+                                     'endpoint_id': endpoint, 'format': 'nv12'})
 
     def run(self):
         peer = self._wire.socket

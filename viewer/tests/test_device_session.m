@@ -80,11 +80,14 @@ PortholeDevice *PortholeDeviceWithUID(NSArray *devices, NSString *kind, NSString
 - (void)dealloc { [self close]; [super dealloc]; }
 @end
 
+static BOOL lastCameraNV12;
+
 @implementation PortholeCameraCapture {
     BOOL _open;
 }
-- (BOOL)openCameraUID:(NSString *)uid error:(NSError **)error {
+- (BOOL)openCameraUID:(NSString *)uid nv12:(BOOL)nv12 error:(NSError **)error {
     CHECK([uid isEqual:@"cam1"]);
+    lastCameraNV12 = nv12;
     _open = YES;
     atomic_fetch_add(&captureCount, 1);
     return YES;
@@ -141,6 +144,13 @@ static void Session(BOOL camera, BOOL allowCapture) {
         Send(remote, @{@"type":@"open", @"stream":@1, @"kind":@"camera", @"endpoint_id":@"cam1"});
         CHECK([Receive(remote)[@"type"] isEqual:allowCapture ? @"opened" : @"close"]);
         CHECK(atomic_load(&captureCount) == (allowCapture ? 1 : 0));
+        if (allowCapture) {
+            CHECK(!lastCameraNV12);   // an older guest names no format and reads BGRA
+            Send(remote, @{@"type":@"close", @"stream":@1});
+            Send(remote, @{@"type":@"open", @"stream":@2, @"kind":@"camera", @"endpoint_id":@"cam1",
+                           @"format":@"nv12"});
+            CHECK([Receive(remote)[@"type"] isEqual:@"opened"] && lastCameraNV12);
+        }
     } else {
         Send(remote, @{@"type":@"open", @"stream":@1, @"kind":@"input", @"endpoint_id":@"speaker1"});
         CHECK([Receive(remote)[@"type"] isEqual:@"close"]);

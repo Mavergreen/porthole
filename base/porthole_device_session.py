@@ -23,7 +23,8 @@ HEADER = struct.Struct('!BI')
 STREAM_ID = struct.Struct('!I')
 MAX_CONTROL = 32 * 1024
 MAX_PCM = 3840
-VIDEO_FRAME_BYTES = 640 * 480 * 4
+# A 640x480 camera frame: BGRA, or NV12 when the session asks for it.
+VIDEO_FRAME_SIZES = frozenset({640 * 480 * 4, 640 * 480 * 3 // 2})
 MAX_STREAMS = 8
 
 
@@ -48,7 +49,7 @@ class DeviceWire:
             if isinstance(message, dict):
                 return message
         elif ((kind == 2 and not self.video and STREAM_ID.size < size <= STREAM_ID.size + MAX_PCM)
-              or (kind == 3 and self.video and size == STREAM_ID.size + VIDEO_FRAME_BYTES)):
+              or (kind == 3 and self.video and size - STREAM_ID.size in VIDEO_FRAME_SIZES)):
             data = self._read(size)
             return STREAM_ID.unpack_from(data)[0], data[STREAM_ID.size:]
         raise ValueError('invalid device frame')

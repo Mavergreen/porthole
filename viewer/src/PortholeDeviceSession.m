@@ -113,7 +113,7 @@ static BOOL HandleControl(int fd, NSDictionary *message, NSDictionary *catalog, 
         NSString *uid = device.uid ?: [PortholeDeviceInventory defaultAudioDeviceUIDForKind:device.kind];
         if (camera) {
             PortholeCameraCapture *capture = [[PortholeCameraCapture alloc] init];
-            opened = [capture openCameraUID:device.uid error:NULL];
+            opened = [capture openCameraUID:device.uid nv12:[message[@"format"] isEqual:@"nv12"] error:NULL];
             media = capture;
         } else {
             PortholePCMStream *audio = [[PortholePCMStream alloc]
