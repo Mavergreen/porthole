@@ -641,7 +641,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         PortholeTrayArtFlipForBar(px.mutableBytes, w, h, (size_t)stride, bpp, dark);
     NSImage *icon = [self imageFromCoding:enc pixels:px w:w h:h stride:stride];
     if (!icon) return;
-    [icon setSize:PortholeTrayArtSize(NSMakeSize(w, h), 1 /* the container renders at 1x: it is not yet told the Mac's backing scale */, 22)];
+    [icon setSize:PortholeTrayArtSize(NSMakeSize(w, h), 1 /* the container renders at 1x: it is not yet told the Mac's backing scale */, PortholeTrayArtMaxHeight)];
     [icon setTemplate:mono];
     [tray setImage:icon];
 }

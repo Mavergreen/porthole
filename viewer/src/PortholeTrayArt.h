@@ -4,6 +4,9 @@
 #import <Foundation/Foundation.h>
 
 BOOL PortholeTrayArtIsMonochrome(const uint8_t *px, int w, int h, size_t stride, int bpp);
+// The tallest a menu extra's art may stand, in points. The bar is 22 points tall; Mac menu extras
+// keep their art within 18 so it clears the bar's top and bottom edges.
+#define PortholeTrayArtMaxHeight 18.0
 NSSize PortholeTrayArtSize(NSSize pixels, CGFloat scale, CGFloat maxHeight);
 // YES when the art's visible pixels are, on average, as light as a light bar (darkBar NO) or as dark
 // as a dark one: it would blend in. Monochrome art never needs this; it is shown as a template.

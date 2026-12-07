@@ -49,6 +49,8 @@ int main(void) {
     CHECK(b.width == 22 && b.height == 22, "48px at 1x scales down to 22pt");
     NSSize c = PortholeTrayArtSize(NSMakeSize(44, 22), 1, 22);
     CHECK(c.width == 44 && c.height == 22, "22pt-tall art is left alone");
+    NSSize z = PortholeTrayArtSize(NSMakeSize(22, 22), 1, PortholeTrayArtMaxHeight);
+    CHECK(z.width == 18 && z.height == 18, "a Linux panel's 22px art fits a Mac menu extra's 18pt");
 
     // spec: the art has to stand out against the bar it's on, judged each time the bar's appearance changes.
     // 1Password-like: a near-white disc (drawn for a dark Linux panel) with a small blue keyhole.
