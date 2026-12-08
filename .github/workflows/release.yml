@@ -250,7 +250,7 @@ jobs:
             set -eu
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
-            # clang22's pkg requires the 10.9 SDK that Longboat installs (its --requires sdk109).
+            # clang22's pkg requires the 10.9 SDK that Longboat installs (its --requires sdk10-9).
             for p in deps/longboat-*.pkg; do sudo installer -pkg "$p" -target /; done
             sudo /usr/local/mavergreen/longboat/bin/longboat sdk install 10.9
             for p in deps/mavericks-clang-22-native-*.pkg deps/make-*.pkg deps/cmake-*.pkg deps/mavericks-shipyard-*.pkg; do
