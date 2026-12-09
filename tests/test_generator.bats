@@ -343,3 +343,132 @@ version_conf() {  # $1 = dir, $2 = APP_VERSION line or empty
   rm -rf "$d"
   [ "$ups" -ge 2 ] || { echo "ups=$ups"; return 1; }
 }
+
+a11y_gen() {  # a11y_gen EXTRA_CONF_LINES... ; sets $d, leaves the child/launcher under $d/demo
+  d="$(mktemp -d "${TMPDIR:-/tmp}/a11y.XXXXXX")"
+  printf 'APP=Demo\nAPT_PKGS=demo-pkg\nUPDATE=float\nLIFECYCLE=ondemand\nDATADIR=/home/demo/.config/Demo\nUSER=demo\nAPP_FLAGS=--no-sandbox\n' > "$d/demo.conf"
+  for l in "$@"; do printf '%s\n' "$l" >> "$d/demo.conf"; done
+  ./bin/generate-viewer "$d/demo.conf" --out "$d" >/dev/null
+}
+
+@test "an accessible preset starts the a11y bus once, the service and its bridge" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=yes
+  c="$d/demo/demo-child.sh"
+  [ "$(grep -c 'at-spi-bus-launcher' "$c")" -eq 1 ]
+  grep -q 'IsEnabled' "$c"
+  grep -q 'export GTK_MODULES=atk-bridge' "$c"
+  grep -q 'QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1' "$c"
+  grep -q 'QT_ACCESSIBILITY=1' "$c"
+  grep -q 'exec .*--no-sandbox --force-renderer-accessibility' "$c"
+  grep -q 'porthole_a11y.py /run/user/1000/porthole-a11y.sock' "$c"
+  # toolkit environment and bus come before the app starts
+  [ "$(grep -n 'QT_ACCESSIBILITY=1' "$c" | cut -d: -f1)" -lt "$(grep -n '^exec ' "$c" | cut -d: -f1)" ]
+  grep -rq 'demo-a11y.sock' "$d"
+  grep -rq 'test -f /usr/local/lib/porthole_a11y.py' "$d"
+  rm -rf "$d"
+}
+
+@test "ACCESSIBILITY=no leaves them out" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=no
+  ! grep -rq 'porthole_a11y\|a11y.sock\|QT_ACCESSIBILITY\|force-renderer-accessibility\|at-spi-bus-launcher' "$d"
+  rm -rf "$d"
+}
+
+@test "accessibility preset gets the structure volume" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=yes
+  grep -q "^EXTRA_VOLUMES='demo-a11y:/var/lib/porthole-a11y'" "$d/demo.container"
+  grep -q -- '--structure /var/lib/porthole-a11y/structure.json' "$d/demo/demo-child.sh"
+  rm -rf "$d"
+}
+
+@test "an install's priming run starts the service in prime mode, and ends the app after it" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=yes
+  c="$d/demo/demo-child.sh"
+  # The service's start, then the app (a sleep, exec'd as child.sh does), with python3 standing in
+  # for the service: it prints its arguments and exits, as a priming run does once it has saved.
+  sed -n '/^if \[ -f \/usr\/local\/lib\/porthole_a11y.py \]/,/^fi$/p' "$c" | sed 's|\[ -f /usr/local/lib/porthole_a11y.py \]|true|' > "$d/start.sh"
+  mkdir -p "$d/bin"; printf '#!/bin/sh\necho "$*"\n' > "$d/bin/python3"; chmod +x "$d/bin/python3"
+  # Not priming: the app runs its course though the service has gone.
+  rc=0; PATH="$d/bin:$PATH" XDG_RUNTIME_DIR="$d" sh -c '. "$1/start.sh"; exec sleep 2' _ "$d" || rc=$?
+  plain=$(cat "$d/porthole-a11y.log")
+  # Priming: the app is ended once the service is done (and a moment given to read the marker).
+  t0=$(date +%s); prc=0
+  PORTHOLE_A11Y_PRIME=1 PORTHOLE_A11Y_PRIME_GRACE=0 PATH="$d/bin:$PATH" XDG_RUNTIME_DIR="$d" \
+    sh -c '. "$1/start.sh"; exec sleep 30' _ "$d" || prc=$?
+  took=$(( $(date +%s) - t0 ))
+  primed=$(cat "$d/porthole-a11y.log")
+  grace=$(grep -c 'PORTHOLE_A11Y_PRIME_GRACE:-10' "$c" || true)
+  rm -rf "$d"
+  [ "$rc" -eq 0 ] || { echo "plain rc=$rc"; return 1; }
+  [[ "$plain" == *'--structure /var/lib/porthole-a11y/structure.json' ]] || { echo "$plain"; return 1; }
+  [[ "$plain" != *--prime* ]] || { echo "$plain"; return 1; }
+  [[ "$primed" == *'--structure /var/lib/porthole-a11y/structure.json --prime' ]] || { echo "$primed"; return 1; }
+  [ "$prc" -ne 0 ] && [ "$took" -lt 20 ] || { echo "prime rc=$prc took=$took"; return 1; }
+  [ "$grace" -eq 1 ]
+}
+
+@test "a priming run's app that ignores TERM is still ended" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=yes
+  c="$d/demo/demo-child.sh"
+  sed -n '/^if \[ -f \/usr\/local\/lib\/porthole_a11y.py \]/,/^fi$/p' "$c" | sed 's|\[ -f /usr/local/lib/porthole_a11y.py \]|true|' > "$d/start.sh"
+  mkdir -p "$d/bin"; printf '#!/bin/sh\necho "$*"\n' > "$d/bin/python3"; chmod +x "$d/bin/python3"
+  t0=$(date +%s); prc=0
+  PORTHOLE_A11Y_PRIME=1 PORTHOLE_A11Y_PRIME_GRACE=0 PORTHOLE_A11Y_PRIME_KILL=1 PATH="$d/bin:$PATH" XDG_RUNTIME_DIR="$d" \
+    sh -c '. "$1/start.sh"; trap "" TERM; exec sleep 30' _ "$d" || prc=$?
+  took=$(( $(date +%s) - t0 ))
+  rm -rf "$d"
+  [ "$prc" -ne 0 ] && [ "$took" -lt 20 ] || { echo "prime rc=$prc took=$took"; return 1; }
+}
+
+@test "the service is told where the structure is in one place" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=yes
+  n=$(grep -c 'structure.json' "$d/demo/demo-child.sh")
+  rm -rf "$d"
+  [ "$n" -eq 1 ] || { echo "$n places"; return 1; }
+}
+
+@test "the structure volume is appended to the preset's own extra volumes" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=yes EXTRA_VOLUMES=demo-cli:/cfg
+  grep -q "^EXTRA_VOLUMES='demo-cli:/cfg demo-a11y:/var/lib/porthole-a11y'" "$d/demo.container"
+  rm -rf "$d"
+}
+
+@test "non-accessibility preset gets no structure volume" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen EXTRA_VOLUMES=demo-cli:/cfg
+  grep -q "^EXTRA_VOLUMES='demo-cli:/cfg'" "$d/demo.container"
+  ! grep -rq '/var/lib/porthole-a11y\|structure\.json' "$d"
+  rm -rf "$d"
+}
+
+@test "ACCESSIBILITY=maybe is refused" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  d="$(mktemp -d "${TMPDIR:-/tmp}/a11y.XXXXXX")"
+  printf 'APP=Demo\nAPT_PKGS=demo-pkg\nUPDATE=float\nLIFECYCLE=ondemand\nDATADIR=/x\nUSER=demo\nACCESSIBILITY=maybe\n' > "$d/demo.conf"
+  run ./bin/generate-viewer "$d/demo.conf" --out "$d"
+  rm -rf "$d"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ACCESSIBILITY must be yes or no"* ]]
+}
+
+@test "an accessible menu-producer preset starts the bus once" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen ACCESSIBILITY=yes MENU_PRODUCER=yes
+  [ "$(grep -c 'at-spi-bus-launcher' "$d/demo/demo-child.sh")" -eq 1 ]
+  grep -q 'porthole-menu-daemon.py' "$d/demo/demo-child.sh"
+  rm -rf "$d"
+}
+
+@test "a preset with neither MENU_PRODUCER nor ACCESSIBILITY gets no a11y bus, toolkit settings or bridge" {
+  cd "${BATS_TEST_DIRNAME}/.."
+  a11y_gen
+  ! grep -rq 'at-spi-bus-launcher\|QT_ACCESSIBILITY\|porthole_a11y.py\|a11y.sock' "$d"
+  rm -rf "$d"
+}

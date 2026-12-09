@@ -5,8 +5,14 @@ export QT_QPA_PLATFORMTHEME=xdgdesktopportal
 export XDG_CURRENT_DESKTOP=Porthole
 dbus-update-activation-environment DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR GTK_USE_PORTAL QT_QPA_PLATFORMTHEME
 if ! python3 /usr/local/lib/porthole-file-dialog-ready.py; then
-  echo 'porthole: native file dialogs did not become ready' >&2
-  exit 1
+  # An install's priming run (porthole prime-a11y) mounts nothing of the Mac's, so dialogs can't
+  # be ready; it only needs the app's first-run window, and nobody opens a dialog in it.
+  if [ "${PORTHOLE_A11Y_PRIME:-}" = 1 ]; then
+    echo 'porthole: priming without native file dialogs' >&2
+  else
+    echo 'porthole: native file dialogs did not become ready' >&2
+    exit 1
+  fi
 fi
 
 # A session can opt in to fonts stored in one directory visible in the managed Mac share.

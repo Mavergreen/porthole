@@ -27,16 +27,18 @@ eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets 2>/dev/nu
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
 # usually need none. Set them per-app via APP_FLAGS.)
-# Live menu bridge: bring up the AT-SPI a11y bus BEFORE the app registers (GTK menu
-# bars need atk-bridge at startup), then start the menu daemon. It polls for the app's
-# menu bar and serves /run/user/1000/porthole-menu.sock. Verified: Thunderbird exposes File/Edit/
-# View/Go/Message/Tools/Help this way even though its menu bar is hidden in the UI.
+# Bring up the AT-SPI a11y bus BEFORE the app registers (GTK menu bars need atk-bridge at
+# startup). Shared by the live menu bridge and the accessibility service; started once.
+# (The #@IF pass does not nest, so these blocks are sequential.)
 export GTK_MODULES=atk-bridge
 /usr/libexec/at-spi-bus-launcher --launch-immediately >/tmp/atspi-bus.log 2>&1 &
 sleep 3
 dbus-send --session --type=method_call --dest=org.a11y.Bus /org/a11y/bus \
   org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled \
   variant:boolean:true 2>/dev/null || true
+# Live menu bridge: the menu daemon polls for the app's menu bar and serves
+# /run/user/1000/porthole-menu.sock. Verified: Thunderbird exposes File/Edit/
+# View/Go/Message/Tools/Help this way even though its menu bar is hidden in the UI.
 python3 /usr/local/bin/porthole-menu-daemon.py /run/user/1000/porthole-menu.sock \
   >/tmp/porthole-menu-daemon.log 2>&1 &
 exec /usr/local/bin/porthole-thunderbird

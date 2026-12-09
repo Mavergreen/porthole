@@ -7,4 +7,7 @@
 if [ "${1:-}" = describe-data ]; then
   cat "$STUB_DIR/describe-data" 2>/dev/null
 fi
+if [ "${1:-}" = prime-a11y ] && [ -f "$STUB_DIR/porthole-prime-exit" ]; then
+  exit "$(cat "$STUB_DIR/porthole-prime-exit")"
+fi
 exit 0

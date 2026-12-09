@@ -103,6 +103,42 @@ EOF
   ! grep -q 'xpra\|socat' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
 }
 
+a11y_app() {  # a materialized-style root around a generated launcher for an accessible preset
+  _g="$WORK/gen"; mkdir -p "$_g"
+  printf 'APP=Demo\nAPT_PKGS=demo-pkg\nUPDATE=float\nLIFECYCLE=ondemand\nDATADIR=/home/demo/.config/Demo\nUSER=demo\nACCESSIBILITY=yes\n' > "$_g/demo.conf"
+  "$ENGINE/bin/generate-viewer" "$_g/demo.conf" --out "$_g" >/dev/null
+  R="$WORK/app/Contents/Resources"; mkdir -p "$R/bin"
+  cp "$_g/bin/demo" "$ENGINE/bin/porthole-say.sh" "$R/bin/"; cp "$_g/demo.container" "$R/"
+  export HOME="$WORK/home" PORTHOLE_LOG="$WORK/porthole.log"
+}
+
+@test "--prepare primes an accessibility preset and says so" {
+  a11y_app
+  run env PORTHOLE_PROTOCOL=1 DEMO_NO_RECOVER=1 "$R/bin/demo" --prepare </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(sed -n 1p "$PORTHOLE_LOG")" = "porthole up --image-only $R/demo.container" ] || { cat "$PORTHOLE_LOG"; return 1; }
+  [ "$(sed -n 2p "$PORTHOLE_LOG")" = "porthole prime-a11y $R/demo.container" ] || { cat "$PORTHOLE_LOG"; return 1; }
+  msgs=$(printf '%s\n' "$output" | grep '^{')
+  [ "$(printf '%s\n' "$msgs" | tail -n 2)" = '{"t":"step","text":"Getting Linux Demo ready for VoiceOver…"}
+{"t":"prepared"}' ] || { echo "$output"; return 1; }
+}
+
+@test "--prepare goes on when priming fails" {
+  a11y_app; echo 4 > "$STUB_DIR/porthole-prime-exit"
+  run env PORTHOLE_PROTOCOL=1 DEMO_NO_RECOVER=1 "$R/bin/demo" --prepare </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(printf '%s\n' "$output" | grep '^{' | tail -n 1)" = '{"t":"prepared"}' ] || { echo "$output"; return 1; }
+  [[ "$output" != *'"t":"error"'* ]] || { echo "$output"; return 1; }
+}
+
+@test "--prepare does not prime other presets" {
+  app; export PORTHOLE_LOG="$WORK/porthole.log"
+  run env PORTHOLE_PROTOCOL=1 THUNDERBIRD_NO_RECOVER=1 "$R/bin/thunderbird" --prepare </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  ! grep -q prime-a11y "$PORTHOLE_LOG" || { cat "$PORTHOLE_LOG"; return 1; }
+  [[ "$output" != *'VoiceOver'* ]] || { echo "$output"; return 1; }
+}
+
 @test "ready names the image the app is running" {
   app; echo sha256:running > "$STUB_DIR/docker-image-id"
   launch </dev/null

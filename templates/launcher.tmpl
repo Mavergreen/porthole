@@ -221,6 +221,16 @@ case $_uprc in
   3) exit 1 ;;   # porthole up already told the window why (e.g. not enough disk space)
   *) die "couldn't start its Linux container." "$_tail" ;;
 esac
+#@IF ACCESSIBILITY
+# An install saves the app's first-run layout, so VoiceOver can read it on its very first launch. It
+# runs in a throwaway container: the app's own is left as it is. A prime that fails is logged; the
+# first launch then learns the layout live.
+if [ "$PREPARE" = 1 ]; then
+  say_step "Getting @NAME@ ready for VoiceOver…"
+  _prc=0; "$PORTHOLE" prime-a11y "$SPEC" >&2 || _prc=$?
+  say_mark "prime: done ($_prc)"
+fi
+#@ENDIF
 [ "$PREPARE" = 1 ] && { say_prepared; exit 0; }
 
 check_xpra_compat
@@ -318,6 +328,20 @@ if docker exec "$CONTAINER" test -f /usr/local/lib/porthole_camera_session.py; t
   fi
 fi
 #@ENDIF
+#@IF ACCESSIBILITY
+A11Y_TUNNEL_PID=
+# The guest accessibility service answers the viewer's questions over this private socket.
+if docker exec "$CONTAINER" test -f /usr/local/lib/porthole_a11y.py; then
+  A11Y_SOCK="${TMPDIR:-/tmp}/@SLUG@-a11y.sock"
+  A11Y_TUNNEL_PID="${TMPDIR:-/tmp}/@SLUG@-a11y-sock.$PORT.pid"
+  if ! bridge_current "$A11Y_TUNNEL_PID"; then
+    rm -f "$A11Y_SOCK"
+    (umask 077; exec env PATH="$ENGINE_BIN_DIR:$PATH" "$IPCSERVER" -a 0600 "$A11Y_SOCK" \
+      docker exec -i "$CONTAINER" s6-ipcclient /run/user/1000/porthole-a11y.sock s6-ioconnect) </dev/null >/dev/null 7>&- &
+    echo $! > "$A11Y_TUNNEL_PID"
+  fi
+fi
+#@ENDIF
 say_mark "bridges: up"
 
 # App icon. Keep the per-user cache holding the app's own icon from its container (Porthole never
@@ -382,7 +406,7 @@ if [ -x "$_root/bin/porthole-recover-watch" ] && [ -z "${@ENVPREFIX@_NO_RECOVER:
   RW_BIN="$_bin" RW_MARKER="$MARKER" RW_RELAUNCH="open \"$_appbundle\"" RW_PIDFILE="$WATCH_PID" \
   RW_ONDEMAND="$RW_ONDEMAND" RW_CONTAINER="$CONTAINER" \
 #@IF DEVICE_BRIDGES
-  RW_STOP_PIDS="$TUNNEL_PID $MENU_TUNNEL_PID ${AUDIO_TUNNEL_PID:-} ${CAMERA_TUNNEL_PID:-}" \
+  RW_STOP_PIDS="$TUNNEL_PID $MENU_TUNNEL_PID ${AUDIO_TUNNEL_PID:-} ${CAMERA_TUNNEL_PID:-} ${A11Y_TUNNEL_PID:-}" \
 #@ENDIF
 #@IF NO_DEVICE_BRIDGES
   RW_STOP_PIDS="$TUNNEL_PID $MENU_TUNNEL_PID" \

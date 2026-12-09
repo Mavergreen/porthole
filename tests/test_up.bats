@@ -30,7 +30,7 @@ case "$1 $2" in
     shift 2; _fmt=""; [ "$1" = -f ] && { _fmt=$2; shift 2; }
     [ -f "$FAKE/container.$1" ] || exit 1
     case "$_fmt" in
-      *Running*) echo true ;;
+      *Running*) cat "$FAKE/running.$1" 2>/dev/null || echo true ;;
       *.Image*)  cat "$FAKE/container.$1" ;;
       *.Config.Env*) cat "$FAKE/env.$1" 2>/dev/null ;;
     esac ;;
@@ -41,6 +41,7 @@ case "$1 $2" in
   "image prune") touch "$FAKE/pruned" ;;
   "rmi "*) : ;;
   "volume create") eval "_v=\${$#}"; touch "$FAKE/volume.$_v" ;;
+  "volume inspect") [ -f "$FAKE/volume.$3" ] || exit 1 ;;
   "start "*) : ;;
   *)
     case "$1" in
@@ -364,6 +365,40 @@ cccccccccccc 1000000'
   [ "$(cat "$FAKE/container.demo-gui")" = sha256:built1 ] || return 1
   ! grep -q '^docker rm -f' "$STUB_LOG" || return 1
   [ "$(cat "$WORK/cache/demo.image")" = sha256:built2 ]
+}
+
+@test "up removes a leftover priming container and its volume" {
+  fake_docker; make_spec
+  "$REPO/bin/porthole" up "$SPEC" >/dev/null 2>&1
+  touch "$FAKE/container.demo-gui-prime"; echo false > "$FAKE/running.demo-gui-prime"   # its prime was killed
+  : > "$STUB_LOG"
+  run "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qx 'docker rm -f demo-gui-prime' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qx 'docker volume rm demo-gui-prime-data' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  [ -f "$FAKE/container.demo-gui" ] || return 1
+  ! grep -E '^docker (rm|stop|start|restart|kill)( -f)? demo-gui$' "$STUB_LOG" || return 1
+}
+
+@test "up removes a priming volume left before its container was made" {
+  fake_docker; make_spec
+  "$REPO/bin/porthole" up "$SPEC" >/dev/null 2>&1
+  touch "$FAKE/volume.demo-gui-prime-data"
+  : > "$STUB_LOG"   # no demo-gui-prime container: its prime was killed between the two
+  run "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qx 'docker volume rm demo-gui-prime-data' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  ! grep -qx 'docker rm -f demo-gui-prime' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+}
+
+@test "up leaves a priming container that is still at work alone" {
+  fake_docker; make_spec
+  "$REPO/bin/porthole" up "$SPEC" >/dev/null 2>&1
+  touch "$FAKE/container.demo-gui-prime"; echo true > "$FAKE/running.demo-gui-prime"   # an install's, priming now
+  : > "$STUB_LOG"
+  run "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  ! grep -Eq '^docker (rm -f|volume rm) demo-gui-prime' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
 }
 
 # A build holding an app's lock, as ps shows one: a porthole process.

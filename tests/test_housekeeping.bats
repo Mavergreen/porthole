@@ -97,6 +97,14 @@ state_demo() {
   ! grep -q '^demo-gui-data ' "$FAKE/volumes" || return 1; grep -q '^other-gui-data ' "$FAKE/volumes"
 }
 
+@test "forget --delete-data removes the structure volume" {
+  hk_docker; state_demo
+  printf 'demo-a11y demo\n' >> "$FAKE/volumes"
+  run "$REPO/bin/porthole" forget demo --delete-data
+  [ "$status" -eq 0 ]
+  ! grep -q '^demo-a11y ' "$FAKE/volumes" || return 1; grep -q '^other-gui-data ' "$FAKE/volumes"
+}
+
 @test "forget with no flag and no terminal keeps the data" {
   hk_docker; state_demo
   run "$REPO/bin/porthole" forget demo </dev/null
@@ -160,7 +168,7 @@ state_demo() {
   echo 1258291 > "$FAKE/du"; : > "$FAKE/du-partial"
   run "$REPO/bin/porthole" describe-data demo-gui-data
   [ "$output" = "$(printf 'demo\t')" ] || { echo "$output"; return 1; }
-  grep -q '^docker run --rm -u 0 ' "$STUB_LOG"
+  grep -q '^docker run --rm --sig-proxy=false -u 0 ' "$STUB_LOG"
 }
 
 @test "forget measures the data only when it will ask about it" {

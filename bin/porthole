@@ -17,6 +17,9 @@
 #       Ensure the container is up, then run <command> inside it (docker exec). The generic
 #       primitive a companion CLI (e.g. bin/op) is built on. Flags before `--` pass straight
 #       through to docker exec (-i, -it, -u U, -e K=V, ...).
+#   prime-a11y <container-spec>
+#       For an app with accessibility on: run it once from its image in a throwaway container with
+#       an empty volume, to save its first-run layout for VoiceOver. Install's --prepare runs it.
 set -eu
 
 ENGINE=$(cd "$(dirname "${PORTHOLE_SELF:-$0}")/.." && pwd)   # engine root: bin/, templates/, viewer/cmake/
@@ -32,6 +35,7 @@ usage:
   porthole up [--rebuild] [--image-only] <container-spec>
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
   porthole forget <slug> [--keep-data | --delete-data]
+  porthole prime-a11y <container-spec>
   porthole describe-data <volume>
   porthole prepare-for-install [--root R] [--apps-dir DIR] [<conf>...]
 EOF
@@ -136,25 +140,37 @@ data_name() {
   printf '%s\n' "$_dn"
 }
 # Run a command for at most $1 seconds (10.9 has no timeout(1)); print its output only if it finished,
-# and return its status. A command still running is killed and counts as failed.
+# and return its status; the output is in $_bout too, for a caller that reads it without a command
+# substitution (whose subshell a signal could end with the call still under way). A command still
+# running is told to end, killed if it hasn't within 2 seconds more, and counts as failed.
 bounded() {
   _bl=$(( $1 * 5 )); shift
+  _bout=
   _bo=$(mktemp "${TMPDIR:-/tmp}/porthole-bounded.XXXXXX") || return 1
   "$@" > "$_bo" 2>/dev/null & _bp=$!
-  _bi=0
+  _bi=1 _bt=   # told a tick early, so that one that ends when told has taken no longer than allowed
   while kill -0 "$_bp" 2>/dev/null; do
-    if [ "$_bi" -ge "$_bl" ]; then kill "$_bp" 2>/dev/null; wait "$_bp" 2>/dev/null; rm -f "$_bo"; return 1; fi
+    if [ "$_bi" -eq "$_bl" ]; then kill "$_bp" 2>/dev/null || true; _bt=1; fi
+    if [ "$_bi" -ge $(( _bl + 10 )) ]; then kill -KILL "$_bp" 2>/dev/null || true; break; fi
     sleep 0.2; _bi=$((_bi + 1))
   done
-  wait "$_bp"; _brc=$?
-  cat "$_bo"; rm -f "$_bo"; return $_brc
+  if [ -n "$_bt" ]; then wait "$_bp" 2>/dev/null || true; rm -f "$_bo"; _bo= _bp=; return 1; fi
+  _brc=0; wait "$_bp" || _brc=$?
+  _bout=$(cat "$_bo"); cat "$_bo"; rm -f "$_bo"; _bo= _bp=; return $_brc
+}
+# A caller ended by a signal mid-call (an EXIT trap) drops the call bounded had under way: its
+# command is ended and its output file goes.
+bounded_abandon() {
+  if [ -n "${_bp:-}" ]; then kill "$_bp" 2>/dev/null || true; fi
+  if [ -n "${_bo:-}" ]; then rm -f "$_bo"; fi
+  _bo= _bp=
 }
 # du runs as root (the image's own user may not read everything) and counts only when it finishes
 # cleanly within PORTHOLE_DU_TIMEOUT seconds; a partial total is no size, not a smaller one.
 data_kb() {
   _img=$(docker images -q 2>/dev/null | head -1)
   [ -n "$_img" ] || return 0
-  _du=$(bounded "${PORTHOLE_DU_TIMEOUT:-5}" docker run --rm -u 0 -v "$1:/v:ro" --entrypoint du "$_img" -sk /v) || return 0
+  _du=$(bounded "${PORTHOLE_DU_TIMEOUT:-5}" docker run --rm --sig-proxy=false -u 0 -v "$1:/v:ro" --entrypoint du "$_img" -sk /v) || return 0
   printf '%s\n' "$_du" | awk 'NR == 1 && $1 ~ /^[0-9]+$/ { print $1 }'
 }
 size_h() {
@@ -308,6 +324,20 @@ cmd_up() {
   # Prepared ahead of a launch (an install): the container, perhaps in use, moves to it at the next one.
   [ "$_image_only" = 1 ] && return 0
 
+  # A priming run (prime-a11y) killed outright leaves its container and volume behind; they go
+  # now, and so does a volume one killed before it made its container. One still running is an
+  # install's, at work, and is left to it. The app's own is not these. An install's prime between
+  # making its volume and its container loses the volume here, and its `docker run -v` makes it
+  # again without the app's label: the prime still removes it at the end, by name, as this does,
+  # so nothing may count on that volume carrying the label.
+  _prime_state=$(docker container inspect -f '{{.State.Running}}' "$CONTAINER-prime" 2>/dev/null) || _prime_state=
+  if [ "$_prime_state" = false ]; then
+    docker rm -f "$CONTAINER-prime" >/dev/null 2>&1 || true
+    docker volume rm "$CONTAINER-prime-data" >/dev/null 2>&1 || true
+  elif [ -z "$_prime_state" ] && docker volume inspect "$CONTAINER-prime-data" >/dev/null 2>&1; then
+    docker volume rm "$CONTAINER-prime-data" >/dev/null 2>&1 || true
+  fi
+
   _mac_source=$("${PORTHOLE_MAC_FILES_HELPER:-$ENGINE/bin/porthole-mac-files}" ensure) || {
     echo 'porthole up: Mac filesystem is unavailable' >&2; exit 1;
   }
@@ -390,6 +420,86 @@ drop_superseded() {
   docker images --format '{{.Repository}}:{{.Tag}}' "${_from%:*}" 2>/dev/null | while IFS= read -r _t; do
     case "$_t" in "$_from"|*:"<none>") ;; *) docker rmi "$_t" >/dev/null 2>&1 || true ;; esac
   done
+}
+
+# --- prime-a11y: an accessible app's first-run layout, saved at install ------------------------
+# The app runs once from its image, in a throwaway <container>-prime with a fresh empty volume in
+# place of its data and nothing of the Mac's (no /Mac, host mounts, capabilities or devices), so it
+# shows what a new user would see without syncing, showing presence or migrating anyone's profile.
+# Its accessibility service (--prime, from PORTHOLE_A11Y_PRIME=1) saves the settled layout into the
+# app's structure volume and writes `primed` there. The user's own container is never touched. The
+# throwaway container and its volume always go, even after a failure or an interruption; ones an
+# earlier interrupted run left behind carry the app's label for forget and go before this run starts.
+# Exits 0 when primed (or for an app without accessibility), 4 when it timed out or failed.
+A11Y_DIR=/var/lib/porthole-a11y
+cmd_prime_a11y() {
+  _spec="${1:-}"; [ -n "$_spec" ] || usage
+  [ -f "$_spec" ] || { echo "porthole prime-a11y: no such container spec: $_spec" >&2; exit 1; }
+  NAME= SLUG= CONTAINER= IMAGE= HOSTNAME= DATADIR= EXTRA_VOLUMES=
+  # shellcheck disable=SC1090
+  . "$_spec"
+  : "${SLUG:=$(basename "$_spec" .container)}"
+  _a11y_vol=
+  for _v in $EXTRA_VOLUMES; do
+    [ "${_v#*:}" = "$A11Y_DIR" ] && _a11y_vol=${_v%%:*}
+  done
+  [ -n "$_a11y_vol" ] || return 0   # no accessibility, nothing to prime
+  [ -n "$CONTAINER" ] && [ -n "$IMAGE" ] && [ -n "$DATADIR" ] \
+    || { echo "porthole prime-a11y: spec missing CONTAINER/IMAGE/DATADIR: $_spec" >&2; exit 1; }
+  _pc="$CONTAINER-prime" _pv="$CONTAINER-prime-data"
+  # Every docker call is bounded: a Docker that stops answering must not hang an install.
+  _prime_clean() {
+    bounded_abandon
+    bounded 30 docker rm -f "$_pc" >/dev/null 2>&1 || true
+    bounded 30 docker volume rm "$_pv" >/dev/null 2>&1 || true
+  }
+  _prime_clean
+  trap _prime_clean EXIT
+  trap 'exit 4' INT TERM HUP
+  _who="${NAME:-$SLUG}"
+  bounded 30 docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" "$_a11y_vol" >/dev/null \
+    || { echo "porthole prime-a11y: $_who not primed: its structure volume couldn't be made" >&2; exit 4; }
+  # The structure volume outlives runs: a marker an earlier one left says nothing about this one.
+  # It goes before the app starts, or the run doesn't start: read before it went, it would pass.
+  bounded 60 docker run --rm --sig-proxy=false -v "$_a11y_vol:$A11Y_DIR" --entrypoint rm "$IMAGE" -f "$A11Y_DIR/primed" >/dev/null \
+    || { echo "porthole prime-a11y: $_who not primed: the last run's marker couldn't be cleared" >&2; exit 4; }
+  bounded 30 docker volume create --label "$SLUG_LABEL=$SLUG" "$_pv" >/dev/null \
+    && bounded 60 docker run -d --name "$_pc" --label "$SLUG_LABEL=$SLUG" --hostname "${HOSTNAME:-$IMAGE}" \
+      --init --shm-size 512m --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+      -e PORTHOLE_A11Y_PRIME=1 -e "PORTHOLE_TZ=$(host_tz)" \
+      -v "$_pv:$DATADIR" -v "$_a11y_vol:$A11Y_DIR" "$IMAGE" >/dev/null \
+    || { echo "porthole prime-a11y: $_who not primed: its priming container didn't start" >&2; exit 4; }
+  # The service gives up (or saves what shows) 60 s after it starts; it starts once xpra and the
+  # accessibility bus are up. Waiting 90 s of the clock lets its own bound decide. A poll that
+  # doesn't answer in time counts as not yet. In prime mode the container ends itself once the
+  # service is done, so a stopped one is checked for the marker it may just have left, and ends
+  # the wait; so does one that went (removed by hand), once docker answers that it has none.
+  _end=$(( $(date +%s) + ${PORTHOLE_PRIME_SECS:-90} ))
+  while :; do
+    if bounded 5 docker exec "$_pc" test -f "$A11Y_DIR/primed" >/dev/null 2>&1; then
+      echo "porthole prime-a11y: primed $_who" >&2
+      return 0
+    fi
+    # Read from $_bout, not $( ): Ctrl-C ending a command substitution would leave its call running.
+    _running=
+    if bounded 5 docker inspect -f '{{.State.Running}}' "$_pc" >/dev/null 2>&1; then _running=$_bout; fi
+    if [ -z "$_running" ] && bounded 5 docker ps -aq --filter "name=^/$_pc\$" >/dev/null && [ -z "$_bout" ]; then
+      echo "porthole prime-a11y: $_who not primed: its priming container went" >&2
+      exit 4
+    fi
+    if [ "$_running" = false ]; then
+      if bounded 10 docker cp "$_pc:$A11Y_DIR/primed" - >/dev/null 2>&1; then
+        echo "porthole prime-a11y: primed $_who" >&2
+        return 0
+      fi
+      echo "porthole prime-a11y: $_who not primed: its priming container stopped" >&2
+      exit 4
+    fi
+    [ "$(date +%s)" -lt "$_end" ] || break
+    sleep 1
+  done
+  echo "porthole prime-a11y: $_who not primed: its layout didn't settle within ${PORTHOLE_PRIME_SECS:-90} seconds" >&2
+  exit 4
 }
 
 # --- forget: an app is being uninstalled -------------------------------------------------------
@@ -506,6 +616,7 @@ case "$cmd" in
   up)   cmd_up "$@"; exit $? ;;
   exec) cmd_exec "$@" ;;      # cmd_exec's `exec` replaces this process
   forget) cmd_forget "$@"; exit $? ;;
+  prime-a11y) cmd_prime_a11y "$@"; exit $? ;;
   describe-data) cmd_describe_data "$@"; exit $? ;;
   prepare-for-install) cmd_prepare_for_install "$@"; exit 0 ;;
   materialize) ;;             # falls through to the linear body below
@@ -582,6 +693,12 @@ _menu="$(dirname "$CONF")/$SLUG.menu.json"
 ENGINE_BIN="${PORTHOLE_ENGINE_BIN:-$ENGINE/../../MacOS/Porthole}"
 if [ -x "$ENGINE_BIN" ]; then
   install -m 0755 "$ENGINE_BIN" "$BUNDLE/Contents/MacOS/Porthole"
+  # ...and the libraries it loads from @executable_path/../Frameworks (Recaulk's accessibility stand-in).
+  _frameworks="$(dirname "$ENGINE_BIN")/../Frameworks"
+  if [ -d "$_frameworks" ]; then
+    mkdir -p "$BUNDLE/Contents/Frameworks"
+    cp -R "$_frameworks/." "$BUNDLE/Contents/Frameworks/"
+  fi
 else
   echo "porthole: engine binary not at $ENGINE_BIN -- the app won't launch until re-materialized with Porthole installed" >&2
 fi

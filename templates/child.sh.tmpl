@@ -86,18 +86,47 @@ fi
 # Launch the app with its manifest-configured flags. (Electron apps typically need
 # --no-sandbox here -- their setuid sandbox doesn't work in this container; GTK apps
 # usually need none. Set them per-app via APP_FLAGS.)
-#@IF MENU_PRODUCER
-# Live menu bridge: bring up the AT-SPI a11y bus BEFORE the app registers (GTK menu
-# bars need atk-bridge at startup), then start the menu daemon. It polls for the app's
-# menu bar and serves /run/user/1000/porthole-menu.sock. Verified: Thunderbird exposes File/Edit/
-# View/Go/Message/Tools/Help this way even though its menu bar is hidden in the UI.
+#@IF ACCESSIBILITY
+export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
+export QT_ACCESSIBILITY=1
+#@ENDIF
+#@IF ATSPI_BUS
+# Bring up the AT-SPI a11y bus BEFORE the app registers (GTK menu bars need atk-bridge at
+# startup). Shared by the live menu bridge and the accessibility service; started once.
+# (The #@IF pass does not nest, so these blocks are sequential.)
 export GTK_MODULES=atk-bridge
 /usr/libexec/at-spi-bus-launcher --launch-immediately >/tmp/atspi-bus.log 2>&1 &
 sleep 3
 dbus-send --session --type=method_call --dest=org.a11y.Bus /org/a11y/bus \
   org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled \
   variant:boolean:true 2>/dev/null || true
+#@ENDIF
+#@IF MENU_PRODUCER
+# Live menu bridge: the menu daemon polls for the app's menu bar and serves
+# /run/user/1000/porthole-menu.sock. Verified: Thunderbird exposes File/Edit/
+# View/Go/Message/Tools/Help this way even though its menu bar is hidden in the UI.
 python3 /usr/local/bin/porthole-menu-daemon.py /run/user/1000/porthole-menu.sock \
   >/tmp/porthole-menu-daemon.log 2>&1 &
+#@ENDIF
+#@IF ACCESSIBILITY
+if [ -f /usr/local/lib/porthole_a11y.py ]; then
+  # The saved structure lives in the app's structure volume (EXTRA_VOLUMES, bin/generate-viewer).
+  porthole_a11y() {
+    python3 /usr/local/lib/porthole_a11y.py /run/user/1000/porthole-a11y.sock \
+      --structure /var/lib/porthole-a11y/structure.json "$@" >"$XDG_RUNTIME_DIR/porthole-a11y.log" 2>&1
+  }
+  if [ "${PORTHOLE_A11Y_PRIME:-}" = 1 ]; then
+    # An install's priming run (porthole prime-a11y): the service saves the settled first-run
+    # layout and exits. Then, after a moment for the installer to see it, the app (this shell, once
+    # exec'd) is ended, so the priming container stops by itself even if nothing is left to remove
+    # it: asked to, then made to, should it not stop within a few seconds.
+    _a11y_app=$$
+    ( porthole_a11y --prime
+      sleep "${PORTHOLE_A11Y_PRIME_GRACE:-10}"; kill "$_a11y_app" 2>/dev/null || exit 0
+      sleep "${PORTHOLE_A11Y_PRIME_KILL:-5}"; kill -KILL "$_a11y_app" 2>/dev/null ) &
+  else
+    porthole_a11y &
+  fi
+fi
 #@ENDIF
 exec @APP_BIN@@APP_FLAGS_ARG@

@@ -118,6 +118,12 @@ ends when the stream closes. These features require a matching viewer and
 container image. Multiple apps can see the same hardware. Simultaneous access to a
 physical input depends on the device and its driver.
 
+Presets with `ACCESSIBILITY=yes` make the Linux app's accessibility tree
+available to the Mac: the container starts the AT-SPI bus, enables the
+toolkits' accessibility support, runs the guest service, and the launcher
+bridges its private socket to the viewer. Chromium-based apps also get
+`--force-renderer-accessibility`. Needs a matching viewer and image.
+
 ## Keyboard shortcuts and text input
 
 Native menu shortcuts invoke the same command as clicking the menu item. Live
