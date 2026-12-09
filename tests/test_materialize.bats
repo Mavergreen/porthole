@@ -106,6 +106,17 @@ EOF
   ! grep -q 'open "$APP"' "$B/Resources/bin/thunderbird" || false     # not `open` of a shared app
 }
 
+@test "the app carries the viewer's Frameworks beside its engine binary" {
+  # The viewer links Recaulk's accessibility stand-in from @executable_path/../Frameworks.
+  fake="$APPS/engine/Contents/MacOS/Porthole"; mkdir -p "${fake%/*}" "$APPS/engine/Contents/Frameworks"
+  printf '#!/bin/sh\nexit 0\n' > "$fake"; chmod +x "$fake"
+  printf 'stand-in\n' > "$APPS/engine/Contents/Frameworks/libRecaulkAppKit.dylib"
+  PORTHOLE_ENGINE_BIN="$fake" "$ENGINE/bin/porthole" \
+    materialize "$ENGINE/examples/thunderbird.conf" --apps-dir "$APPS" >/dev/null
+  cmp "$APPS/engine/Contents/Frameworks/libRecaulkAppKit.dylib" \
+    "$APPS/Linux Thunderbird.app/Contents/Frameworks/libRecaulkAppKit.dylib"
+}
+
 # Icons: fixtures from our own penguin; logger stubbed to a file; both caches in the temp dir.
 icon_setup() {
   command -v sips >/dev/null 2>&1 || skip "needs sips (macOS)"

@@ -21,6 +21,33 @@ find_library(COREVIDEO_LIBRARY CoreVideo REQUIRED)
 find_library(QUARTZCORE_LIBRARY QuartzCore REQUIRED)
 find_library(IOSURFACE_LIBRARY IOSurface REQUIRED)
 
+# Recaulk (components/recaulk/version), installed separately: its RecaulkAccessibilityElement is the
+# stand-in for 10.10's NSAccessibilityElement that the viewer's accessibility elements subclass. The
+# stand-in dylib ships in Porthole.app's Contents/Frameworks (copied below) and in every materialized
+# app's (bin/porthole). No +load in its subclasses: nothing may realize the shim before its constructor.
+set(RECAULK_ROOT "/usr/local/mavergreen/recaulk" CACHE PATH "Installed Recaulk (components/recaulk/version)")
+set(RECAULK_APPKIT_STANDIN "${RECAULK_ROOT}/lib/stand-in/libRecaulkAppKit.dylib")
+# A target that compiles the accessibility elements: Recaulk's header, and its stand-in dylib.
+function(porthole_use_recaulk_standin target)
+  # After every other include directory: clang22's driver config already puts its own Recaulk's
+  # headers (wrappers of the SDK's) first, and mixing in a second set breaks the SDK's. Only what
+  # that one lacks, <recaulk/accessibility-element.h>, comes from here.
+  target_compile_options(${target} PRIVATE "SHELL:-idirafter \"${RECAULK_ROOT}/include/recaulk\"")
+  target_link_libraries(${target} PRIVATE "${RECAULK_APPKIT_STANDIN}")
+  # A test finds the stand-in where Recaulk installed it, through CMake's build-tree rpath; an app
+  # finds the copy beside its executable, and only there.
+  get_target_property(_bundle ${target} MACOSX_BUNDLE)
+  if(_bundle)
+    # 10.9's dyld expands @executable_path in an rpath only when a slash follows it.
+    set_target_properties(${target} PROPERTIES
+      BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@executable_path/../Frameworks")
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
+      COMMAND ${CMAKE_COMMAND} -E copy "${RECAULK_APPKIT_STANDIN}" "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks/"
+      VERBATIM)
+  endif()
+endfunction()
+
 # Xpra backend + protocol core, shared by the app, the headless probe, and any
 # tool that speaks the remote_display interface.
 set(RDS_XPRA_SOURCES
@@ -58,7 +85,13 @@ endif()
 
 # --- app bundle (the native Cocoa shell) ---
 set(PORTHOLE_SCREEN_STATE_SOURCES src/PortholeHostScreenState.m src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
+set(PORTHOLE_ACCESSIBILITY_SOURCES
+  src/PortholeAccessibilityClient.m
+  src/PortholeAccessibilityElement.m
+  src/PortholeAccessibilityGeometry.m
+  src/PortholeAccessibilityMirror.m)
 set(PORTHOLE_VIEWER_SOURCES
+  ${PORTHOLE_ACCESSIBILITY_SOURCES}
   src/PortholeFileDialogs.m
   src/PortholeFileDialogPanel.m
   src/PortholeNativeUIRequest.m
@@ -92,6 +125,7 @@ set(PORTHOLE_VIEWER_SOURCES
   ${PORTHOLE_SCREEN_STATE_SOURCES})
 add_executable(Porthole MACOSX_BUNDLE src/main.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(Porthole PRIVATE src)
+porthole_use_recaulk_standin(Porthole)
 target_link_libraries(Porthole PRIVATE ${COCOA_LIBRARY} ${QUARTZ_LIBRARY} ${CORETEXT_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 # Per-app menu manifest (apps/<slug>.menu.json) -> Resources/menu.json; Porthole reads it at
@@ -179,6 +213,7 @@ add_test(NAME notification_navigation COMMAND test_notification_navigation)
 
 add_executable(test_notifications tests/test_notifications.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_notifications PRIVATE src)
+porthole_use_recaulk_standin(test_notifications)
 target_link_libraries(test_notifications PRIVATE ${COCOA_LIBRARY} ${QUARTZ_LIBRARY} ${CORETEXT_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 add_test(NAME notifications COMMAND test_notifications)
@@ -189,6 +224,7 @@ target_link_libraries(test_host_screen_state PRIVATE ${COCOA_LIBRARY} ${IOKIT_LI
 add_test(NAME host_screen_state COMMAND test_host_screen_state)
 add_executable(test_host_screen_integration tests/test_host_screen_integration.m ${PORTHOLE_VIEWER_SOURCES})
 target_include_directories(test_host_screen_integration PRIVATE src)
+porthole_use_recaulk_standin(test_host_screen_integration)
 target_link_libraries(test_host_screen_integration PRIVATE ${COCOA_LIBRARY} ${QUARTZ_LIBRARY} ${CORETEXT_LIBRARY} ${CORESERVICES_LIBRARY} ${CARBON_LIBRARY} ${AUDIOTOOLBOX_LIBRARY}
   ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${IOKIT_LIBRARY} ${APPLICATIONSERVICES_LIBRARY} ${COREAUDIO_LIBRARY} ${AVFOUNDATION_LIBRARY} ${COREMEDIA_LIBRARY} ${COREVIDEO_LIBRARY})
 add_test(NAME host_screen_integration COMMAND test_host_screen_integration)
@@ -231,6 +267,26 @@ add_executable(test_menu_wire tests/test_menu_wire.m
 target_include_directories(test_menu_wire PRIVATE src)
 target_link_libraries(test_menu_wire PRIVATE ${COCOA_LIBRARY})
 add_test(NAME menu_wire COMMAND test_menu_wire)
+
+# --- accessibility client unit test (socketpair fake service; no container) ---
+add_executable(test_accessibility_client tests/test_accessibility_client.m src/PortholeAccessibilityClient.m)
+target_include_directories(test_accessibility_client PRIVATE src)
+target_link_libraries(test_accessibility_client PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME accessibility_client COMMAND test_accessibility_client)
+
+# --- the viewer's copy of a Linux app's accessibility tree, against a fake client ---
+add_executable(test_accessibility_mirror tests/test_accessibility_mirror.m src/PortholeAccessibilityMirror.m)
+target_include_directories(test_accessibility_mirror PRIVATE src)
+target_link_libraries(test_accessibility_mirror PRIVATE ${FOUNDATION_LIBRARY})
+add_test(NAME accessibility_mirror COMMAND test_accessibility_mirror)
+
+# --- accessibility elements: a Porthole window's contents read through a fake asker ---
+add_executable(test_accessibility_element tests/test_accessibility_element.m src/PortholeWindow.m src/PortholeKeyboard.m
+  src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
+target_include_directories(test_accessibility_element PRIVATE src)
+porthole_use_recaulk_standin(test_accessibility_element)
+target_link_libraries(test_accessibility_element PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
+add_test(NAME accessibility_element COMMAND test_accessibility_element)
 
 # --- launch wire unit test (pipes; no launcher, no container) ---
 add_executable(test_launch_wire tests/test_launch_wire.m src/PortholeLaunchSession.m)
@@ -277,15 +333,17 @@ target_link_libraries(test_keyboard PRIVATE ${COCOA_LIBRARY})
 add_test(NAME keyboard COMMAND test_keyboard)
 
 add_executable(test_keyboard_view tests/test_keyboard_view.m src/PortholeWindow.m
-  src/PortholeKeyboard.m src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${RDS_XPRA_SOURCES})
+  src/PortholeKeyboard.m src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
 target_include_directories(test_keyboard_view PRIVATE src)
+porthole_use_recaulk_standin(test_keyboard_view)
 target_link_libraries(test_keyboard_view PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 add_test(NAME keyboard_view COMMAND test_keyboard_view)
 
 # --- a removed window leaves the screen at once, not when it is freed ---
 add_executable(test_window_teardown tests/test_window_teardown.m src/PortholeWindow.m src/PortholeKeyboard.m src/PortholeBlit.m
-  src/PortholeLayerPresenter.m src/PortholeBgSample.m ${RDS_XPRA_SOURCES})
+  src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
 target_include_directories(test_window_teardown PRIVATE src)
+porthole_use_recaulk_standin(test_window_teardown)
 target_link_libraries(test_window_teardown PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 add_test(NAME window_teardown COMMAND test_window_teardown)
 

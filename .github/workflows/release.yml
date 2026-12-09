@@ -89,8 +89,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install mavericks-shipyard
+      - name: Read the Recaulk pin
+        id: pins
+        run: echo "recaulk=$(tr -d '[:space:]' < components/recaulk/version)" >> "$GITHUB_OUTPUT"
+
+      # Recaulk: the viewer's accessibility elements subclass its RecaulkAccessibilityElement, and
+      # Porthole.app ships its stand-in dylib. `products:` installs it at /usr/local/mavergreen/recaulk,
+      # the viewer's RECAULK_ROOT.
+      - name: Install mavericks-shipyard and Recaulk
         uses: Mavergreen/shipyard/.github/actions/install@v1
+        with:
+          products: recaulk@${{ steps.pins.outputs.recaulk }}
 
       - name: Record the pre-build tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record

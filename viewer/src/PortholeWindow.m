@@ -2,6 +2,7 @@
 #import "PortholeBlit.h"
 #import "PortholeLayerPresenter.h"
 #import "PortholeBgSample.h"
+#import "PortholeAccessibilityElement.h"
 #import <IOSurface/IOSurface.h>
 
 #import "PortholeKeyboard.h"
@@ -20,8 +21,12 @@
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
-@interface PortholeView : NSView <NSTextInputClient>
+@interface PortholeView : NSView <NSTextInputClient, PortholeAccessibilityHost>
 @property (nonatomic) NSInteger wid;
+// For accessibility: the window's X id, and the copy of the app's tree that answers for it.
+@property (nonatomic) long xid;
+@property (nonatomic) BOOL popup;   // an override-redirect window (menu, dropdown)
+@property (nonatomic, assign) PortholeAccessibilityMirror *a11yMirror;
 // The remote-display session outlives every view (process lifetime in D0), so a
 // plain non-owning pointer is correct.
 @property (nonatomic) rds_session *session;
@@ -34,6 +39,9 @@
 - (void)ensureSurfaceOpaque:(BOOL)opaque;
 - (BOOL)isLegacy;
 - (void)releaseKeyboard;
+- (void)forgetA11yWindow;
+- (void)a11yFramesMoved;
+- (void)a11yBecameKey;
 - (void)writePatchRep:(NSData *)rgb x:(NSInteger)x y:(NSInteger)y
                 width:(NSInteger)w height:(NSInteger)h stride:(NSInteger)stride bpp:(int)bpp;
 - (void)writeImageRep:(NSBitmapImageRep *)rep atX:(NSInteger)x y:(NSInteger)y;
@@ -56,7 +64,10 @@
     BOOL _composingKey;
     BOOL _inputHandled;
     BOOL _legacy;                      // YES = use the old NSBitmapImageRep path
+    NSMapTable *_a11yElements;         // ref -> PortholeAccessibilityElement
 }
+@synthesize a11yWindowRef = _a11yWindowRef, a11yAttaching = _a11yAttaching, a11yAttachedAt = _a11yAttachedAt,
+            a11yAttachMisses = _a11yAttachMisses;
 - (BOOL)isFlipped { return YES; }             // match X's top-left origin
 - (BOOL)acceptsFirstResponder { return YES; }
 // Show the remote app's cursor over this view. nil -> no cursor rect, so the
@@ -475,7 +486,66 @@
         [self sendKeyName:mk[0] keyval:[mk[1] unsignedIntValue] string:@"" modifiers:[[held copy] autorelease] pressed:NO];
     }
 }
+// --- accessibility: the window is a group of the Linux app's elements (PortholeAccessibilityElement) ---
+- (void)setA11yMirror:(PortholeAccessibilityMirror *)mirror {
+    if (mirror == _a11yMirror) return;
+    [self forgetA11yWindow];   // its elements read the old one
+    _a11yMirror = mirror;
+    [PortholeAccessibilityElement attachView:self];
+}
+// Drops the window's copy and its elements; asked for afresh when next needed.
+- (void)forgetA11yWindow {
+    if (_a11yWindowRef) [_a11yMirror forgetWindow:_a11yWindowRef];
+    [PortholeAccessibilityElement forgetView:self];
+}
+// The window moved or changed size: what is in it may have moved in the app too.
+- (void)a11yFramesMoved {
+    if (_a11yWindowRef) [_a11yMirror refreshFramesOfWindow:_a11yWindowRef];
+}
+// Coming to the front: its copy is made fresh if it may have gone stale, or the app is asked which
+// window it is.
+- (void)a11yBecameKey {
+    if (_a11yWindowRef) [_a11yMirror warmWindowIfStale:_a11yWindowRef];
+    else [PortholeAccessibilityElement attachView:self];
+}
+- (long)a11yXid { return _xid; }
+- (BOOL)a11yPopup { return _popup; }
+- (NSRect)a11yScreenFrame {
+    return self.window ? [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]] : NSZeroRect;
+}
+- (NSMapTable *)a11yElements {
+    if (!_a11yElements) _a11yElements = [[NSMapTable strongToStrongObjectsMapTable] retain];
+    return _a11yElements;
+}
+- (BOOL)accessibilityIsIgnored { return NO; }
+- (NSArray *)accessibilityAttributeNames {
+    NSMutableArray *names = [[[super accessibilityAttributeNames] mutableCopy] autorelease];
+    for (NSString *name in @[NSAccessibilityRoleAttribute, NSAccessibilityRoleDescriptionAttribute,
+                             NSAccessibilityChildrenAttribute])
+        if (![names containsObject:name]) [names addObject:name];
+    return names;
+}
+- (id)accessibilityAttributeValue:(NSString *)attribute {
+    if ([attribute isEqualToString:NSAccessibilityRoleAttribute]) return NSAccessibilityGroupRole;
+    if ([attribute isEqualToString:NSAccessibilityRoleDescriptionAttribute])
+        return NSAccessibilityRoleDescription(NSAccessibilityGroupRole, nil);
+    if ([attribute isEqualToString:NSAccessibilityChildrenAttribute])
+        return [PortholeAccessibilityElement childrenOfView:self];
+    return [super accessibilityAttributeValue:attribute];
+}
+- (NSUInteger)accessibilityIndexOfChild:(id)child {
+    return [PortholeAccessibilityElement indexOfChild:child inView:self];
+}
+- (id)accessibilityHitTest:(NSPoint)point {
+    return [PortholeAccessibilityElement hitTest:point inView:self] ?: self;
+}
+- (id)accessibilityFocusedUIElement {
+    return [PortholeAccessibilityElement focusedElementInView:self] ?: self;
+}
 - (void)dealloc {
+    [PortholeAccessibilityElement forgetView:self];   // the mirror may be gone already
+    [_a11yElements release];
+    [_a11yWindowRef release];
     // balance the `retain` bitmap property's backing ivar
     [_heldKeys release];
     [_suppressedKeys release];
@@ -568,6 +638,8 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
         }
         _view = [[PortholeView alloc] initWithFrame:NSMakeRect(0,0,sz.width,sz.height)];
         _view.wid = wid; _view.session = session;
+        _view.xid = xid;
+        _view.popup = overrideRedirect;
         [_window setContentView:_view];
         [_window setAcceptsMouseMovedEvents:YES];
         [_window setDelegate:self];
@@ -606,7 +678,11 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
 // window and an unfocused parent dismisses its popups -- so establishing focus
 // on our normal windows keeps popups alive, and dropping focus (when the last
 // window loses key) dismisses them.
-- (void)windowDidBecomeKey:(NSNotification *)n { rds_window_focus_gained(_session, _wid); }
+- (void)windowDidBecomeKey:(NSNotification *)n {
+    rds_window_focus_gained(_session, _wid);
+    [_view a11yBecameKey];
+}
+- (void)windowDidMove:(NSNotification *)n { [_view a11yFramesMoved]; }
 - (void)windowDidResignKey:(NSNotification *)n {
     [_view releaseKeyboard];
     rds_window_focus_lost(_session, _wid);
@@ -646,6 +722,7 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
               selector:@selector(dragIdlePump) object:nil];
     if (getenv("PORTHOLE_RESIZELOG")) NSLog(@"[RESIZE] live-resize END -> configure");
     [self pumpConfigure];   // one reflow at the final size
+    [_view a11yFramesMoved];
 }
 - (void)dragIdlePump {
     if (getenv("PORTHOLE_RESIZELOG")) NSLog(@"[RESIZE] drag idle -> configure");
@@ -662,6 +739,7 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
     // Client-side anchored display always tracks the window at 60fps (cheap
     // contentsRect update; layer-hosting means AppKit never re-runs drawRect).
     [_view resizeSurfaceTo:[_view bounds].size];
+    if (!_inLiveResize) [_view a11yFramesMoved];   // a drag refreshes them once, at its end
     if (_inLiveResize) {
         // Two live-resize policies (PORTHOLE_RESIZE_MODE):
         //  freeze (default): suppress the round-trip during motion; reflow once
@@ -733,6 +811,7 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
 }
 - (void)windowWillClose:(NSNotification *)n {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(pumpConfigure) object:nil];
+    [_view forgetA11yWindow];
 }
 - (void)drawRGB:(NSData *)rgb rect:(NSRect)rect coding:(NSString *)coding rowstride:(NSInteger)stride {
     NSInteger x = (NSInteger)rect.origin.x, y = (NSInteger)rect.origin.y;
@@ -838,10 +917,34 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
 - (void)sendCombo:(NSArray *)mods keyname:(NSString *)keyname keyval:(uint32_t)keyval {
     [_view sendCombo:mods keyname:keyname keyval:keyval];
 }
+- (PortholeAccessibilityMirror *)accessibilityMirror { return _view.a11yMirror; }
+- (void)setAccessibilityMirror:(PortholeAccessibilityMirror *)mirror { _view.a11yMirror = mirror; }
+- (BOOL)accessibilityChanged:(NSString *)ref what:(NSString *)what claim:(BOOL)claim {
+    return [PortholeAccessibilityElement noteChange:what of:ref inView:_view claim:claim];
+}
++ (void)accessibilityChanged:(NSString *)ref what:(NSString *)what inWindows:(NSArray *)windows
+                    fallback:(PortholeWindow *)fallback {
+    BOOL told = NO;
+    for (PortholeWindow *w in windows) told = [w accessibilityChanged:ref what:what claim:NO] || told;
+    if (told || ![what isEqualToString:@"focus"]) return;
+    [fallback accessibilityChanged:ref what:what claim:YES];
+}
++ (NSDictionary *)accessibilityFocusEventFromReply:(NSDictionary *)reply mirror:(PortholeAccessibilityMirror *)mirror {
+    NSDictionary *element = [reply isKindOfClass:[NSDictionary class]] ? reply[@"element"] : nil;
+    if (![element isKindOfClass:[NSDictionary class]] || ![element[@"ref"] isKindOfClass:[NSString class]]) return nil;
+    if (mirror.focusedRef) return nil;
+    NSMutableDictionary *event = [[element mutableCopy] autorelease];
+    event[@"event"] = @"focus";
+    return event;
+}
+- (BOOL)knowsAccessibilityRef:(NSString *)ref {
+    return [ref isKindOfClass:[NSString class]] && [[_view a11yElements] objectForKey:ref] != nil;
+}
 - (BOOL)isKeyWindow { return [_window isKeyWindow]; }
 - (BOOL)isOnScreen { return [_window isVisible]; }
 - (void)remove {
     // Off the screen now, and no more delegate callbacks into a window the app has dropped.
+    [_view forgetA11yWindow];
     [_window setDelegate:nil];
     [_window orderOut:nil];
 }

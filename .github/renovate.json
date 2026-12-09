@@ -59,6 +59,19 @@
     },
     {
       "customType": "regex",
+      "description": "Recaulk, installed separately from clang22's own: the viewer subclasses its RecaulkAccessibilityElement and ships its stand-in dylib (lib/stand-in/libRecaulkAppKit.dylib) in every Porthole app's Contents/Frameworks. release.yml's build job installs this release before building Porthole.app.",
+      "managerFilePatterns": [
+        "/^components/recaulk/version$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\S+)\\s*$"
+      ],
+      "depNameTemplate": "Mavergreen/recaulk",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^(?<major>\\d{8})\\.(?<minor>\\d+)$"
+    },
+    {
+      "customType": "regex",
       "description": "Mavergreen's make, CI only: vm-test installs it in the 10.9 guest, which has no Command Line Tools and so no working make for the standalone-build test. Nothing of it ships, so a bump re-runs CI and releases nothing.",
       "managerFilePatterns": [
         "/^components/make/version$/"

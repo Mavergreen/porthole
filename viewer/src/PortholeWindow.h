@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import "remote_display.h"
+#import "PortholeAccessibilityMirror.h"
 
 BOOL PortholeIsGuestWindow(NSWindow *window);
 
@@ -45,6 +46,22 @@ BOOL PortholeIsGuestWindow(NSWindow *window);
 // The app resized this window itself (a prompt growing to fit its wrapped text): take that size,
 // keeping the top edge where it is. Ignored while the user is resizing it.
 - (void)appResizedTo:(NSSize)size;
+// The viewer's copy of the app's accessibility tree, which answers Mac accessibility questions
+// about this window's contents (not retained; nil = nobody, and the window is an empty group).
+// Given one, the window asks the app which of its windows it is, and warms its copy.
+@property(assign, nonatomic) PortholeAccessibilityMirror *accessibilityMirror;
+// The mirror's `changed` report, if it is about this window's contents: the Mac is told. With
+// `claim`, a focus report names an element here even when no window is known to hold it.
+- (BOOL)accessibilityChanged:(NSString *)ref what:(NSString *)what claim:(BOOL)claim;
+// The app delegate's share of the mirror's `changed` reports: each of `windows` is told, and a focus
+// none of them holds goes to `fallback` (the key window, else the main one), which claims it.
++ (void)accessibilityChanged:(NSString *)ref what:(NSString *)what inWindows:(NSArray *)windows
+                    fallback:(PortholeWindow *)fallback;
+// What had focus when the viewer connected (the `focus` reply), as a focus event for the mirror;
+// nil when the reply names nothing, or an event has said since.
++ (NSDictionary *)accessibilityFocusEventFromReply:(NSDictionary *)reply mirror:(PortholeAccessibilityMirror *)mirror;
+// Has this window made an element for this ref?
+- (BOOL)knowsAccessibilityRef:(NSString *)ref;
 // Top-left screen coordinate (y measured from the top) of this window's content
 // view -- used to place child popups at the right spot.
 - (NSPoint)contentTopLeftScreen;

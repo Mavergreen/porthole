@@ -3,6 +3,9 @@
 #import <Carbon/Carbon.h>   // RegisterEventHotKey (global Quick Access hotkey)
 #import "remote_display.h"
 #import "PortholeWindow.h"
+#import "PortholeAccessibilityClient.h"
+#import "PortholeAccessibilityElement.h"
+#import "PortholeAccessibilityMirror.h"
 #import "PortholeKeyboard.h"
 #import "PortholeAudioPlayer.h"
 #import "PortholeDeviceInventory.h"
@@ -137,6 +140,8 @@ static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication
     PortholeHostScreenState *_hostScreenState;
     NSMutableSet *_replyRecoveryWindows;
     BOOL _sessionEnded;
+    PortholeAccessibilityClient *_accessibility;   // answers for the app's windows, once its socket is up
+    PortholeAccessibilityMirror *_accessibilityCopy;   // its tree, which the windows answer from
 }
 
 - (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held
@@ -571,6 +576,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     PortholeWindow *w = [[PortholeWindow alloc] initWithSession:_session wid:wid frame:frame
                         overrideRedirect:overrideRedirect parentTopLeft:parentTopLeft title:title xid:xid];
     _windows[@(wid)] = w;
+    [self startAccessibilityIfOffered];
+    w.accessibilityMirror = _accessibilityCopy;
     if (!overrideRedirect && !_mainWid) _mainWid = wid;   // first normal window
     w.closeTellsApp = PortholeCloseTellsApp(wid == _mainWid, overrideRedirect);
     if (!overrideRedirect && action == PortholeWindowActivate) {
@@ -1119,6 +1126,39 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)editWindowChanged:(NSNotification *)note {
     [_menuController setLocalEditing:!PortholeIsGuestWindow(note.object)];
 }
+// A preset that opts into accessibility has the launcher forward the app's porthole-a11y socket
+// (before the app's first window). One client asks for every window, and one copy of the app's
+// tree answers for them all, kept current by the app's events; nothing the Mac asks waits on the
+// app. Asking for the focus at once connects, so the app's events flow from the start.
+- (void)startAccessibilityIfOffered {
+    if (_accessibility) return;
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                      [[self appSlug] stringByAppendingString:@"-a11y.sock"]];
+    struct stat info;
+    if (lstat(path.fileSystemRepresentation, &info) || !S_ISSOCK(info.st_mode)) return;
+    _accessibility = [[PortholeAccessibilityClient alloc] initWithSocketPath:path];
+    _accessibilityCopy = [[PortholeAccessibilityMirror alloc] initWithClient:_accessibility];
+    __block PortholeAppDelegate *delegate = self;   // the delegate outlives the client and the copy
+    _accessibility.eventHandler = ^(NSArray *events) { [delegate accessibilityEvents:events]; };
+    _accessibilityCopy.changed = ^(NSString *ref, NSString *what) { [delegate accessibilityChanged:ref what:what]; };
+    // `kill -USR1 <viewer pid>` puts the question costs in the log (syslog / Console).
+    [_accessibility logStatsOnSignal:SIGUSR1 to:^(NSString *line) { NSLog(@"%@", line); }];
+    [_accessibility send:@{@"op": @"focus"} reply:^(NSDictionary *reply) { [delegate accessibilityFocusFound:reply]; }];
+    for (PortholeWindow *w in [_windows allValues]) w.accessibilityMirror = _accessibilityCopy;
+}
+- (void)accessibilityEvents:(NSArray *)events {
+    [PortholeAccessibilityElement applyEvents:events toMirror:_accessibilityCopy];
+}
+// What had focus when the viewer connected, unless an event has said since.
+- (void)accessibilityFocusFound:(NSDictionary *)reply {
+    NSDictionary *event = [PortholeWindow accessibilityFocusEventFromReply:reply mirror:_accessibilityCopy];
+    if (event) [self accessibilityEvents:@[event]];
+}
+// A change in the copy, told to the window it is about; focus nobody claims, to the focused window.
+- (void)accessibilityChanged:(NSString *)ref what:(NSString *)what {
+    [PortholeWindow accessibilityChanged:ref what:what inWindows:[_windows allValues]
+                                fallback:[self keyOPWindow] ?: (_mainWid ? _windows[@(_mainWid)] : nil)];
+}
 - (PortholeWindow *)keyOPWindow {
     for (PortholeWindow *w in [_windows allValues]) if ([w isKeyWindow]) return w;
     return nil;
@@ -1532,7 +1572,9 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     if (_lockHotKeyRef) UnregisterEventHotKey(_lockHotKeyRef);
     [_pbTimer invalidate];
     rds_destroy(_session);
-    [_windows release];
+    [_windows release];   // before the copy their views read
+    _accessibilityCopy.changed = nil; [_accessibilityCopy release];
+    _accessibility.eventHandler = nil; [_accessibility release];
     [_hiddenMenuPopups release];
     [_titles release];
     _remoteMenu.delegate = nil; [_remoteMenu stop];
