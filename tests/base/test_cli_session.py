@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
+import importlib.util
 
 HELPER = os.environ.get('PORTHOLE_CLI_SESSION_HELPER') or str(
     Path(__file__).resolve().parents[2] / 'base' / 'porthole-cli-session.py')
@@ -41,6 +43,14 @@ class CliSessionTests(unittest.TestCase):
         self.assertEqual(result.stderr, b'oops\n')
         self.assertEqual(result.returncode, 7)
 
+    def test_the_parent_is_started_without_forking_a_process_that_may_have_threads(self):
+        # Python 3.12+ warns, and the child may deadlock, when a threaded process forks. On the
+        # Mac the caller's two failed connects leave it so (Python 3.15 said so here): the parent
+        # is spawned afresh. Any warning at all is an error here.
+        self.env['PYTHONWARNINGS'] = 'error'
+        result = self.run_cli('warned', 'sh', '-c', 'echo fine; exit 3')
+        self.assertEqual((result.stdout, result.stderr, result.returncode), (b'fine\n', b'', 3))
+
     def test_a_missing_program_says_so(self):
         result = self.run_cli('missing', '/nonexistent/op')
         self.assertEqual(result.returncode, 127)
@@ -72,6 +82,25 @@ class CliSessionTests(unittest.TestCase):
         again = self.run_cli('named', 'sh', '-c', 'echo $PPID').stdout.strip()
         first = self.run_cli('named', 'sh', '-c', 'echo $PPID').stdout.strip()
         self.assertEqual(again, first)
+
+    def test_the_parent_is_spawned_leading_its_session_where_the_platform_can(self):
+        # Review7 M10: until a spawned interpreter has run setsid itself, a Ctrl-C or a closed
+        # terminal could reach it. POSIX_SPAWN_SETSID closes that window (glibc 2.26+); macOS has
+        # none, and gets the setsid in serve as before.
+        spec = importlib.util.spec_from_file_location('porthole_cli_session', HELPER)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        for platform_has_it in (True, False):
+            asked = []
+
+            def spawn(program, argv, env, **kw):
+                asked.append(kw.get('setsid', False))
+                if kw.get('setsid') and not platform_has_it:
+                    raise NotImplementedError('posix_spawn: setsid unavailable on this platform')
+                return 99999
+            with mock.patch.object(cli.os, 'posix_spawn', spawn):
+                cli.start_parent(os.path.join(self.runtime.name, 'p.sock'), 'Terminal', 1)
+            self.assertEqual(asked, [True] if platform_has_it else [True, False])
 
     def test_a_bad_session_key_is_refused(self):
         self.assertNotEqual(self.run_cli('../x', 'true').returncode, 0)

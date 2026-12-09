@@ -43,6 +43,15 @@ def session_dir():
     return path
 
 
+def warn(message):
+    """To the system log: the parent's own stderr is /dev/null, so as never to hold the caller's."""
+    try:
+        import syslog
+        syslog.syslog(syslog.LOG_WARNING, message)
+    except Exception:
+        pass
+
+
 def set_process_name(name):
     libc = ctypes.util.find_library('c')
     if not libc or not hasattr(ctypes.CDLL(libc), 'prctl'):
@@ -165,7 +174,10 @@ def serve(listener, idle_seconds):
 
 
 def start_parent(path, name, idle_seconds):
-    """Bind the socket here, so the caller can connect at once, then detach the parent."""
+    """Bind the socket here, so the caller can connect at once, then start the parent: spawned
+    afresh, never forked from here. By now the caller has tried to connect, and a process that
+    may have threads (on macOS a failed connect can leave one a moment) must not fork: its child
+    may deadlock, and Python 3.12+ warns."""
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         os.unlink(path)
@@ -174,25 +186,34 @@ def start_parent(path, name, idle_seconds):
     listener.bind(path)
     os.chmod(path, 0o600)
     listener.listen(16)
-    if os.fork() == 0:
-        # The parent must lead its own session and stay alive: 1Password identifies a caller by
-        # its session (getsid) and names the session leader. A leader that exited (a double
-        # fork) makes 1Password drop the connection.
-        os.setsid()
-        null = os.open(os.devnull, os.O_RDWR)
-        for target in (0, 1, 2):
-            os.dup2(null, target)
-        leader = os.environ.get('PORTHOLE_CLI_SESSION_LEADER', LEADER)
-        if os.access(leader, os.X_OK):
-            os.set_inheritable(listener.fileno(), True)
+    # The parent must lead its own session and stay alive: 1Password identifies a caller by its
+    # session (getsid) and names the session leader. A leader that exited (a double fork) makes
+    # 1Password drop the connection. So the very process spawned leads the session: from its
+    # first instruction where posix_spawn can say so (POSIX_SPAWN_SETSID: glibc 2.26+), so no
+    # Ctrl-C or closed terminal of the caller's reaches it meanwhile; else it starts the session
+    # itself, first thing in serve (older macOS, 10.9 here, has no POSIX_SPAWN_SETSID; 10.15+
+    # has it, and CPython uses it where the running system does). Spawned, nothing of it is
+    # ours to wait for: it outlives us. (posix_spawn and setsid= are Python 3.8+; this file's
+    # floor is 3.9, for socket.send_fds and recv_fds.)
+    args = [os.path.abspath(__file__), 'serve', str(listener.fileno()), path, name, str(idle_seconds)]
+    leader = os.environ.get('PORTHOLE_CLI_SESSION_LEADER', LEADER)
+    programs = ([leader] if os.access(leader, os.X_OK) else []) + [sys.executable]
+    quiet = [(os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDWR, 0),
+             (os.POSIX_SPAWN_DUP2, 0, 1), (os.POSIX_SPAWN_DUP2, 0, 2)]
+    os.set_inheritable(listener.fileno(), True)
+    try:
+        for program in programs:
             try:
-                os.execv(leader, [leader, os.path.abspath(__file__), 'serve',
-                                  str(listener.fileno()), path, name, str(idle_seconds)])
+                try:
+                    os.posix_spawn(program, [program] + args, os.environ, file_actions=quiet, setsid=True)
+                except NotImplementedError:
+                    os.posix_spawn(program, [program] + args, os.environ, file_actions=quiet)
+                return
             except OSError:
-                pass
-        serve_and_clean_up(listener, path, name, idle_seconds)
-        os._exit(0)
-    listener.close()
+                if program == programs[-1]:
+                    raise
+    finally:
+        listener.close()
 
 
 def serve_and_clean_up(listener, path, name, idle_seconds):
@@ -259,6 +280,11 @@ def main(args):
     if len(args) >= 4 and args[0] == 'run':
         return run(args[1], args[2], args[3:])
     if len(args) == 5 and args[0] == 'serve':
+        try:
+            os.setsid()   # the session's leader: see start_parent
+        except PermissionError:
+            if os.getsid(0) != os.getpid():   # not spawned leading it: a group leader can't
+                warn('porthole-cli-session: the parent leads no session; 1Password may ask again')
         listener = socket.socket(fileno=int(args[1]))
         serve_and_clean_up(listener, args[2], args[3], float(args[4]))
         return 0
