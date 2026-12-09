@@ -153,5 +153,5 @@ print('ok')
 PY
   echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"5 Mac keystroke labels in 5 files"* ]]
+  [[ "$output" == *"5 Mac keystroke labels in 5 files"* ]] || false
 }

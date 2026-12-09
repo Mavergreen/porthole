@@ -285,12 +285,12 @@ file_dialog_env() {
 @test "an app whose file dialogs aren't ready still doesn't start" {
   run file_dialog_env -u PORTHOLE_A11Y_PRIME
   [ "$status" -eq 1 ]
-  [[ "$output" == *"native file dialogs did not become ready"* ]]
-  [[ "$output" != *"app starts"* ]]
+  [[ "$output" == *"native file dialogs did not become ready"* ]] || false
+  [[ "$output" != *"app starts"* ]] || false
 }
 
 @test "a priming run's app starts without file dialogs, so its layout can be saved" {
   run file_dialog_env PORTHOLE_A11Y_PRIME=1
   [ "$status" -eq 0 ]
-  [[ "$output" == *"app starts"* ]]
+  [[ "$output" == *"app starts"* ]] || false
 }

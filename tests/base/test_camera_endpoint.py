@@ -1,3 +1,4 @@
+# platform: host-agnostic -- runs in the Linux guest or its build
 """The camera node takes a Mac frame in whichever format its size says."""
 import os
 import sys

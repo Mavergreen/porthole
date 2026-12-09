@@ -35,7 +35,12 @@ wrap=
 case $session in
   '') ;;
   terminal)
-    sid=$(perl -e 'print syscall(310, 0)')   # getsid(0); every macOS has perl, not every one python
+    # getsid(0). macOS: syscall 310 through perl (every macOS has perl, not every one python, and its
+    # ps has no sid). 310 is another call on Linux, where the tests run, and its ps knows sid.
+    case $(uname -s) in
+      Darwin) sid=$(perl -e 'print syscall(310, 0)') ;;
+      *) sid=$(ps -o sid= -p $$ | tr -d ' ') ;;
+    esac
     born=$(ps -o lstart= -p "$sid" 2>/dev/null | cksum | cut -d' ' -f1)
     case ${TERM_PROGRAM:-} in
       iTerm.app) label=iTerm2 ;; Apple_Terminal) label=Terminal ;; *) label=Terminal ;;

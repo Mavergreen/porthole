@@ -372,7 +372,7 @@ a11y_gen() {  # a11y_gen EXTRA_CONF_LINES... ; sets $d, leaves the child/launche
 @test "ACCESSIBILITY=no leaves them out" {
   cd "${BATS_TEST_DIRNAME}/.."
   a11y_gen ACCESSIBILITY=no
-  ! grep -rq 'porthole_a11y\|a11y.sock\|QT_ACCESSIBILITY\|force-renderer-accessibility\|at-spi-bus-launcher' "$d"
+  ! grep -rq 'porthole_a11y\|a11y.sock\|QT_ACCESSIBILITY\|force-renderer-accessibility\|at-spi-bus-launcher' "$d" || false
   rm -rf "$d"
 }
 
@@ -444,7 +444,7 @@ a11y_gen() {  # a11y_gen EXTRA_CONF_LINES... ; sets $d, leaves the child/launche
   cd "${BATS_TEST_DIRNAME}/.."
   a11y_gen EXTRA_VOLUMES=demo-cli:/cfg
   grep -q "^EXTRA_VOLUMES='demo-cli:/cfg'" "$d/demo.container"
-  ! grep -rq '/var/lib/porthole-a11y\|structure\.json' "$d"
+  ! grep -rq '/var/lib/porthole-a11y\|structure\.json' "$d" || false
   rm -rf "$d"
 }
 
@@ -455,7 +455,7 @@ a11y_gen() {  # a11y_gen EXTRA_CONF_LINES... ; sets $d, leaves the child/launche
   run ./bin/generate-viewer "$d/demo.conf" --out "$d"
   rm -rf "$d"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"ACCESSIBILITY must be yes or no"* ]]
+  [[ "$output" == *"ACCESSIBILITY must be yes or no"* ]] || false
 }
 
 @test "an accessible menu-producer preset starts the bus once" {
@@ -469,6 +469,6 @@ a11y_gen() {  # a11y_gen EXTRA_CONF_LINES... ; sets $d, leaves the child/launche
 @test "a preset with neither MENU_PRODUCER nor ACCESSIBILITY gets no a11y bus, toolkit settings or bridge" {
   cd "${BATS_TEST_DIRNAME}/.."
   a11y_gen
-  ! grep -rq 'at-spi-bus-launcher\|QT_ACCESSIBILITY\|porthole_a11y.py\|a11y.sock' "$d"
+  ! grep -rq 'at-spi-bus-launcher\|QT_ACCESSIBILITY\|porthole_a11y.py\|a11y.sock' "$d" || false
   rm -rf "$d"
 }
