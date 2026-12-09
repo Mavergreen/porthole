@@ -3,7 +3,8 @@
 # Python unit suites that need no guest: the menu daemon's core and the per-terminal CLI
 # session helper. They use plain asserts and unittest, so no pytest is needed.
 
-setup() { ROOT="$BATS_TEST_DIRNAME/.."; }
+# No __pycache__ in the source tree: release.yml's build checks that the tests wrote nothing there.
+setup() { ROOT="$BATS_TEST_DIRNAME/.."; export PYTHONDONTWRITEBYTECODE=1; }
 
 @test "the menu daemon's core passes its tests" {
   run python3 - "$ROOT/menu-daemon-tests/test_menu_daemon.py" <<'PY'
