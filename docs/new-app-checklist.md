@@ -116,6 +116,64 @@ full. The Linux side's stand-ins for Mac devices stay at 100%.
 - [ ] **Its log is quiet**: the viewer's syslog lines and the guest's
       `$XDG_RUNTIME_DIR/porthole-*.log` show no repeating errors.
 
+## Accessibility
+
+Check these in a trial app built with `ACCESSIBILITY=yes` in its recipe. The base image must
+carry `porthole_a11y.py` and xdotool. Accessibility Inspector, or any AX client, reads the
+viewer. On the Linux side, `$XDG_RUNTIME_DIR/porthole-a11y.log` logs each question with its time.
+
+- [ ] **The Inspector names what is under the pointer.** Hover the app's controls: the role, title
+      and highlight match the control, on the main window and after moving it. Check the X
+      window's size first (`xdotool getwindowgeometry`): frames and hits are only as right as the
+      window's geometry, and a window taller than the screen puts them in the wrong place.
+- [ ] **Setting a field's value counts with the app.** Set AXValue on a sign-in or search
+      field: the text appears and the app reacts (a button enables, a list filters). Record
+      whether the direct write took or the service typed (the reply's `typed`); a toolkit
+      whose direct write doesn't reach the app belongs in `TYPE_TOOLKITS`. Never test in a field
+      that sends (a message composer) with Return.
+- [ ] **It reads on its very first launch.** Remove the app's `<slug>-a11y` volume and run its
+      `--prepare`. A `<container>-prime` container comes and goes (`docker events`), and the
+      volume then holds `structure.json`. Grep that file for the window title, anything you
+      typed, and any message or list text on screen: none may be there, only structure and the
+      labels of controls. Then launch the app: within a second of its window showing, the
+      Inspector (or axprobe) finds the sign-in or first-run screen's fields, with their labels.
+- [ ] **Every role and state the app uses has a tested Mac mapping.** Dump a `subtree` of each
+      main screen (first run, main window, a dialog, settings) and list every AT-SPI role and
+      the states that change its presentation (editable, multi line, focusable, selected,
+      enabled/sensitive, expandable). Each pair must map on purpose to a Mac role that 10.9
+      VoiceOver can operate, and its attributes must hold up:
+      - rows and the tables, lists and outlines that hold them answer AXRows, AXVisibleRows,
+        AXSelectedRows and AXIndex, even when the rows sit inside a wrapper;
+      - only the editable root is a text field or text area, never the paragraphs inside it;
+      - nothing is AXWebArea, and no raw role name is spoken;
+      - nothing reads "dimmed" unless the app disabled it;
+      - unnamed buttons and focus stops get a name from the app, or are queued.
+
+      Every new or changed mapping gets a test: the mapping itself in `tests/base/test_a11y_core.py`,
+      the shape the app sends in `tests/base/test_a11y_adapter.py`, and the attributes VoiceOver
+      reads in `viewer/tests/test_accessibility_element.m`. A role the app uses with no deliberate
+      mapping is a finding.
+- [ ] **Real VoiceOver can operate the app**, not just an Inspector. With VoiceOver on, and
+      launched with `open`:
+      - VO-arrows move through every area of the window;
+      - lists and tables walk row by row with each row's text read;
+      - pressing (VO-Space) opens what it should;
+      - typing echoes characters and words, and arrows read characters and words as the cursor
+        moves;
+      - Tab moves focus and VoiceOver follows it at once;
+      - menus read with their shortcuts.
+
+      VoiceOver should never answer "busy" while you move. While it sits idle on the window, the
+      viewer's CPU and question rate stay flat. A failing step is a finding, even when the
+      Inspector shows the right tree.
+- [ ] **Zoom magnification follows typing** with "Follow keyboard focus" on.
+- [ ] **Questions stay quick.** After a sweep, `kill -USR1 <viewer pid>` logs
+      `[A11Y] count … p95 … worst … requests … worst … stalls>100ms …`. A stall is a whole
+      AppKit request (every question in one turn of the main run loop), not one question. A
+      preset turns accessibility on by default only when the question p95 is under 10 ms, no
+      request goes over 100 ms, and startup and idle CPU are within 10% of off. Record the
+      numbers, and the app, in the queue.
+
 ## Exploratory pass (maintainer)
 
 After the list, the maintainer uses the app for real and notes anything that
