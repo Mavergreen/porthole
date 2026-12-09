@@ -81,7 +81,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       qt5-xdgdesktopportal-platformtheme qt6-xdgdesktopportal-platformtheme \
       python3-dbus python3-gi python3-lz4 \
       gnome-keyring libsecret-1-0 \
-      at-spi2-core python3-pyatspi \
+      at-spi2-core python3-pyatspi xdotool \
     # xpra (the display server the Porthole client speaks to) is not in Debian; pull from xpra.org
     # and PIN it -- the native client is written against a specific xpra wire protocol, so an
     # unpinned install could drift to an incompatible xpra. xpra.org's trixie repo retains old
@@ -107,6 +107,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # The AT-SPI menu daemon (ours) + the Mac/CSS system-font alias (no font data). Present in every
 # viewer; a per-app recipe only enables the daemon (MENU_PRODUCER) -- it does not re-ship these.
 COPY --chmod=755 porthole-menu-daemon.py /usr/local/bin/porthole-menu-daemon.py
+# The accessibility service (porthole_a11y.py): answers the viewer's questions about the app's
+# AT-SPI tree; a preset with accessibility on starts it from the child script. Its saved-structure
+# store (porthole_a11y_structure.py) sits beside it, where it imports it from.
+COPY porthole_a11y.py porthole_a11y_structure.py /usr/local/lib/
+# Where that store lives: a per-app volume mounts here, inheriting this ownership (the app user is uid 1000).
+RUN install -d -o 1000 -g 1000 /var/lib/porthole-a11y
 COPY mac-fonts.conf /etc/fonts/conf.d/09-mac-fonts.conf
 COPY porthole_camera_endpoint.py porthole_camera_session.py porthole_camera_access.py /usr/local/lib/
 COPY camera/porthole-camera.portal /usr/share/xdg-desktop-portal/portals/

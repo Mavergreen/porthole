@@ -34,3 +34,21 @@ PY
   echo "$output"
   [ "$status" -eq 0 ]
 }
+
+@test "the guest accessibility service's core passes its tests" {
+  cd "$ROOT" && run python3 -m unittest tests/base/test_a11y_core.py
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the guest accessibility service's AT-SPI adapter and socket pass their tests" {
+  cd "$ROOT" && run python3 -m unittest tests/base/test_a11y_adapter.py
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the guest accessibility service's saved structure passes its tests" {
+  cd "$ROOT" && run python3 -m unittest tests/base/test_a11y_structure.py
+  echo "$output"
+  [ "$status" -eq 0 ]
+}

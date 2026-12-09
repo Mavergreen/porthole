@@ -46,6 +46,7 @@ cp "$ROOT/base/porthole-desktop-state" "$CTX/porthole-desktop-state"
 cp "$ROOT/base/porthole_camera_endpoint.py" "$ROOT/base/porthole_camera_session.py" \
    "$ROOT/base/porthole_camera_access.py" "$CTX/"
 cp -R "$ROOT/base/camera" "$CTX/camera"
+cp "$ROOT/base/porthole_a11y.py" "$ROOT/base/porthole_a11y_structure.py" "$CTX/"
 cp "$ROOT/base/porthole_device_endpoints.py" "$ROOT/base/porthole_device_session.py" "$CTX/"
 cp "$ROOT/base/porthole-cli-session.py" "$CTX/"
 cp "$ROOT/base/porthole-notification-replies.py" "$CTX/porthole-notification-replies.py"
@@ -117,6 +118,16 @@ tar -C "$ROOT" -cf - tests/base/test_device_endpoints.py tests/base/test_device_
     chmod -R a+rX /tmp/porthole-audio-test
     cd /tmp/porthole-audio-test
     runuser -u nobody -- env PYTHONPATH=/usr/local/lib python3 -m unittest discover -s tests/base -v'
+
+# The installed accessibility service's D-Bus batches against a real peer that never answers:
+# a late call must come back as a timeout, never as a cancelled call taken for an answer.
+tar -C "$ROOT" -cf - tests/base/test_a11y_giobus.py |
+  docker run --rm -i --network none --entrypoint sh "$1" -ec '
+    mkdir /tmp/porthole-a11y-test
+    tar -xf - -C /tmp/porthole-a11y-test
+    cd /tmp/porthole-a11y-test
+    PORTHOLE_A11Y_MODULE=/usr/local/lib/porthole_a11y.py \
+      dbus-run-session -- python3 tests/base/test_a11y_giobus.py -v'
 
 # Exercise the installed per-terminal CLI session helper, led by its named interpreter.
 tar -C "$ROOT" -cf - tests/base/test_cli_session.py |
