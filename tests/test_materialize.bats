@@ -117,6 +117,18 @@ EOF
     "$APPS/Linux Thunderbird.app/Contents/Frameworks/libRecaulkAppKit.dylib"
 }
 
+@test "the app carries the outside accessibility reader beside its engine binary" {
+  fake="$APPS/engine/Contents/MacOS/Porthole"; mkdir -p "${fake%/*}"
+  printf '#!/bin/sh\nexit 0\n' > "$fake"; chmod +x "$fake"
+  printf '#!/bin/sh\nexit 0\n' > "$APPS/engine/Contents/MacOS/porthole-a11y-reader"
+  chmod +x "$APPS/engine/Contents/MacOS/porthole-a11y-reader"
+  PORTHOLE_ENGINE_BIN="$fake" "$ENGINE/bin/porthole" \
+    materialize "$ENGINE/examples/thunderbird.conf" --apps-dir "$APPS" >/dev/null
+  B="$APPS/Linux Thunderbird.app/Contents/MacOS"
+  [ -x "$B/porthole-a11y-reader" ] || false
+  cmp "$APPS/engine/Contents/MacOS/porthole-a11y-reader" "$B/porthole-a11y-reader" || false
+}
+
 # Icons: fixtures from our own penguin; logger stubbed to a file; both caches in the temp dir.
 icon_setup() {
   command -v sips >/dev/null 2>&1 || skip "needs sips (macOS)"

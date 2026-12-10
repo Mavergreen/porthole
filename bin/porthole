@@ -699,6 +699,9 @@ if [ -x "$ENGINE_BIN" ]; then
     mkdir -p "$BUNDLE/Contents/Frameworks"
     cp -R "$_frameworks/." "$BUNDLE/Contents/Frameworks/"
   fi
+  # ...and the outside accessibility reader beside it, which `porthole check-a11y` runs.
+  _reader="$(dirname "$ENGINE_BIN")/porthole-a11y-reader"
+  if [ -x "$_reader" ]; then install -m 0755 "$_reader" "$BUNDLE/Contents/MacOS/porthole-a11y-reader"; fi
 else
   echo "porthole: engine binary not at $ENGINE_BIN -- the app won't launch until re-materialized with Porthole installed" >&2
 fi

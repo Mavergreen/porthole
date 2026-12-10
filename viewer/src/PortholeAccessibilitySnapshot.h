@@ -14,7 +14,9 @@
 // description for `named`, enabled/focused/selected/expanded for states, position and size for the
 // frame, children, and for text its length, selection and line count) and accessibilityActionNames.
 // A role, subrole or action outside the vocabulary is "other"; an attribute outside it is left out.
-// A ref is each element's PortholeRef, where it is a live service ref (saved structure's are null).
+// A ref is each element's PortholeRef (the group's is its window's), where it is a live service ref
+// (saved structure's are null). Each node is reduced as the outside reader's are
+// (PortholeAccessibilityReduction.h).
 // The frame is in screen points from the top left of the main screen, as an outside reader sees it.
 // Its questions are not logged (PortholeQuestionLog).
 NSDictionary *PortholeAccessibilityInsideSnapshot(id root);
@@ -57,8 +59,10 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute);
 //   PortholeCheckMode       settable: "off", "observe", "act"
 //   PortholeQuestionLog     the question log, as JSON
 //   PortholeCheckStats      the client's stats counts and "refused", as JSON
-// Only PortholeCheckMode is listed in the group's accessibilityAttributeNames (ruling R7): a tool
-// reading every listed attribute (Accessibility Inspector) never walks the tree or asks the service.
+//   PortholeRef             the Linux window's live ref, as each element answers its own
+// Only PortholeCheckMode and PortholeRef are listed in the group's accessibilityAttributeNames
+// (ruling R7): a tool reading every listed attribute (Accessibility Inspector) never walks the tree
+// or asks the service.
 // The rest are answered when asked for by name.
 NSArray *PortholeAccessibilityCheckAttributes(void);
 NSArray *PortholeAccessibilityCheckListedAttributes(void);

@@ -104,6 +104,7 @@ set(PORTHOLE_ACCESSIBILITY_SOURCES
   src/PortholeAccessibilityElement.m
   src/PortholeAccessibilityGeometry.m
   src/PortholeAccessibilityMirror.m
+  src/PortholeAccessibilityReduction.m
   src/PortholeAccessibilitySnapshot.m)
 set(PORTHOLE_VIEWER_SOURCES
   ${PORTHOLE_ACCESSIBILITY_SOURCES}
@@ -180,6 +181,19 @@ endif()
 
 # Prove the shipped binary stays 10.9-safe (x86_64, min-10.9, no post-10.9 imports).
 mavericks_assert_binary_compatible(Porthole)
+
+# --- the outside reader: a running viewer's accessibility through the AX API, as VoiceOver reads
+# it, for `porthole check-a11y`. Ships beside the viewer in Porthole.app/Contents/MacOS (copied in
+# after each build), and bin/porthole materialize copies it into each app beside its engine binary.
+set(PORTHOLE_READER_SOURCES src/PortholeAccessibilityReader.m src/PortholeAccessibilityReduction.m)
+add_executable(porthole-a11y-reader tools/a11y-reader.m ${PORTHOLE_READER_SOURCES})
+target_include_directories(porthole-a11y-reader PRIVATE src)
+target_link_libraries(porthole-a11y-reader PRIVATE ${COCOA_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+mavericks_assert_binary_compatible(porthole-a11y-reader)
+add_dependencies(Porthole porthole-a11y-reader)
+add_custom_command(TARGET Porthole POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:porthole-a11y-reader>" "$<TARGET_BUNDLE_CONTENT_DIR:Porthole>/MacOS/"
+  VERBATIM)
 
 # --- headless protocol probe (drives the remote_display C API, no window server) ---
 add_executable(porthole-probe tools/probe.m ${RDS_XPRA_SOURCES})
@@ -311,6 +325,18 @@ target_compile_definitions(test_accessibility_snapshot PRIVATE PORTHOLE_A11Y_VOC
 porthole_use_recaulk_standin(test_accessibility_snapshot)
 target_link_libraries(test_accessibility_snapshot PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 add_test(NAME accessibility_snapshot COMMAND test_accessibility_snapshot)
+
+# --- the outside reader, over an in-process window; "live": through the real AX API (77: skipped
+# when this process may not use accessibility, as on a runner nobody allowed) ---
+add_executable(test_a11y_reader tests/test_a11y_reader.m src/PortholeAccessibilityReader.m src/PortholeWindow.m src/PortholeKeyboard.m
+  src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
+target_include_directories(test_a11y_reader PRIVATE src)
+target_compile_definitions(test_a11y_reader PRIVATE PORTHOLE_A11Y_VOCABULARY="${PORTHOLE_A11Y_VOCABULARY}")
+porthole_use_recaulk_standin(test_a11y_reader)
+target_link_libraries(test_a11y_reader PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
+add_test(NAME a11y_reader COMMAND test_a11y_reader)
+add_test(NAME a11y_reader_live COMMAND test_a11y_reader live)
+set_tests_properties(a11y_reader_live PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
 
 # --- launch wire unit test (pipes; no launcher, no container) ---
 add_executable(test_launch_wire tests/test_launch_wire.m src/PortholeLaunchSession.m)
