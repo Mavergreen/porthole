@@ -71,6 +71,12 @@ short, by its limit or its deadline, is a partial answer, truncated; one whose r
 in time is late. A record read after the walk that was late (an editable region's text, put
 together from its parts) is left out, and the walk truncated.
 
+`snapshot` ({"xid"}) is a check's view of a window (porthole check-a11y): the same walk under the
+X window's AT-SPI window, reduced to porthole_a11y_check's string-free schema (reduce_records):
+{"snapshot": node}, plus "partial": true for a walk cut short; no window there answers gone. It
+holds no name, text or value, only whether a node is named and its text's length and lines. It is
+background work too.
+
 Gone and late are never the same answer. A question about a node that has left the app answers
 {"gone": true}: its own object said so, never a part of it read on the way. One the app didn't
 answer in time, {"late": true}. `extents` answers each ref's box (null for one there without a
@@ -754,6 +760,64 @@ def _op_subtree(request, adapter):
     return {'records': records, 'truncated': truncated}
 
 
+def _node_text(r):
+    """A record's text as the snapshot has it: its length, selection [start, length] and line
+    count; a password's length only."""
+    if r.get('length') is None:
+        return None
+    text, sel = r.get('value'), r.get('selection')
+    return {'length': r['length'],
+            'selection': None if sel is None else [sel[0], sel[1] - sel[0]],
+            'lines': text.count('\n') + 1 if isinstance(text, str) else None}
+
+
+def _snapshot_node(r, path, labelled):
+    box = r.get('extents')
+    return {'ref': r['ref'], 'path': path, 'role': r.get('atspi_role') or 'unknown', 'subrole': None,
+            'named': bool(r.get('label')) or r['ref'] in labelled,
+            'states': sorted(r.get('states') or ()),
+            'actions': [a.lower() for a in r.get('actions') or ()],
+            'frame': list(box) if box is not None and len(box) == 4 else None,
+            'attrs': [], 'text': _node_text(r), 'children': []}
+
+
+def reduce_records(records):
+    """A walk's records (subtree's, the window's first) as porthole_a11y_check's string-free
+    snapshot: AT-SPI role and state names, action names in lower case (as a press reads them),
+    whether it has a name or a label saying what it is (`named`, never the name), its frame, and
+    its text's length, selection and line count. Its children are those walked, in order; `path`
+    is their indices from the window. None for no records."""
+    if not records:
+        return None
+    by_ref = {}
+    for r in records:
+        by_ref.setdefault(r['ref'], r)
+    labelled = {t for r in records for t in r.get('label_for') or ()}
+    root = _snapshot_node(records[0], '', labelled)
+    placed, stack = {records[0]['ref']}, [(records[0], root)]
+    while stack:   # not recursive: a web page nests deeper than Python's stack
+        r, node = stack.pop()
+        for c in r.get('children') or ():
+            if c in placed or c not in by_ref:
+                continue
+            placed.add(c)
+            kid = _snapshot_node(by_ref[c], '%s%d' % (node['path'] + '/' if node['path'] else '',
+                                                      len(node['children'])), labelled)
+            node['children'].append(kid)
+            stack.append((by_ref[c], kid))
+    return root
+
+
+def _op_snapshot(request, adapter):
+    window = adapter.window(_field(request, 'xid', int))
+    if window is None:
+        raise Gone()
+    records, truncated = subtree_records(adapter, window, SNAPSHOT_LIMIT)
+    if truncated and not records:   # its window didn't answer in time: no answer, not an empty one
+        raise Timeout()
+    return dict({'snapshot': reduce_records(records)}, **({'partial': True} if truncated else {}))
+
+
 def window_key(adapter, window):
     """Where a saved structure is kept: the window's role and its index among the app's showing
     top-level windows of that role. Never its title."""
@@ -936,13 +1000,13 @@ OPS = {
     'focus': _op_focus, 'text': _op_text, 'range_extents': _op_range_extents,
     'offset_at': _op_offset_at, 'line': _op_line, 'set_value': _op_set_value,
     'set_selection': _op_set_selection, 'press': _op_press, 'focus_element': _op_focus_element,
-    'subtree': _op_subtree, 'extents': _op_extents,
+    'subtree': _op_subtree, 'extents': _op_extents, 'snapshot': _op_snapshot,
 }
 
 
 # What only fetches in the background, nothing waiting on it: answered after the rest waiting
 # with it (Server).
-BACKGROUND_OPS = frozenset(('subtree', 'extents', 'provisional'))
+BACKGROUND_OPS = frozenset(('subtree', 'extents', 'provisional', 'snapshot'))
 
 
 def _background(line):
@@ -1125,6 +1189,7 @@ MAX_IN_FLIGHT = 64
 FINGERPRINT_LIMIT = 500
 FINGERPRINT_DEADLINE = 0.25
 WARM_LIMIT = 2000          # showing records a window's warm-up (and its confirm walk) starts with
+SNAPSHOT_LIMIT = 5000      # showing records a check's snapshot walks: a window, by BATCH_DEADLINE
 STRUCTURE_PATH = '/var/lib/porthole-a11y/structure.json'
 
 REGISTRY = 'org.a11y.atspi.Registry'

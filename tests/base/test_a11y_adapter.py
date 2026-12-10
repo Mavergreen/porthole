@@ -14,6 +14,10 @@ _spec = importlib.util.spec_from_file_location(
     'porthole_a11y', Path(__file__).resolve().parents[2] / 'base' / 'porthole_a11y.py')
 a11y = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(a11y)
+_check_spec = importlib.util.spec_from_file_location(
+    'porthole_a11y_check', Path(__file__).resolve().parents[2] / 'base' / 'porthole_a11y_check.py')
+check = importlib.util.module_from_spec(_check_spec)
+_check_spec.loader.exec_module(check)
 
 ROOT, NULL = a11y.ROOT_PATH, a11y.NULL_PATH
 BUS = ':1.7'
@@ -1323,6 +1327,141 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(list(out['extents']), [ref(b) for b in buttons[:200]])
         self.assertEqual(out['late'], [ref(b) for b in buttons[200:]])
         self.assertEqual(out['gone'], [])
+
+
+class SnapshotTests(unittest.TestCase):
+    """snapshot: a window reduced to the check's string-free schema, from the subtree walk."""
+
+    def window(self):
+        self.send = Node('push button', name='Send', states={'showing', 'enabled', 'focusable'},
+                         actions=['click'], extents=(10, 20, 30, 40))
+        self.blank = Node('push button', states={'showing', 'enabled'}, actions=['Press'])
+        self.rows = [Node('list item', name='Chat %d' % i, states={'showing', 'selected'} if i else {'showing'})
+                     for i in range(3)]
+        self.chats = Node('list', states={'showing'}, children=self.rows)
+        self.secret = Node('password text', name='Password', states={'showing', 'editable'}, text='hunter22')
+        self.note = Node('text', states={'showing', 'editable', 'multi line'}, text='a\nb')
+        self.note.selection = (1, 3)
+        self.hidden = Node('push button', name='Hidden')
+        self.frame = Node('frame', name='Signal', states={'showing', 'active'}, extents=(0, 0, 100, 100),
+                          children=[self.send, self.blank, self.hidden, self.chats, self.secret, self.note])
+        self.bus = FakeBus('Chromium', self.frame)
+        return adapter(self.bus, Run(geometry=(0, 0, 100, 100), title='Signal'))
+
+    def ask(self, ad, xid=5):
+        return a11y.handle({'id': 1, 'op': 'snapshot', 'xid': xid}, ad)
+
+    def test_a_snapshot_reduces_a_window_to_the_schema(self):
+        out = self.ask(self.window())
+        self.assertEqual(set(out), {'id', 'snapshot'})
+        snap = out['snapshot']
+        check.assert_string_free(snap)
+        self.assertEqual((snap['ref'], snap['path'], snap['role'], snap['named']), (ref(self.frame), '', 'frame', True))
+        kids = snap['children']
+        self.assertEqual([k['role'] for k in kids], ['push button', 'push button', 'list', 'password text', 'text'])
+        self.assertEqual([k['path'] for k in kids], ['0', '1', '2', '3', '4'])
+        send, blank, chats, secret, note = kids
+        self.assertEqual((send['named'], send['actions'], send['frame'], send['subrole'], send['attrs']),
+                         (True, ['click'], [10, 20, 30, 40], None, []))
+        self.assertEqual(sorted(send['states']), ['enabled', 'focusable', 'showing'])
+        self.assertEqual((blank['named'], blank['actions']), (False, ['press']))   # Qt's names, as the press reads them
+        self.assertEqual([(r['role'], r['path'], r['named']) for r in chats['children']],
+                         [('list item', '2/%d' % i, True) for i in range(3)])
+        self.assertEqual(note['text'], {'length': 3, 'selection': [1, 2], 'lines': 2})
+        self.assertIsNone(send['text'])
+        dumped = json.dumps(out)
+        for said in ('Send', 'Chat', 'Signal', 'Password', 'hunter22', 'Hidden', 'a\\nb'):
+            self.assertNotIn(said, dumped)
+
+    def test_a_label_names_what_it_labels_without_saying_it(self):
+        ad = self.window()
+        caption = Node('label', name='Password', states={'showing'}, text='Password')
+        caption.relations = [(a11y.RELATION_LABEL_FOR, [self.secret])]
+        self.secret.name = ''
+        self.frame.kids.insert(0, caption)
+        caption.parent = self.frame
+        self.bus._add(caption)
+        snap = self.ask(ad)['snapshot']
+        check.assert_string_free(snap)
+        by = {n['ref']: n for n in snap['children']}
+        self.assertTrue(by[ref(self.secret)]['named'])
+        self.assertEqual(by[ref(caption)]['text'], {'length': 8, 'selection': [0, 0], 'lines': 1})
+        self.assertNotIn('Password', json.dumps(snap))
+
+    def test_a_password_field_gives_only_its_role_and_length(self):
+        ad = self.window()
+        self.secret.selection, self.secret.caret = (2, 5), 5
+        snap = self.ask(ad)['snapshot']
+        secret = next(n for n in snap['children'] if n['ref'] == ref(self.secret))
+        self.assertEqual((secret['role'], secret['subrole']), ('password text', None))
+        self.assertEqual(secret['text'], {'length': 8, 'selection': None, 'lines': None})
+        self.assertNotIn('hunter22', json.dumps(snap))
+
+    def test_toolkits_action_names_are_in_the_vocabulary(self):
+        ad = self.window()
+        self.send.actions = ['click', 'clickAncestor', 'showContextMenu']   # Chromium, live
+        self.blank.actions = ['Press', 'SetFocus', 'Increase', 'Decrease', 'ShowMenu', 'Toggle',
+                              'ScrollLeft', 'ScrollRight', 'ScrollUp', 'ScrollDown', 'NextPage',
+                              'PreviousPage']   # Qt's QAccessibleActionInterface names
+        check.assert_string_free(self.ask(ad)['snapshot'])
+
+    def test_a_late_walk_answers_partial(self):
+        ad = self.window()
+        bus, answer = self.bus, self.bus.answer
+        self.assertEqual(self.ask(ad)['snapshot']['ref'], ref(self.frame))   # matched; now the walk alone
+        bus.rounds.clear()
+        # The window's check and the walk down to the list answer; the rows and the texts, never.
+        bus.conn = FakeConnection(lambda *call: None if len(bus.rounds) >= 4 else answer(*call))
+        out = self.ask(ad)
+        self.assertTrue(out['partial'])
+        check.assert_string_free(out['snapshot'])
+        self.assertEqual(out['snapshot']['ref'], ref(self.frame))
+        self.assertEqual([k['role'] for k in out['snapshot']['children']], ['push button', 'push button', 'list'])
+        self.assertEqual(out['snapshot']['children'][2]['children'], [])
+        # A walk that has all of it is not partial.
+        bus.conn = FakeConnection(answer)
+        self.assertNotIn('partial', self.ask(ad))
+
+    def test_a_window_whose_root_never_answers_is_late(self):
+        ad = self.window()
+        self.ask(ad)
+        self.frame.late.add('GetChildren')
+        self.assertEqual(self.ask(ad), {'id': 1, 'late': True})
+
+    def test_a_window_not_there_is_gone(self):
+        self.window()
+        self.assertEqual(self.ask(adapter(self.bus, Run())), {'id': 1, 'gone': True})   # no such X window
+        ad = self.window()
+        self.ask(ad)
+        self.frame.states.add('gone')
+        self.assertEqual(self.ask(ad), {'id': 1, 'gone': True})
+
+    def test_snapshot_asks_for_its_window(self):
+        self.assertEqual(a11y.handle({'id': 1, 'op': 'snapshot'}, self.window()),
+                         {'id': 1, 'error': "missing or invalid 'xid'"})
+
+    def test_snapshot_is_background_work(self):
+        ad = self.window()
+        sent = []
+        srv = a11y.Server('/nowhere', ad, glib=None, registry=None, clock=lambda: 0.0)
+        srv.send = sent.append
+        logged = a11y.log
+        a11y.log = lambda message: None
+        self.addCleanup(setattr, a11y, 'log', logged)
+
+        class Sock:
+            data = [b''.join(json.dumps(r).encode() + b'\n' for r in (
+                {'id': 1, 'op': 'snapshot', 'xid': 5},
+                {'id': 2, 'op': 'element', 'ref': ref(self.send)},
+                {'id': 3, 'op': 'press', 'ref': ref(self.send)}))]
+
+            def recv(self, n):
+                return self.data.pop(0) if self.data else b''
+        srv._client, srv.connected = Sock(), True
+        srv._on_client(0, 0)
+        self.assertEqual([r['id'] for r in sent], [2, 3, 1])
+        self.assertIn('snapshot', sent[2])
+        self.assertIn('snapshot', a11y.BACKGROUND_OPS)
 
 
 def event(kind, node, detail1=0):
