@@ -1400,10 +1400,24 @@ class SnapshotTests(unittest.TestCase):
     def test_toolkits_action_names_are_in_the_vocabulary(self):
         ad = self.window()
         self.send.actions = ['click', 'clickAncestor', 'showContextMenu']   # Chromium, live
-        self.blank.actions = ['Press', 'SetFocus', 'Increase', 'Decrease', 'ShowMenu', 'Toggle',
-                              'ScrollLeft', 'ScrollRight', 'ScrollUp', 'ScrollDown', 'NextPage',
-                              'PreviousPage']   # Qt's QAccessibleActionInterface names
-        check.assert_string_free(self.ask(ad)['snapshot'])
+        qt = ['Press', 'SetFocus', 'Increase', 'Decrease', 'ShowMenu', 'Toggle', 'ScrollLeft',
+              'ScrollRight', 'ScrollUp', 'ScrollDown', 'NextPage', 'PreviousPage']   # QAccessibleActionInterface
+        self.blank.actions = qt
+        snap = self.ask(ad)['snapshot']
+        check.assert_string_free(snap)
+        self.assertEqual(snap['children'][0]['actions'], ['click', 'clickancestor', 'showcontextmenu'])
+        self.assertEqual(snap['children'][1]['actions'], [a.lower() for a in qt])
+
+    def test_a_blank_action_name_reaches_the_check_but_not_the_viewer(self):
+        ad = self.window()
+        self.send.actions = ['click', '']   # neither GetActions nor GetName names the second
+        snap = self.ask(ad)['snapshot']
+        check.assert_string_free(snap)
+        self.assertEqual(snap['children'][0]['actions'], ['click', ''])
+        self.assertEqual([f['path'] for f in check.run_checks(snap, None, None, {})
+                          if f['check'] == 'blank-action-name'], ['0'])
+        out = a11y.handle({'id': 2, 'op': 'subtree', 'ref': ref(self.frame), 'limit': 100}, ad)
+        self.assertEqual(next(r for r in out['records'] if r['ref'] == ref(self.send))['actions'], ['click'])
 
     def test_a_translated_action_is_other(self):
         # R6: Qt names actions in the user's language; any app must be checkable, and nothing

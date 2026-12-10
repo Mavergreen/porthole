@@ -522,7 +522,15 @@ def reader_text(acc):
     return (flat.text, flat) if flat is not None else (acc.text(), None)
 
 
-def record(acc):
+def _all_actions(acc):
+    """Its actions' names, '' where none names one (an adapter's all_actions; else its actions)."""
+    names = getattr(acc, 'all_actions', None)
+    return acc.actions if names is None else names
+
+
+def record(acc, blanks=False):
+    """An element's record. With `blanks`, its actions keep the ones no name was found for, as ''
+    (a check's snapshot counts them); the viewer's never do: an empty name says nothing it can use."""
     role, subrole = mac_role(acc)
     text, flat = reader_text(acc) if has_text(acc) else (None, None)
     length = len(text) if text is not None else None
@@ -548,7 +556,7 @@ def record(acc):
         'extents': list(acc.extents()),
         'states': sorted(acc.states),
         'child_count': acc.child_count,
-        'actions': [a for a in acc.actions if a],   # an empty name says nothing the viewer can use
+        'actions': _all_actions(acc) if blanks else [a for a in acc.actions if a],
         'length': length,
         'caret': caret,
         'selection': None if selection is None else list(selection),
@@ -681,7 +689,7 @@ def finish(walk):
         return done.value
 
 
-def walk_records(adapter, root, limit, deadline=None, depth=None, unsure=None):
+def walk_records(adapter, root, limit, deadline=None, depth=None, unsure=None, blanks=False):
     """subtree_records a round at a time: a generator that yields between rounds, so the loop can
     serve others meanwhile (send it the seconds it was paused, which don't count against its
     deadline), and returns ([records], truncated). An adapter offers subtree_rounds(root, limit,
@@ -696,22 +704,22 @@ def walk_records(adapter, root, limit, deadline=None, depth=None, unsure=None):
     else:
         found, truncated = yield from _walk_rounds(root, limit, depth)
     late = []
-    records = _records_of([n for n in found if n[2] is not None], late)
+    records = _records_of([n for n in found if n[2] is not None], late, blanks)
     if unsure is not None:
         unsure.update(acc.ref for acc, _, kids in found if kids is None)
         unsure.update(late)
     return records, truncated or bool(late)
 
 
-def subtree_records(adapter, root, limit, deadline=None, depth=None):
+def subtree_records(adapter, root, limit, deadline=None, depth=None, blanks=False):
     """([record with its AT-SPI role, children and parent], truncated) under root, by `deadline`
     seconds (BATCH_DEADLINE by default) where the adapter keeps one, and no further below root
     than `depth` levels where it is given (a record there still lists its children). A record late
-    is left out, and the walk truncated."""
-    return finish(walk_records(adapter, root, limit, deadline, depth))
+    is left out, and the walk truncated. `blanks` as record()'s."""
+    return finish(walk_records(adapter, root, limit, deadline, depth, blanks=blanks))
 
 
-def _records_of(found, late=None):
+def _records_of(found, late=None, blanks=False):
     """The walk's records. With `late` (a list), one whose read is late is left out, its ref added
     there; without it, that Timeout is raised."""
     records = []
@@ -720,7 +728,7 @@ def _records_of(found, late=None):
             if parent is None:
                 parent = acc.parent
             extra = {'label_for': getattr(acc, 'label_for', None)} if acc.role_name == 'label' else {}
-            records.append(dict(record(acc), atspi_role=acc.role_name, children=[k.ref for k in kids],
+            records.append(dict(record(acc, blanks), atspi_role=acc.role_name, children=[k.ref for k in kids],
                                 parent=None if parent is None else parent.ref, **extra))
         except Timeout as e:
             if late is None:
@@ -797,8 +805,8 @@ def _snapshot_node(r, path, labelled):
             'subrole': None,   # AT-SPI has none
             'named': bool(r.get('label')) or r['ref'] in labelled,
             'states': sorted(_known_word(s, states) for s in r.get('states') or ()),
-            'actions': [_known_word(a.lower() if isinstance(a, str) else a, actions)
-                        for a in r.get('actions') or ()],
+            'actions': [a if a == '' else _known_word(a.lower() if isinstance(a, str) else a, actions)
+                        for a in r.get('actions') or ()],   # '' kept: blank-action-name counts it
             'frame': list(box) if box is not None and len(box) == 4 else None,
             'attrs': [], 'text': _node_text(r), 'children': []}
 
@@ -806,7 +814,7 @@ def _snapshot_node(r, path, labelled):
 def reduce_records(records):
     """A walk's records (subtree's, the window's first) as porthole_a11y_check's string-free
     snapshot: AT-SPI role and state names, action names in lower case (as a press reads them),
-    each outside the vocabulary as OTHER,
+    each outside the vocabulary as OTHER, and '' for an action nothing names,
     whether it has a name or a label saying what it is (`named`, never the name), its frame, and
     its text's length, selection and line count. Its children are those walked, in order; `path`
     is their indices from the window. None for no records."""
@@ -835,7 +843,7 @@ def _op_snapshot(request, adapter):
     window = adapter.window(_field(request, 'xid', int))
     if window is None:
         raise Gone()
-    records, truncated = subtree_records(adapter, window, SNAPSHOT_LIMIT)
+    records, truncated = subtree_records(adapter, window, SNAPSHOT_LIMIT, blanks=True)
     if truncated and not records:   # its window didn't answer in time: no answer, not an empty one
         raise Timeout()
     return dict({'snapshot': reduce_records(records)}, **({'partial': True} if truncated else {}))
@@ -1525,12 +1533,17 @@ class Element:
     @property
     def actions(self):
         """Its actions' names, never an empty one."""
+        return [n for n in self.all_actions if n]
+
+    @property
+    def all_actions(self):
+        """Its actions' names, '' for one neither GetActions nor GetName names."""
         names = _listed_names(self._field('actions', 'full'))
         if all(names):
             return names
         if self._names_plan():
             self._ad.fetch([(self, 'names')])
-        return [n for n in self._named(names) if n]
+        return self._named(names)
 
     @property
     def caret(self):
