@@ -34,9 +34,17 @@
 @interface InProcessAsker : NSObject <PortholeReaderAsking>
 @property(assign) FakeClient *client;
 @property(readonly) NSTimeInterval waited;
+// How long each element's names take to come, the service answering meanwhile (a slow walk).
+@property(assign) NSTimeInterval walkCost;
 @end
 @implementation InProcessAsker
-- (NSArray *)attributeNamesOf:(id)element { return [element accessibilityAttributeNames]; }
+- (NSArray *)attributeNamesOf:(id)element {
+    if (_walkCost) {
+        fakeNow += _walkCost;
+        [_client serveWith:^NSDictionary *(NSDictionary *r) { return serve(r); }];
+    }
+    return [element accessibilityAttributeNames];
+}
 - (id)valueOf:(id)element attribute:(NSString *)attribute {
     id answer = nil;
     @try {
@@ -141,7 +149,7 @@ static void test_the_linux_snapshot_is_waited_for_10_seconds(void) {
     Fixture f = served();
     InProcessAsker *asker = askerFor(f);
     NSDictionary *w = PortholeReaderDump(applicationOf(f), asker)[@"windows"][0];
-    assert(w[@"linux"] == [NSNull null] && [w[@"outside"] isKindOfClass:[NSDictionary class]]);
+    assert(w[@"linux"] == [NSNull null] && [w[@"outside"] isKindOfClass:[NSDictionary class]] && [w[@"partial"] isEqual:@YES]);
     assert(asker.waited >= 10 && asker.waited < 10.5);
     // A snapshot the service cut short makes the window's partial.
     linuxSnapshot = @{@"snapshot": linuxNode(), @"partial": @YES};
@@ -151,6 +159,28 @@ static void test_the_linux_snapshot_is_waited_for_10_seconds(void) {
     assert([w[@"linux"] isEqual:linuxNode()] && [w[@"partial"] isEqual:@YES]);
     assert(asker.waited > 0 && asker.waited < 1);
     printf("  ok test_the_linux_snapshot_is_waited_for_10_seconds\n");
+}
+
+// The 10 s wait starts once the walks are done: a walk slower than that still gets the snapshot the
+// service answered meanwhile; one never answered is null, and the window partial.
+static void test_a_slow_walk_still_gets_the_linux_snapshot(void) {
+    buildForm();
+    linuxSnapshot = @{@"snapshot": linuxNode()};
+    Fixture f = served();
+    InProcessAsker *asker = askerFor(f);
+    asker.walkCost = 3;   // 7 elements and more: well past 10 s
+    NSTimeInterval from = fakeNow;
+    NSDictionary *w = PortholeReaderDump(applicationOf(f), asker)[@"windows"][0];
+    assert(fakeNow - from > 10);
+    assert([w[@"linux"] isEqual:linuxNode()] && [w[@"partial"] isEqual:@NO]);
+    linuxSnapshot = nil;
+    f = served();
+    asker = askerFor(f);
+    asker.walkCost = 3;
+    w = PortholeReaderDump(applicationOf(f), asker)[@"windows"][0];
+    assert(w[@"linux"] == [NSNull null] && [w[@"partial"] isEqual:@YES]);
+    assert(asker.waited >= 10 && asker.waited < 10.5);   // waited the full 10 s after the walk
+    printf("  ok test_a_slow_walk_still_gets_the_linux_snapshot\n");
 }
 
 static void test_an_app_with_no_porthole_window_is_said_so(void) {
@@ -296,6 +326,7 @@ int main(int argc, char *argv[]) {
         test_the_outside_snapshot_is_the_inside_one();
         test_the_group_is_found_from_the_focused_element_too();
         test_the_linux_snapshot_is_waited_for_10_seconds();
+        test_a_slow_walk_still_gets_the_linux_snapshot();
         test_an_app_with_no_porthole_window_is_said_so();
         test_mode_and_log_go_through_the_group();
     }

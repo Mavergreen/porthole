@@ -39,6 +39,10 @@ NSString *PortholeAccessibilityServiceRef(id ref) {
     return [pattern numberOfMatchesInString:ref options:0 range:NSMakeRange(0, [ref length])] == 1 ? ref : nil;
 }
 
+NSArray *PortholeAccessibilityHeavyAttributes(void) {
+    return @[@"PortholeInsideSnapshot", @"PortholeLinuxSnapshot", @"PortholeQuestionLog", @"PortholeCheckStats"];
+}
+
 NSPoint PortholeAccessibilityTopLeft(NSPoint position, NSSize size) {
     NSArray *screens = [NSScreen screens];
     if (!screens.count) return position;

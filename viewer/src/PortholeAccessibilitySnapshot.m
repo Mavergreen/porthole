@@ -180,12 +180,11 @@ static NSString *const PortholeQuestionLogAttribute = @"PortholeQuestionLog";
 static NSString *const PortholeCheckStatsAttribute = @"PortholeCheckStats";
 static NSString *const PortholeGroupRefAttribute = @"PortholeRef";
 
-NSArray *PortholeAccessibilityCheckAttributes(void) {
-    return @[PortholeInsideSnapshotAttribute, PortholeLinuxSnapshotAttribute, PortholeCheckModeAttribute,
-             PortholeQuestionLogAttribute, PortholeCheckStatsAttribute, PortholeGroupRefAttribute];
-}
-
 NSArray *PortholeAccessibilityCheckListedAttributes(void) { return @[PortholeCheckModeAttribute, PortholeGroupRefAttribute]; }
+
+NSArray *PortholeAccessibilityCheckAttributes(void) {
+    return [PortholeAccessibilityHeavyAttributes() arrayByAddingObjectsFromArray:PortholeAccessibilityCheckListedAttributes()];
+}
 
 id PortholeAccessibilityCheckAttributeValue(NSView<PortholeAccessibilityHost> *view, NSString *attribute) {
     if ([attribute isEqualToString:PortholeInsideSnapshotAttribute])

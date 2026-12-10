@@ -16,6 +16,11 @@ BOOL PortholeAccessibilityKnows(NSString *list, id name);
 // structure's "p:<window>:<path>" refs, and anything else, are left out.
 NSString *PortholeAccessibilityServiceRef(id ref);
 
+// A window group's check attributes that are answered only when asked by name, never listed (ruling
+// R7), because the viewer builds them when asked: PortholeInsideSnapshot, PortholeLinuxSnapshot,
+// PortholeQuestionLog, PortholeCheckStats. A reader gives them longer to come.
+NSArray *PortholeAccessibilityHeavyAttributes(void);
+
 // A position as an outside reader gets it (screen points from the top left of the screen with the
 // menu bar) from a Cocoa one (from the bottom left) and the element's size.
 NSPoint PortholeAccessibilityTopLeft(NSPoint position, NSSize size);

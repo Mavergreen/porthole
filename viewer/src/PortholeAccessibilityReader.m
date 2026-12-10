@@ -92,7 +92,7 @@ id PortholeReaderFoundationValue(CFTypeRef value) {
 }
 - (id)valueOf:(id)element attribute:(NSString *)attribute {
     CFTypeRef value = NULL;
-    BOOL heavy = [@[@"PortholeInsideSnapshot", @"PortholeQuestionLog", @"PortholeCheckStats"] containsObject:attribute];
+    BOOL heavy = [PortholeAccessibilityHeavyAttributes() containsObject:attribute];
     if (heavy) AXUIElementSetMessagingTimeout((AXUIElementRef)element, PortholeReaderHeavyTimeout);
     AXError error = AXUIElementCopyAttributeValue((AXUIElementRef)element, (CFStringRef)attribute, &value);
     if (heavy) AXUIElementSetMessagingTimeout((AXUIElementRef)element, PortholeReaderTimeout);
@@ -191,7 +191,6 @@ NSDictionary *PortholeReaderDump(id app, id<PortholeReaderAsking> asker) {
     NSArray *groups = PortholeReaderGroups(app, asker);
     if (!groups.count) return nil;
     // Ask for every window's Linux snapshot first: the viewer fetches them while the walks go on.
-    NSTimeInterval until = [asker now] + PortholeReaderLinuxWait;
     NSMutableArray *linux = [NSMutableArray array];
     for (id group in groups)
         [linux addObject:[asker valueOf:group attribute:@"PortholeLinuxSnapshot"] ?: (id)[NSNull null]];
@@ -211,15 +210,21 @@ NSDictionary *PortholeReaderDump(id app, id<PortholeReaderAsking> asker) {
             @"partial": @(cut || !outside)}]];
     }
 
+    // Then up to 10 s more, however long the walks took: each window is asked again at least once.
+    NSTimeInterval until = [asker now] + PortholeReaderLinuxWait;
     for (NSUInteger i = 0; i < groups.count; i++) {
         id answer = linux[i];
         if (answer == [NSNull null]) answer = nil;
+        if (PortholeReaderPending(answer)) answer = [asker valueOf:groups[i] attribute:@"PortholeLinuxSnapshot"];
         while (PortholeReaderPending(answer) && [asker now] < until) {
             [asker pause:PortholeReaderLinuxPoll];
             answer = [asker valueOf:groups[i] attribute:@"PortholeLinuxSnapshot"];
         }
         NSDictionary *reply = PortholeReaderPending(answer) ? nil : PortholeReaderJSON(answer);
-        if (![reply isKindOfClass:[NSDictionary class]]) continue;
+        if (![reply isKindOfClass:[NSDictionary class]]) {
+            windows[i][@"partial"] = @YES;   // the Linux side never came
+            continue;
+        }
         if ([reply[@"snapshot"] isKindOfClass:[NSDictionary class]]) windows[i][@"linux"] = reply[@"snapshot"];
         if ([reply[@"partial"] isEqual:@YES]) windows[i][@"partial"] = @YES;
     }

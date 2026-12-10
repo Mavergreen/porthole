@@ -39,8 +39,9 @@ NSArray *PortholeReaderGroups(id app, id<PortholeReaderAsking> asker);
 NSDictionary *PortholeReaderOutside(id group, id<PortholeReaderAsking> asker, BOOL *cut);
 
 // {"windows": [{"title_present", "outside", "inside", "linux", "partial"}]}, or nil when `app` has no
-// Porthole window. "linux" is the service's snapshot, waited for up to 10 s while it is "pending",
-// else null; "partial" says the outside or the Linux snapshot was cut short.
+// Porthole window. "linux" is the service's snapshot, asked for before the walks and again after them,
+// then waited for up to 10 s more while it is "pending", else null; "partial" says the outside or
+// the Linux snapshot was cut short, or the Linux snapshot never came.
 NSDictionary *PortholeReaderDump(id app, id<PortholeReaderAsking> asker);
 // The dump of `pid`, through the AX API.
 NSDictionary *PortholeReaderSnapshotOfApp(pid_t pid);
