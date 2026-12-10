@@ -46,6 +46,12 @@ NSDictionary *PortholeReaderDump(id app, id<PortholeReaderAsking> asker);
 // The dump of `pid`, through the AX API.
 NSDictionary *PortholeReaderSnapshotOfApp(pid_t pid);
 
+// {"windows": [{"records": the service's records as the viewer holds them (PortholeLinuxRecord),
+// "window": {"size": [w, h]}}]}, or nil when `app` has no Porthole window. The one answer of the
+// reader's that holds names and text: `porthole check-a11y --record` scrambles it in the app's
+// container (porthole_a11y_check.py --scramble) before anything is written.
+NSDictionary *PortholeReaderRecord(id app, id<PortholeReaderAsking> asker);
+
 // Sets PortholeCheckMode ("off", "observe", "act") on every Porthole window: how many took it.
 NSUInteger PortholeReaderSetMode(id app, id<PortholeReaderAsking> asker, NSString *mode);
 // {"log": every window's question log, in turn; "stats": the first window's stats, "refused" summed},

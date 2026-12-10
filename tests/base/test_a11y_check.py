@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -19,6 +20,16 @@ _spec.loader.exec_module(check)
 VOCAB = json.loads((_BASE / 'porthole_a11y_vocabulary.json').read_text())
 KNOWN = json.loads((_BASE / 'porthole_a11y_known.json').read_text())
 NO_KNOWN = {'pass_over_roles': [], 'inside_outside': []}
+FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures' / 'a11y'
+E = '\ufffc'
+EMOJI = '\U0001F600'
+
+
+def _service():
+    spec = importlib.util.spec_from_file_location('porthole_a11y', _BASE / 'porthole_a11y.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def ref(n):
@@ -345,6 +356,187 @@ class Cli(unittest.TestCase):
         leak = self.run_cli(self.reader(self.window(), log={'log': [], 'stats': {'Alice': 1}}), '--from-reader')
         self.assertEqual(leak.returncode, 2)
         self.assertNotIn('Alice', leak.stdout + leak.stderr)
+
+
+def record(n, role, atspi_role, children=(), parent=None, **kw):
+    """A service record (porthole_a11y.record(), as a subtree reply has it)."""
+    r = {'ref': ref(n), 'role': role, 'subrole': None, 'atspi_role': atspi_role, 'label': '',
+         'description': '', 'value': None, 'extents': [0, 0, 10, 10], 'states': ['showing'],
+         'child_count': len(children), 'actions': [], 'length': None, 'caret': None, 'selection': None,
+         'children': [ref(c) for c in children], 'parent': None if parent is None else ref(parent)}
+    r.update(kw)
+    return r
+
+
+def composer(value='hi\nthere ' + EMOJI, caret=4):
+    """Signal's composer as the service records it: an editable region whose text is put together
+    from its blocks (flat), each block an editable section with no text of its own."""
+    return [record(1, 'AXGroup', 'frame', [2, 6], label='Signal'),
+            record(2, 'AXTextArea', 'section', [3, 4], parent=1, label='Message', value=value,
+                   length=len(value), caret=caret, selection=[1, 6], flat=True,
+                   placeholder='Message Alice', description='Compose',
+                   states=['editable', 'focusable', 'focused', 'multi line', 'showing'],
+                   actions=['clickAncestor', 'Reply to Alice']),
+            record(3, 'AXGroup', 'section', parent=2, states=['editable', 'showing']),
+            record(4, 'AXGroup', 'section', [5], parent=2, states=['editable', 'showing']),
+            record(5, 'AXImage', 'image', parent=4, label=EMOJI),
+            record(6, 'AXTextField', 'password text', parent=1, subrole='AXSecureTextField',
+                   length=7, label='Password')]
+
+
+STRUCTURAL = ('\n', E, EMOJI, '@')
+
+
+class Scramble(unittest.TestCase):
+    def strings(self, records):
+        return [r[k] for r in records for k in ('label', 'description', 'value', 'placeholder')
+                if isinstance(r.get(k), str)]
+
+    def test_scramble_keeps_structure_and_hides_every_length(self):
+        original = composer()
+        value = original[1]['value']
+        lengths = set()
+        for seed in range(1, 6):
+            out = check.scramble(composer(), seed)
+            self.assertEqual(composer(), original)   # the input is left alone
+            region = out[1]
+            got = region['value']
+            # Each structural character (the line break, the emoji) in the same order, nothing else kept.
+            self.assertEqual([c for c in got if c in STRUCTURAL], [c for c in value if c in STRUCTURAL])
+            self.assertTrue(set(got) <= set(STRUCTURAL) | {'x'})
+            # ...at proportionally the same places: every stretch of text between them is some text.
+            self.assertEqual([bool(s) for s in got.replace(EMOJI, '\n').split('\n')],
+                             [bool(s) for s in value.replace(EMOJI, '\n').split('\n')])
+            self.assertNotEqual(len(got), len(value))
+            self.assertTrue(1 <= len(got) <= 2 * len(value))
+            lengths.add(len(got))
+            # Lengths and offsets follow the text: the caret is still just past the line's first
+            # character, the selection still from the first line's second to the second's third.
+            self.assertEqual(region['length'], len(got))
+            self.assertRegex(got[:region['caret']], r'\Ax+\nx{1,2}\Z')
+            start, end = region['selection']
+            self.assertTrue(0 < start < got.index('\n') < end < len(got))
+            # A password's length, which has no text to follow, is hidden too.
+            self.assertTrue(1 <= out[5]['length'] <= 14)
+            # No original substring of two or more characters survives, in any string.
+            for before in self.strings(original):
+                for i in range(len(before) - 1):
+                    pair = before[i:i + 2]
+                    if not set(pair) <= set(STRUCTURAL):
+                        for after in self.strings(out):
+                            self.assertNotIn(pair, after)
+            # Roles, states and the vocabulary's action names kept; any other action name is other.
+            self.assertEqual([(r['role'], r['subrole'], r['atspi_role'], r['states']) for r in out],
+                             [(r['role'], r['subrole'], r['atspi_role'], r['states']) for r in original])
+            self.assertEqual(region['actions'], ['clickAncestor', 'other'])
+            self.assertEqual(out[4]['label'], EMOJI)   # an emoji's name: the emoji marker
+            self.assertTrue(region['flat'])
+            # Refs are opaque and consistent: each child's parent is the one that lists it.
+            by = {r['ref']: r for r in out}
+            for r in out:
+                self.assertRegex(r['ref'], check.REF)
+                for c in r['children']:
+                    self.assertEqual(by[c]['parent'], r['ref'])
+        self.assertGreater(len(lengths), 1)
+
+    def test_scramble_is_the_same_for_a_seed_and_keeps_empty_strings_empty(self):
+        self.assertEqual(check.scramble(composer(), 7), check.scramble(composer(), 7))
+        out = check.scramble(composer(), 7)
+        self.assertEqual((out[0]['description'], out[2]['label']), ('', ''))
+        empty = check.scramble(composer(value='', caret=0), 3)[1]
+        self.assertEqual((empty['value'], empty['length'], empty['caret']), ('', 0, 0))
+
+    def test_scramble_trims_long_runs_of_rows(self):
+        rows = list(range(10, 20))
+        records = [record(1, 'AXGroup', 'frame', [2, 3]),
+                   record(2, 'AXList', 'list', rows[:7] + [30] + rows[7:], parent=1),
+                   record(3, 'AXButton', 'push button', parent=1, label='Send')]
+        records += [record(n, 'AXRow', 'list item', [n + 100], parent=2, label='Chat %d' % n) for n in rows]
+        records += [record(n + 100, 'AXStaticText', 'label', parent=n, label='Last message %d' % n)
+                    for n in rows]
+        records.append(record(30, 'AXGroup', 'separator', parent=2))
+        out = check.scramble(records, 1)
+        by = {r['ref']: r for r in out}
+        lst = by[out[0]['children'][0]]
+        # Seven rows, a separator, three rows: four rows, the separator, three rows.
+        self.assertEqual([by[c]['atspi_role'] for c in lst['children']],
+                         ['list item'] * 4 + ['separator'] + ['list item'] * 3)
+        self.assertEqual(lst['child_count'], 8)
+        # What was under a row trimmed is gone with it; nothing refers to what is gone.
+        self.assertEqual(len(out), 3 + 7 + 7 + 1)
+        for r in out:
+            self.assertTrue(all(c in by for c in r['children']))
+        self.assertEqual(out[0]['ref'], by[out[0]['children'][0]]['parent'])
+
+    def test_scramble_drops_children_no_record_was_held_for(self):
+        records = [record(1, 'AXGroup', 'frame', [2, 3]), record(2, 'AXButton', 'push button', parent=1)]
+        out = check.scramble(records, 1)
+        self.assertEqual(len(out[0]['children']), 1)
+
+    def test_cli_scramble_writes_a_fixture_per_window(self):
+        reader = {'windows': [{'records': composer(), 'window': {'size': [800, 600]}},
+                              {'records': [], 'window': {'size': [10, 10]}}]}
+        r = subprocess.run([sys.executable, '-B', str(_BASE / 'porthole_a11y_check.py'), '--scramble'],
+                           input=json.dumps(reader), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual(len(lines), 1)   # a window with nothing held is no fixture
+        fixture = json.loads(lines[0])
+        self.assertEqual(sorted(fixture), ['records', 'window'])
+        self.assertEqual(fixture['window'], {'size': [800, 600]})
+        for word in ('Signal', 'Message', 'Alice', 'Compose', 'Password', 'there'):
+            self.assertNotIn(word, r.stdout)
+        for bad in ('not json', '{}', json.dumps({'windows': [{'records': []}]})):
+            r = subprocess.run([sys.executable, '-B', str(_BASE / 'porthole_a11y_check.py'), '--scramble'],
+                               input=bad, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (2, ''), bad)
+
+
+def _fixtures():
+    return sorted(p for p in FIXTURES.glob('*.json')
+                  if not p.name.endswith(('.inside.json', '.expect.json')))
+
+
+class Fixtures(unittest.TestCase):
+    """Every committed fixture: the service's records for a window, scrambled, beside the viewer's
+    inside snapshot of them (the golden, from viewer/tests/test_a11y_fixtures.m) and the findings
+    expected of the two. PORTHOLE_REGEN_GOLDEN=1 writes the findings afresh."""
+
+    def test_there_are_fixtures_and_the_seed_is_among_them(self):
+        self.assertIn('chromium-composer-linebreak.json', [p.name for p in _fixtures()])
+
+    def test_no_fixture_holds_any_text_but_placeholders(self):
+        allowed = set(STRUCTURAL) | {'x'}
+        for path in _fixtures():
+            for r in json.loads(path.read_text(encoding='utf-8'))['records']:
+                for k in ('label', 'description', 'value', 'placeholder'):
+                    if isinstance(r.get(k), str):
+                        self.assertTrue(set(r[k]) <= allowed, '%s: %s of %s' % (path.name, k, r['ref']))
+
+    def test_every_check_over_every_fixture(self):
+        reduce_records = _service().reduce_records
+        for path in _fixtures():
+            with self.subTest(fixture=path.name):
+                fixture = json.loads(path.read_text(encoding='utf-8'))
+                golden = path.with_name(path.name[:-len('.json')] + '.inside.json')
+                expect = path.with_name(path.name[:-len('.json')] + '.expect.json')
+                self.assertTrue(golden.exists(), 'no golden: run test_a11y_fixtures with PORTHOLE_REGEN_GOLDEN=1')
+                linux = reduce_records(fixture['records'])
+                found = check.run_checks(linux, None, json.loads(golden.read_text()), KNOWN)
+                if os.environ.get('PORTHOLE_REGEN_GOLDEN') == '1':
+                    expect.write_text(json.dumps(found, indent=1, sort_keys=True) + '\n')
+                self.assertEqual(found, json.loads(expect.read_text()))
+
+    def test_the_seed_composer_reads_as_one_text_area_with_its_line_break(self):
+        fixture = json.loads((FIXTURES / 'chromium-composer-linebreak.json').read_text(encoding='utf-8'))
+        region = [r for r in fixture['records'] if r.get('flat')]
+        self.assertEqual(len(region), 1)
+        self.assertEqual(region[0]['role'], 'AXTextArea')
+        self.assertEqual(region[0]['value'].count('\n'), 1)
+        self.assertTrue(region[0]['value'].endswith(EMOJI))
+        linux = _service().reduce_records(fixture['records'])
+        texts = [n['text'] for n in check._walk(linux) if n['text'] is not None]
+        self.assertEqual([t['lines'] for t in texts], [2])
 
 
 if __name__ == '__main__':

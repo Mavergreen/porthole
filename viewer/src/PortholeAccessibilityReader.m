@@ -236,6 +236,20 @@ NSDictionary *PortholeReaderSnapshotOfApp(pid_t pid) {
     return app ? PortholeReaderDump(app, PortholeReaderAX()) : nil;
 }
 
+NSDictionary *PortholeReaderRecord(id app, id<PortholeReaderAsking> asker) {
+    NSArray *groups = PortholeReaderGroups(app, asker);
+    if (!groups.count) return nil;
+    NSMutableArray *windows = [NSMutableArray array];
+    for (id group in groups) {
+        id records = PortholeReaderJSON([asker valueOf:group attribute:@"PortholeLinuxRecord"]);
+        id size = [asker valueOf:group attribute:NSAccessibilitySizeAttribute];
+        NSSize s = [size isKindOfClass:[NSValue class]] ? [size sizeValue] : NSZeroSize;
+        [windows addObject:@{@"records": [records isKindOfClass:[NSArray class]] ? records : @[],
+                             @"window": @{@"size": @[@(s.width), @(s.height)]}}];
+    }
+    return @{@"windows": windows};
+}
+
 NSUInteger PortholeReaderSetMode(id app, id<PortholeReaderAsking> asker, NSString *mode) {
     NSUInteger set = 0;
     for (id group in PortholeReaderGroups(app, asker))

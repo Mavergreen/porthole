@@ -18,7 +18,7 @@ NSString *PortholeAccessibilityServiceRef(id ref);
 
 // A window group's check attributes that are answered only when asked by name, never listed (ruling
 // R7), because the viewer builds them when asked: PortholeInsideSnapshot, PortholeLinuxSnapshot,
-// PortholeQuestionLog, PortholeCheckStats. A reader gives them longer to come.
+// PortholeQuestionLog, PortholeCheckStats, PortholeLinuxRecord. A reader gives them longer to come.
 NSArray *PortholeAccessibilityHeavyAttributes(void);
 
 // A position as an outside reader gets it (screen points from the top left of the screen with the

@@ -17,6 +17,7 @@ case $_cmd in
     if [ -f "$STUB_DIR/dump-hangs" ]; then echo $$ > "$STUB_DIR/dump-started"; exec sleep 600; fi
     echo '{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]}' ;;
   log) echo '{"log":[],"stats":{"refused":0}}' ;;
+  record) echo '{"windows":[{"records":[{"ref":":1.2/w","label":"Secret Name"}],"window":{"size":[800,600]}}]}' ;;
   mode) echo "{\"mode\":\"$4\",\"windows\":1}" ;;
 esac
 exit 0

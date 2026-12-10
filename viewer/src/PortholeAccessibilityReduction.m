@@ -40,7 +40,8 @@ NSString *PortholeAccessibilityServiceRef(id ref) {
 }
 
 NSArray *PortholeAccessibilityHeavyAttributes(void) {
-    return @[@"PortholeInsideSnapshot", @"PortholeLinuxSnapshot", @"PortholeQuestionLog", @"PortholeCheckStats"];
+    return @[@"PortholeInsideSnapshot", @"PortholeLinuxSnapshot", @"PortholeQuestionLog", @"PortholeCheckStats",
+             @"PortholeLinuxRecord"];
 }
 
 NSPoint PortholeAccessibilityTopLeft(NSPoint position, NSSize size) {

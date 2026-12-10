@@ -103,6 +103,11 @@
 // its id, or nil: none held yet, or the one held is 5 s old or more. Either way it is asked for,
 // without waiting, once at a time; no reply leaves it to be asked at the next question.
 - (NSDictionary *)linuxSnapshotOf:(long)xid;
+// The window's held records as the service sent them, the window's first, then breadth first: each
+// with "children" (its held list: the showing ones the service named) and "parent" put back, as a
+// subtree reply has them; a child no record is held for is listed, and has none. Empty for a window
+// not held. What `porthole check-a11y --record` reads (PortholeLinuxRecord), to make a fixture of.
+- (NSArray *)heldRecordsOfWindow:(NSString *)windowRef;
 // Drops everything held for a window, without reports; replies still on the way are dropped.
 - (void)forgetWindow:(NSString *)windowRef;
 

@@ -249,7 +249,8 @@ static void test_reading_every_listed_attribute_of_the_group_is_cheap(void) {
     Fixture f = served();
     NSArray *names = [f.view accessibilityAttributeNames];
     assert([names containsObject:@"PortholeCheckMode"]);
-    for (NSString *heavy in @[@"PortholeInsideSnapshot", @"PortholeLinuxSnapshot", @"PortholeQuestionLog", @"PortholeCheckStats"])
+    for (NSString *heavy in @[@"PortholeInsideSnapshot", @"PortholeLinuxSnapshot", @"PortholeQuestionLog", @"PortholeCheckStats",
+                              @"PortholeLinuxRecord"])
         assert(![names containsObject:heavy]);
     NSUInteger from = f.client.sent.count, taken = PortholeAccessibilityInsideSnapshotsTaken();
     for (int pass = 0; pass < 3; pass++) {
@@ -269,6 +270,28 @@ static void test_reading_every_listed_attribute_of_the_group_is_cheap(void) {
     printf("  ok test_reading_every_listed_attribute_of_the_group_is_cheap\n");
 }
 
+// What `porthole check-a11y --record` reads: the service's records as the mirror holds them, the
+// window's first, breadth first, each with its held children and its parent, as a subtree reply has them.
+static void test_the_linux_record_is_the_held_records_window_first(void) {
+    buildForm();
+    Fixture f = served();
+    NSArray *records = jsonOf([f.view accessibilityAttributeValue:@"PortholeLinuxRecord"]);
+    NSMutableArray *refs = [NSMutableArray array];
+    for (NSDictionary *r in records) [refs addObject:r[@"ref"]];
+    assert([refs isEqual:(@[W, R(@"send"), R(@"list"), R(@"pw"), R(@"r0"), R(@"r1"), R(@"r2")])]);
+    NSDictionary *w = records[0], *list = records[2], *row = records[4], *pw = records[3];
+    assert([w[@"parent"] isEqual:[NSNull null]] && [w[@"children"] isEqual:(@[R(@"send"), R(@"list"), R(@"pw")])]);
+    assert([list[@"children"] isEqual:(@[R(@"r0"), R(@"r1"), R(@"r2")])] && [list[@"role"] isEqual:@"AXList"]);
+    assert([row[@"parent"] isEqual:R(@"list")] && [row[@"label"] isEqual:@"Alice"]);
+    assert([row[@"extents"] isEqual:(@[@10, @20, @100, @30])]);
+    assert(!pw[@"value"] && [pw[@"length"] isEqual:@6]);   // a password's text is never held
+    // A window not held has no records.
+    PortholeWindow *other = [[[PortholeWindow alloc] initWithSession:NULL wid:4 frame:NSMakeRect(0, 0, 10, 10) overrideRedirect:NO
+                                                        parentTopLeft:NSZeroPoint title:@"" xid:0] autorelease];
+    assert([jsonOf([other.nativeWindow.contentView accessibilityAttributeValue:@"PortholeLinuxRecord"]) isEqual:@[]]);
+    printf("  ok test_the_linux_record_is_the_held_records_window_first\n");
+}
+
 int main(void) {
     [NSApplication sharedApplication];
     @autoreleasepool {
@@ -281,6 +304,7 @@ int main(void) {
         test_the_linux_snapshot_is_asked_once_and_held_5_seconds();
         test_check_mode_falls_back_to_off_after_10_minutes();
         test_reading_every_listed_attribute_of_the_group_is_cheap();
+        test_the_linux_record_is_the_held_records_window_first();
     }
     printf("test_accessibility_snapshot: OK\n");
     return 0;

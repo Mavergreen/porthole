@@ -13,15 +13,22 @@ puts a label where a name-free field is expected is refused (assert_string_free)
 report prints can be user content.
 
 Usage:  python3 porthole_a11y_check.py [--json] [--from-reader] < snapshot.json
+        python3 porthole_a11y_check.py --scramble < records.json
 stdin is {"meta", "linux", "outside", "inside", "walk", "cost"}; exits 1 with any finding, 0 with
 none, 2 on bad input. With --from-reader, stdin is what `porthole check-a11y` assembles from the
 Mac's reader, {"meta", "dump": {"windows": [{"linux", "outside", "inside", ...}]}, "log": {"log",
 "stats"}}: each window is checked (one with no linux side is only counted) and its findings carry
 its index as `window`.
+
+With --scramble, stdin is the reader's `record` output, {"windows": [{"records": [service records],
+"window": {"size": [w, h]}}]}, and stdout is a fixture per line (tests/fixtures/a11y/README.md), one for
+each window with records, scrambled with a fresh random seed (scramble): what is committed holds no
+trace of any name, text or value.
 """
 
 import json
 import os
+import random
 import re
 import sys
 
@@ -282,10 +289,170 @@ def _from_reader(snap):
     return snap.get('meta') or {}, findings, extra
 
 
+# --- fixtures: a window's records as the viewer holds them, scrambled -----------------------------------
+
+KEEP_CHARS = frozenset(('\n', '\ufffc', '@'))   # a line break, a block, a mention's mark
+EMOJI_MARK = '\U0001F600'   # what every emoji (and an emoji image's name) becomes
+PLACEHOLDER = 'x'
+MAX_RUN = 4   # siblings of one role in a row that a fixture keeps
+SCRAMBLED_KEYS = ('label', 'description', 'value', 'placeholder')
+FIXTURE_REF = ':1.1/node/%d'
+
+
+def _is_emoji(c):
+    o = ord(c)
+    return o >= 0x1F000 or 0x2600 <= o <= 0x27BF
+
+
+class _Scrambler:
+    """Each character of text becomes one or two placeholders, the same for the same character all
+    through one scramble, so that a region's text and the parts it is put together from still agree,
+    and an offset in it still falls where it fell; a line break, an object character and a mention's
+    mark stay themselves and an emoji becomes the emoji mark, at the same places in proportion."""
+
+    def __init__(self, seed):
+        self.rng = random.Random(seed)
+        self.widths = {}
+
+    def text(self, s):
+        out = []
+        for c in s:
+            if c in KEEP_CHARS:
+                out.append(c)
+            elif _is_emoji(c):
+                out.append(EMOJI_MARK)
+            else:
+                if c not in self.widths:
+                    self.widths[c] = self.rng.choice((1, 2))
+                out.append(PLACEHOLDER * self.widths[c])
+        return ''.join(out)
+
+    def offset(self, s, at):
+        return len(self.text(s[:max(0, min(at, len(s)))]))
+
+    def anything(self, v):
+        """A value under a key a record isn't known to have: text scrambled, numbers kept."""
+        if isinstance(v, str):
+            return self.text(v)
+        if isinstance(v, list):
+            return [self.anything(x) for x in v]
+        if isinstance(v, dict):
+            return {k: self.anything(x) for k, x in v.items()}
+        return v
+
+
+def _trimmed(records):
+    """The records reachable from the first along children that have records, no run of more than
+    MAX_RUN siblings of one role in a row among them; each record's children and child_count to match."""
+    by_ref = {}
+    for r in records:
+        by_ref.setdefault(r['ref'], r)
+    kids, kept, stack = {}, set(), [records[0]['ref']]
+    kept.add(records[0]['ref'])
+    while stack:
+        at = stack.pop()
+        listed, run, last = [], 0, object()
+        for c in by_ref[at].get('children') or ():
+            if c not in by_ref or c in kept:
+                continue
+            role = (by_ref[c].get('atspi_role'), by_ref[c].get('role'))
+            run = run + 1 if role == last else 1
+            last = role
+            if run > MAX_RUN:
+                continue
+            listed.append(c)
+            kept.add(c)
+            stack.append(c)
+        kids[at] = listed
+    out, seen = [], set()
+    for r in records:
+        if r['ref'] in kept and r['ref'] not in seen:
+            seen.add(r['ref'])
+            out.append((r, kids[r['ref']]))
+    return out
+
+
+def scramble(records, seed):
+    """A window's records (the service's, as the viewer holds them, the window's first) fit to commit:
+    every string of text (label, description, value, placeholder, and anything unknown) placeholders
+    of a random length between its own and twice it (_Scrambler), a password's length random up to
+    twice its own, lengths, carets and selections moved with the text; refs renumbered; a role, state
+    and vocabulary action name kept, any other action name "other"; children without a record left
+    out, and runs of more than MAX_RUN siblings of one role cut to MAX_RUN. The input is unchanged."""
+    if not records:
+        return []
+    s = _Scrambler(seed)
+    actions = frozenset(VOCAB['atspi_actions'])
+    kept = _trimmed(records)
+    refs = {r['ref']: FIXTURE_REF % i for i, (r, _) in enumerate(kept)}
+    out = []
+    for r, kids in kept:
+        n = {k: s.anything(v) for k, v in r.items()
+             if k not in SCRAMBLED_KEYS + ('ref', 'parent', 'children', 'label_for', 'role', 'subrole',
+                                      'atspi_role', 'states', 'actions', 'length', 'caret', 'selection')}
+        for k in ('role', 'subrole', 'atspi_role', 'states', 'length', 'caret', 'selection'):
+            if k in r:
+                n[k] = r[k]
+        for k in SCRAMBLED_KEYS:
+            if k in r:
+                n[k] = s.text(r[k]) if isinstance(r[k], str) else r[k]
+        if 'actions' in r:
+            n['actions'] = [a if isinstance(a, str) and (a == '' or a.lower() in actions) else 'other'
+                            for a in r['actions'] or ()]
+        text = r.get('value')
+        if isinstance(text, str):
+            n['length'] = len(n['value'])
+            if _int(r.get('caret')):
+                n['caret'] = s.offset(text, r['caret']) if r['caret'] >= 0 else r['caret']
+            if isinstance(r.get('selection'), list) and len(r['selection']) == 2:
+                n['selection'] = [s.offset(text, x) for x in r['selection']]
+        elif _int(r.get('length')) and r['length'] > 0:   # a password: no text to follow
+            n['length'] = s.rng.randint(1, 2 * r['length'])
+        n['ref'] = refs[r['ref']]
+        if 'parent' in r:
+            n['parent'] = refs.get(r['parent'])
+        n['children'] = [refs[c] for c in kids]
+        if _int(r.get('child_count')):
+            n['child_count'] = max(0, r['child_count'] - (len(r.get('children') or ()) - len(kids)))
+        if 'label_for' in r:
+            n['label_for'] = [refs[t] for t in r['label_for'] or () if t in refs]
+        out.append(n)
+    return out
+
+
+def _scramble_reader(snap, seed=None):
+    """The fixtures, one per window with records, from the reader's `record` output."""
+    windows = snap['windows']
+    if not isinstance(windows, list):
+        raise ValueError('shape')
+    pick = random.SystemRandom()
+    fixtures = []
+    for w in windows:
+        records, size = w['records'], w['window']['size']
+        if not isinstance(records, list) or not all(isinstance(r, dict) and isinstance(r.get('ref'), str)
+                                                    for r in records):
+            raise ValueError('shape')
+        if not (isinstance(size, list) and len(size) == 2 and all(_number(x) for x in size)):
+            raise ValueError('shape')
+        if records:
+            fixtures.append({'records': scramble(records, pick.getrandbits(64) if seed is None else seed),
+                             'window': {'size': size}})
+    return fixtures
+
+
 def main(argv, stdin, stdout, stderr):
     args = argv[1:]
+    if args == ['--scramble']:
+        try:
+            fixtures = _scramble_reader(json.load(stdin))
+        except (ValueError, TypeError, AttributeError, KeyError):
+            stderr.write('bad records\n')
+            return 2
+        for f in fixtures:
+            stdout.write(json.dumps(f, ensure_ascii=False, sort_keys=True) + '\n')
+        return 0
     if any(a not in ('--json', '--from-reader') for a in args):
-        stderr.write('usage: porthole_a11y_check.py [--json] [--from-reader]\n')
+        stderr.write('usage: porthole_a11y_check.py [--json] [--from-reader] | --scramble\n')
         return 2
     try:
         snap = json.load(stdin)

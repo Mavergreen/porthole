@@ -17,10 +17,12 @@
 #       Ensure the container is up, then run <command> inside it (docker exec). The generic
 #       primitive a companion CLI (e.g. bin/op) is built on. Flags before `--` pass straight
 #       through to docker exec (-i, -it, -u U, -e K=V, ...).
-#   check-a11y [--json] <app>
+#   check-a11y [--json] [--record DIR] <app>
 #       How well VoiceOver can use a running Porthole app, reported without any names or text: the
 #       viewer's tree is read from outside (as VoiceOver reads it) and from inside, set beside the
 #       Linux app's own, and checked in the app's container. <app> is its name or slug, or its spec.
+#       --record DIR also writes a test fixture per window to DIR (<slug>-<n>.json): the service's
+#       records as the viewer holds them, scrambled in the container (no name or text survives).
 #   prime-a11y <container-spec>
 #       For an app with accessibility on: run it once from its image in a throwaway container with
 #       an empty volume, to save its first-run layout for VoiceOver. Install's --prepare runs it.
@@ -39,7 +41,7 @@ usage:
   porthole up [--rebuild] [--image-only] <container-spec>
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
   porthole forget <slug> [--keep-data | --delete-data]
-  porthole check-a11y [--json] <app>
+  porthole check-a11y [--json] [--record DIR] <app>
   porthole prime-a11y <container-spec>
   porthole describe-data <volume>
   porthole prepare-for-install [--root R] [--apps-dir DIR] [<conf>...]
@@ -596,16 +598,33 @@ check_cleanup() {
   [ -z "${_check_tmp:-}" ] || rm -rf "$_check_tmp"
   _check_tmp=
 }
+# --record: the reader's records scrambled in the container, a fixture a line, each to its own file.
+check_record() {
+  _crc=0
+  docker exec -i "$CONTAINER" python3 /usr/local/lib/porthole_a11y_check.py --scramble \
+    < "$_check_tmp/record" > "$_check_tmp/fixtures" || _crc=$?
+  rm -f "$_check_tmp/record"
+  [ "$_crc" -eq 0 ] || { echo "$_who's container can't scramble a recording; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
+  _cn=0
+  while IFS= read -r _cline; do
+    printf '%s\n' "$_cline" > "$_crecord/${SLUG:-$CONTAINER}-$_cn.json"
+    echo "recorded $_crecord/${SLUG:-$CONTAINER}-$_cn.json" >&2
+    _cn=$((_cn + 1))
+  done < "$_check_tmp/fixtures"
+  [ "$_cn" -gt 0 ] || echo "$_who's viewer holds nothing to record yet" >&2
+}
 cmd_check_a11y() {
-  _cjson=
+  _cjson= _crecord=
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) _cjson=--json; shift ;;
+      --record) [ $# -ge 2 ] || usage; _crecord=$2; shift 2 ;;
       -*) echo "porthole check-a11y: unknown option: $1" >&2; usage ;;
       *) break ;;
     esac
   done
   [ $# -eq 1 ] || usage
+  [ -z "$_crecord" ] || [ -d "$_crecord" ] || { echo "porthole check-a11y: no such directory: $_crecord" >&2; exit 2; }
   . "$ENGINE/bin/porthole-spec-lib.sh"
   _cspec=$(check_find_spec "$1") || { echo "porthole check-a11y: no installed app or container spec for '$1'" >&2; exit 2; }
   NAME= SLUG= CONTAINER=
@@ -653,8 +672,12 @@ cmd_check_a11y() {
   check_step "$_cdt" "$_check_tmp/dump" dump --pid "$_check_viewer"
   check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" observe
   check_step "$_ct" "$_check_tmp/log" log --pid "$_check_viewer"
+  # The records as the viewer holds them, after the dump had it fetch the whole window: names and text
+  # and all, so they go only to the container, which scrambles them, and are removed at once.
+  [ -z "$_crecord" ] || check_step "$_cdt" "$_check_tmp/record" record --pid "$_check_viewer"
   check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" off
   _check_mode=
+  [ -z "$_crecord" ] || check_record
   {
     printf '{"meta":{},"dump":'; cat "$_check_tmp/dump"
     printf ',"log":'; cat "$_check_tmp/log"

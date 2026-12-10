@@ -4,8 +4,11 @@
 //   porthole-a11y-reader dump --pid PID   {"windows": [{"title_present", "outside", "inside", "linux", "partial"}]}
 //   porthole-a11y-reader mode --pid PID off|observe|act
 //   porthole-a11y-reader log --pid PID    {"log": [...], "stats": {...}}
+//   porthole-a11y-reader record --pid PID {"windows": [{"records", "window": {"size"}}]}
 //
-// JSON on stdout, never a name, text or value (PortholeAccessibilitySnapshot.h); one line on stderr
+// JSON on stdout, never a name, text or value (PortholeAccessibilitySnapshot.h), but for `record`:
+// the service's records as the viewer holds them, names and text and all, which `porthole check-a11y
+// --record` scrambles in the app's container before writing anything; one line on stderr
 // saying why when it fails. Exits 2 when PID has no Porthole window, 3 when this terminal may not
 // use accessibility (after asking the system to prompt for it), 64 on a bad command line.
 #import <Cocoa/Cocoa.h>
@@ -17,7 +20,7 @@
 #include <stdlib.h>
 
 static int usage(void) {
-    fprintf(stderr, "usage: porthole-a11y-reader dump|log --pid PID\n"
+    fprintf(stderr, "usage: porthole-a11y-reader dump|log|record --pid PID\n"
                     "       porthole-a11y-reader mode --pid PID off|observe|act\n");
     return 64;
 }
@@ -45,7 +48,7 @@ int main(int argc, const char *argv[]) {
         if (!*argv[3] || *end || pid <= 0) return usage();
         BOOL isMode = [command isEqualToString:@"mode"];
         if (isMode ? (argc != 5 || ![@[@"off", @"observe", @"act"] containsObject:mode])
-                   : (argc != 4 || ![@[@"dump", @"log"] containsObject:command]))
+                   : (argc != 4 || ![@[@"dump", @"log", @"record"] containsObject:command]))
             return usage();
 
         // Asks the system to show its prompt (once); never waits for an answer.
@@ -63,6 +66,7 @@ int main(int argc, const char *argv[]) {
         id answer = nil;
         if ([command isEqualToString:@"dump"]) answer = PortholeReaderDump(app, asker);
         else if ([command isEqualToString:@"log"]) answer = PortholeReaderLog(app, asker);
+        else if ([command isEqualToString:@"record"]) answer = PortholeReaderRecord(app, asker);
         else {
             NSUInteger set = PortholeReaderSetMode(app, asker, mode);
             if (set) answer = @{@"mode": mode, @"windows": @(set)};

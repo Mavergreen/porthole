@@ -179,6 +179,7 @@ static NSString *const PortholeCheckModeAttribute = @"PortholeCheckMode";
 static NSString *const PortholeQuestionLogAttribute = @"PortholeQuestionLog";
 static NSString *const PortholeCheckStatsAttribute = @"PortholeCheckStats";
 static NSString *const PortholeGroupRefAttribute = @"PortholeRef";
+static NSString *const PortholeLinuxRecordAttribute = @"PortholeLinuxRecord";
 
 NSArray *PortholeAccessibilityCheckListedAttributes(void) { return @[PortholeCheckModeAttribute, PortholeGroupRefAttribute]; }
 
@@ -191,6 +192,10 @@ id PortholeAccessibilityCheckAttributeValue(NSView<PortholeAccessibilityHost> *v
         return PortholeJSON(PortholeAccessibilityInsideSnapshot(view));
     if ([attribute isEqualToString:PortholeLinuxSnapshotAttribute])
         return PortholeJSON([[view a11yMirror] linuxSnapshotOf:[view a11yXid]]) ?: @"pending";
+    if ([attribute isEqualToString:PortholeLinuxRecordAttribute]) {
+        NSString *window = [view a11yWindowRef];
+        return PortholeJSON(window ? [[view a11yMirror] heldRecordsOfWindow:window] : @[]) ?: @"[]";
+    }
     if ([attribute isEqualToString:PortholeCheckModeAttribute]) return [view a11yCheck].mode;
     // The group stands for the Linux window.
     if ([attribute isEqualToString:PortholeGroupRefAttribute]) return [[view a11yMirror] liveRefFor:[view a11yWindowRef]];

@@ -3,6 +3,8 @@
 # `porthole check-a11y <app>`, observing: finds the app's spec and viewer, has the reader set observe,
 # dump, set observe again (the log then holds none of the dump's own questions), read the log and set
 # off, then has the app's container check what it read. Whatever ends it, check mode goes back off.
+# With --record DIR it also reads the window's records before off and has the container scramble them
+# into a fixture per window there.
 
 load test_helper
 
@@ -27,6 +29,11 @@ printf 'docker %s\n' "$*" >> "$STUB_LOG"
 case "$*" in
   "inspect -f {{.State.Running}} demo-gui") [ -f "$STUB_DIR/stopped" ] && echo false || echo true ;;
   *"test -f /usr/local/lib/porthole_a11y_check.py") [ -f "$STUB_DIR/old-image" ] && exit 1; exit 0 ;;
+  *"porthole_a11y_check.py --scramble")
+    cat > "$STUB_DIR/raw"
+    [ -f "$STUB_DIR/old-scramble" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
+    echo '{"records":[{"label":"xxx","ref":":1.1/node/0"}],"window":{"size":[800,600]}}'
+    echo '{"records":[{"label":"xx","ref":":1.1/node/0"}],"window":{"size":[10,10]}}' ;;
   "exec -i demo-gui python3 /usr/local/lib/porthole_a11y_check.py"*)
     cat > "$STUB_DIR/merged"; echo "the report"; exit "$(cat "$STUB_DIR/report-exit" 2>/dev/null || echo 0)" ;;
 esac
@@ -203,4 +210,44 @@ reader mode off" ]
   _rc=0; wait "$_pid" || _rc=$?
   [ "$_rc" -eq 130 ]
   [ "$(readerlog | tail -1)" = "reader mode off" ]
+}
+
+@test "--record reads the records before off, has the container scramble them, writes a fixture per window" {
+  mkdir "$WORK/fixtures"
+  run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the report"* ]] || false
+  [ "$(readerlog)" = "reader mode observe
+reader dump
+reader mode observe
+reader log
+reader record
+reader mode off" ]
+  # what the reader said went to the container as it was, and only there
+  grep -q 'Secret Name' "$STUB_DIR/raw" || false
+  [ "$(cat "$WORK/fixtures/demo-0.json")" = '{"records":[{"label":"xxx","ref":":1.1/node/0"}],"window":{"size":[800,600]}}' ]
+  [ "$(cat "$WORK/fixtures/demo-1.json")" = '{"records":[{"label":"xx","ref":":1.1/node/0"}],"window":{"size":[10,10]}}' ]
+  [[ "$output" == *"recorded $WORK/fixtures/demo-0.json"* ]] || false
+  ! grep -rq 'Secret Name' "$WORK/fixtures" || false
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  # the check still ran, after off
+  grep -q 'porthole_a11y_check.py --from-reader$' "$STUB_LOG" || false
+}
+
+@test "--record into a directory that isn't there is refused before anything is asked" {
+  run "$PORTHOLE" check-a11y --record "$WORK/nowhere" demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no such directory: $WORK/nowhere"* ]] || false
+  ! grep -q '^reader ' "$STUB_LOG" || false
+}
+
+@test "--record with a container that can't scramble says to rebuild, writes nothing, and sets off" {
+  mkdir "$WORK/fixtures"
+  : > "$STUB_DIR/old-scramble"
+  run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"rebuild with: porthole up --rebuild"* ]] || false
+  [ -z "$(ls "$WORK/fixtures")" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
 }

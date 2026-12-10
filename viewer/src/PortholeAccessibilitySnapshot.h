@@ -59,6 +59,9 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute);
 //   PortholeCheckMode       settable: "off", "observe", "act"
 //   PortholeQuestionLog     the question log, as JSON
 //   PortholeCheckStats      the client's stats counts and "refused", as JSON
+//   PortholeLinuxRecord     the service's records for the window as the mirror holds them, as JSON
+//                           (heldRecordsOfWindow:): names, text and all, for `porthole check-a11y
+//                           --record`, which scrambles them in the container before writing anything
 //   PortholeRef             the Linux window's live ref, as each element answers its own
 // Only PortholeCheckMode and PortholeRef are listed in the group's accessibilityAttributeNames
 // (ruling R7): a tool reading every listed attribute (Accessibility Inspector) never walks the tree

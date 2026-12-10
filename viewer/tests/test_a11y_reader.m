@@ -216,6 +216,22 @@ static void test_mode_and_log_go_through_the_group(void) {
     printf("  ok test_mode_and_log_go_through_the_group\n");
 }
 
+// `porthole check-a11y --record`: each window's held records and its size, as they are (the
+// container scrambles them before anything is written).
+static void test_record_reads_each_windows_records_and_size(void) {
+    buildForm();
+    Fixture f = served();
+    NSDictionary *recorded = PortholeReaderRecord(applicationOf(f), askerFor(f));
+    assert([recorded[@"windows"] count] == 1);
+    NSDictionary *w = recorded[@"windows"][0];
+    assert([w[@"window"] isEqual:(@{@"size": @[@800, @600]})]);
+    assert([w[@"records"] count] == 7 && [w[@"records"][0][@"ref"] isEqual:W]);
+    assert([w[@"records"][1][@"label"] isEqual:@"Send"]);
+    FakeApplication *none = [[[FakeApplication alloc] init] autorelease];
+    assert(PortholeReaderRecord(none, askerFor(f)) == nil);
+    printf("  ok test_record_reads_each_windows_records_and_size\n");
+}
+
 static void test_ax_values_become_foundation_values(void) {
     CGPoint p = CGPointMake(3, 4);
     CGSize s = CGSizeMake(5, 6);
@@ -329,6 +345,7 @@ int main(int argc, char *argv[]) {
         test_a_slow_walk_still_gets_the_linux_snapshot();
         test_an_app_with_no_porthole_window_is_said_so();
         test_mode_and_log_go_through_the_group();
+        test_record_reads_each_windows_records_and_size();
     }
     printf("test_a11y_reader: OK\n");
     return 0;

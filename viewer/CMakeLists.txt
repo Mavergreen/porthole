@@ -326,6 +326,17 @@ porthole_use_recaulk_standin(test_accessibility_snapshot)
 target_link_libraries(test_accessibility_snapshot PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 add_test(NAME accessibility_snapshot COMMAND test_accessibility_snapshot)
 
+# --- every committed accessibility fixture, fed headless to a mirror and window, against its golden
+# inside snapshot (PORTHOLE_REGEN_GOLDEN=1 writes them; tests/fixtures/a11y/README.md) ---
+add_executable(test_a11y_fixtures tests/test_a11y_fixtures.m src/PortholeWindow.m src/PortholeKeyboard.m
+  src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
+target_include_directories(test_a11y_fixtures PRIVATE src)
+target_compile_definitions(test_a11y_fixtures PRIVATE PORTHOLE_A11Y_VOCABULARY="${PORTHOLE_A11Y_VOCABULARY}"
+  PORTHOLE_A11Y_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/a11y")
+porthole_use_recaulk_standin(test_a11y_fixtures)
+target_link_libraries(test_a11y_fixtures PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
+add_test(NAME a11y_fixtures COMMAND test_a11y_fixtures)
+
 # --- the outside reader, over an in-process window; "live": through the real AX API (77: skipped
 # when this process may not use accessibility, as on a runner nobody allowed) ---
 add_executable(test_a11y_reader tests/test_a11y_reader.m src/PortholeAccessibilityReader.m src/PortholeWindow.m src/PortholeKeyboard.m

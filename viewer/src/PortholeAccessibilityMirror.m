@@ -709,6 +709,27 @@ static NSComparisonResult PortholeMirrorComparePlaces(NSArray *a, NSArray *b) {
 // A held snapshot older than this is asked again.
 static const NSTimeInterval PortholeMirrorSnapshotLasts = 5.0;
 
+- (NSArray *)heldRecordsOfWindow:(NSString *)windowRef {
+    NSMutableArray *records = [NSMutableArray array];
+    NSString *root = [self liveRefFor:windowRef];
+    if (!root || !_records[root]) return records;
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:root];
+    NSMutableSet *seen = [NSMutableSet setWithObject:root];
+    for (NSUInteger i = 0; i < queue.count; i++) {
+        NSString *ref = queue[i];
+        NSDictionary *held = _records[ref];
+        if (!held) continue;
+        NSMutableDictionary *record = [[held mutableCopy] autorelease];
+        NSArray *kids = _children[ref] ?: @[];
+        record[@"children"] = kids;
+        record[@"parent"] = (i && _parent[ref]) ? _parent[ref] : [NSNull null];
+        [records addObject:record];
+        for (NSString *kid in kids)
+            if (![seen containsObject:kid]) { [seen addObject:kid]; [queue addObject:kid]; }
+    }
+    return records;
+}
+
 - (NSDictionary *)linuxSnapshotOf:(long)xid {
     if (!xid) return nil;
     NSNumber *key = @(xid);

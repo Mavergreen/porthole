@@ -1,0 +1,58 @@
+{
+ "actions": [],
+ "attrs": ["AXChildren", "AXEnabled", "AXFocused", "AXHelp", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSize", "AXTopLevelUIElement", "AXWindow"],
+ "children": [
+  {
+   "actions": [],
+   "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+   "children": [
+    {
+     "actions": [],
+     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPlaceholderValue", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+     "children": [],
+     "frame": [100, 500, 600, 60],
+     "named": true,
+     "path": "0/0",
+     "ref": ":1.7/org/a11y/atspi/accessible/6",
+     "role": "AXTextArea",
+     "states": ["editable", "enabled", "focusable", "focused"],
+     "subrole": null,
+     "text": {
+      "length": 11,
+      "lines": 2,
+      "selection": [4, 0]
+     }
+    },
+    {
+     "actions": ["AXPress"],
+     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+     "children": [],
+     "frame": [710, 520, 40, 30],
+     "named": true,
+     "path": "0/1",
+     "ref": ":1.7/org/a11y/atspi/accessible/7",
+     "role": "AXButton",
+     "states": ["enabled", "focusable"],
+     "subrole": null,
+     "text": null
+    }
+   ],
+   "frame": [0, 0, 800, 600],
+   "named": true,
+   "path": "0",
+   "ref": ":1.7/org/a11y/atspi/accessible/8",
+   "role": "AXGroup",
+   "states": ["enabled"],
+   "subrole": null,
+   "text": null
+  }
+ ],
+ "frame": [0, 0, 800, 600],
+ "named": false,
+ "path": "",
+ "ref": ":1.7/org/a11y/atspi/accessible/9",
+ "role": "AXGroup",
+ "states": ["enabled", "focusable"],
+ "subrole": null,
+ "text": null
+}
