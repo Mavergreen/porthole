@@ -387,7 +387,7 @@ static BOOL PortholeSocketIsPrivate(NSString *path) {
     PortholePendingReply *pending = [[[PortholePendingReply alloc] init] autorelease];
     pending->_reply = [reply copy];
     NSDictionary *message = [[body copy] autorelease];
-    NSTimeInterval timeout = [@[@"subtree", @"extents", @"provisional"] containsObject:body[@"op"] ?: @""]
+    NSTimeInterval timeout = [@[@"subtree", @"extents", @"provisional", @"snapshot"] containsObject:body[@"op"] ?: @""]
         ? PortholeBackgroundTimeout : PortholeSendTimeout;
     __block PortholeAccessibilityClient *client = self;
     dispatch_async(_queue, ^{
@@ -449,7 +449,7 @@ static void PortholeRunLoopTurned(CFRunLoopObserverRef observer, CFRunLoopActivi
     [_recentMilliseconds addObject:@(milliseconds)];
 }
 
-- (NSString *)statsSummary {
+- (NSDictionary *)statsCounts {
     [self closeRequest];   // asked between requests (a signal), or right after one in a test
     NSArray *sorted = [_recentMilliseconds sortedArrayUsingSelector:@selector(compare:)];
     double median = 0, p95 = 0;
@@ -457,9 +457,16 @@ static void PortholeRunLoopTurned(CFRunLoopObserverRef observer, CFRunLoopActivi
         median = [sorted[(sorted.count - 1) / 2] doubleValue];
         p95 = [sorted[(NSUInteger)ceil(sorted.count * 0.95) - 1] doubleValue];
     }
+    return @{@"count": @(_questions), @"median_ms": @(median), @"p95_ms": @(p95), @"worst_ms": @(_worstMilliseconds),
+             @"requests": @(_requests), @"worst_request_ms": @(_worstRequestMilliseconds), @"stalls": @(_stalls)};
+}
+
+- (NSString *)statsSummary {
+    NSDictionary *c = [self statsCounts];
     return [NSString stringWithFormat:@"count %lu median %.1fms p95 %.1fms worst %.1fms requests %lu worst %.1fms stalls>100ms %lu",
-            (unsigned long)_questions, median, p95, _worstMilliseconds, (unsigned long)_requests,
-            _worstRequestMilliseconds, (unsigned long)_stalls];
+            [c[@"count"] unsignedLongValue], [c[@"median_ms"] doubleValue], [c[@"p95_ms"] doubleValue],
+            [c[@"worst_ms"] doubleValue], [c[@"requests"] unsignedLongValue], [c[@"worst_request_ms"] doubleValue],
+            [c[@"stalls"] unsignedLongValue]];
 }
 
 - (void)logStatsOnSignal:(int)signo to:(void (^)(NSString *line))log {

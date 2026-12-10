@@ -83,13 +83,28 @@ if(PORTHOLE_ICON_CONTAINER AND PORTHOLE_ICON_GLOB)
     RESULT_VARIABLE _porthole_icon_rc OUTPUT_QUIET ERROR_QUIET)
 endif()
 
+# The words a check's snapshots may hold (base/porthole_a11y_vocabulary.json, the one list the
+# service and the check read too), compiled into the viewer: its own snapshot says "other" for any
+# name outside it. Configured again whenever the list changes.
+set(PORTHOLE_A11Y_VOCABULARY "${CMAKE_CURRENT_SOURCE_DIR}/../base/porthole_a11y_vocabulary.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PORTHOLE_A11Y_VOCABULARY}")
+file(READ "${PORTHOLE_A11Y_VOCABULARY}" _porthole_vocabulary_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _porthole_vocabulary_bytes "${_porthole_vocabulary_hex}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/PortholeAccessibilityVocabulary.h.new"
+  "// Generated from base/porthole_a11y_vocabulary.json by viewer/CMakeLists.txt.\n"
+  "static const unsigned char PortholeAccessibilityVocabularyJSON[] = {${_porthole_vocabulary_bytes}};\n")
+configure_file("${CMAKE_CURRENT_BINARY_DIR}/generated/PortholeAccessibilityVocabulary.h.new"
+  "${CMAKE_CURRENT_BINARY_DIR}/generated/PortholeAccessibilityVocabulary.h" COPYONLY)
+include_directories("${CMAKE_CURRENT_BINARY_DIR}/generated")
+
 # --- app bundle (the native Cocoa shell) ---
 set(PORTHOLE_SCREEN_STATE_SOURCES src/PortholeHostScreenState.m src/PortholeScreenStateDelivery.m src/PortholeScreenSleepGate.m)
 set(PORTHOLE_ACCESSIBILITY_SOURCES
   src/PortholeAccessibilityClient.m
   src/PortholeAccessibilityElement.m
   src/PortholeAccessibilityGeometry.m
-  src/PortholeAccessibilityMirror.m)
+  src/PortholeAccessibilityMirror.m
+  src/PortholeAccessibilitySnapshot.m)
 set(PORTHOLE_VIEWER_SOURCES
   ${PORTHOLE_ACCESSIBILITY_SOURCES}
   src/PortholeFileDialogs.m
@@ -287,6 +302,15 @@ target_include_directories(test_accessibility_element PRIVATE src)
 porthole_use_recaulk_standin(test_accessibility_element)
 target_link_libraries(test_accessibility_element PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
 add_test(NAME accessibility_element COMMAND test_accessibility_element)
+
+# --- what a check reads from a Porthole window, and how a looking check is kept from acting ---
+add_executable(test_accessibility_snapshot tests/test_accessibility_snapshot.m src/PortholeWindow.m src/PortholeKeyboard.m
+  src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
+target_include_directories(test_accessibility_snapshot PRIVATE src)
+target_compile_definitions(test_accessibility_snapshot PRIVATE PORTHOLE_A11Y_VOCABULARY="${PORTHOLE_A11Y_VOCABULARY}")
+porthole_use_recaulk_standin(test_accessibility_snapshot)
+target_link_libraries(test_accessibility_snapshot PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY})
+add_test(NAME accessibility_snapshot COMMAND test_accessibility_snapshot)
 
 # --- launch wire unit test (pipes; no launcher, no container) ---
 add_executable(test_launch_wire tests/test_launch_wire.m src/PortholeLaunchSession.m)

@@ -99,6 +99,10 @@
 // Warms a window never warmed, or one a list fetched since its last warm-up came back cut short
 // (more than 200 nodes below it); else does nothing.
 - (void)warmWindowIfStale:(NSString *)windowRef;
+// The service's last `snapshot` reply for X window `xid` (a check's string-free tree of it), without
+// its id, or nil: none held yet, or the one held is 5 s old or more. Either way it is asked for,
+// without waiting, once at a time; no reply leaves it to be asked at the next question.
+- (NSDictionary *)linuxSnapshotOf:(long)xid;
 // Drops everything held for a window, without reports; replies still on the way are dropped.
 - (void)forgetWindow:(NSString *)windowRef;
 

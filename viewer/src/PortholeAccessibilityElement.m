@@ -2,6 +2,7 @@
 #import "PortholeAccessibilityClient.h"
 #import "PortholeAccessibilityGeometry.h"
 #import "PortholeAccessibilityRecord.h"
+#import "PortholeAccessibilitySnapshot.h"
 #import <objc/runtime.h>
 
 // Mac points per Xvfb pixel. 1 until the retina question says otherwise.
@@ -106,12 +107,8 @@ static NSRange PortholeLinuxRange(NSString *text, NSRange range) {
     return text ? PortholeCodePointRangeFromUTF16(text, range) : range;
 }
 
-// PORTHOLE_A11Y_ACTIONLOG set: every action question a reader asks, and its answer, is logged.
-static BOOL PortholeLogsActions(void) {
-    static int logs = -1;
-    if (logs < 0) logs = getenv("PORTHOLE_A11Y_ACTIONLOG") ? 1 : 0;
-    return logs == 1;
-}
+// Its live ref, for a check: as the PortholeRef attribute, and in the question log.
+static NSString *const PortholeRefAttribute = @"PortholeRef";
 
 static void PortholeHandOut(id value);
 
@@ -225,6 +222,8 @@ static id PortholeAnswer(id value) {
 // --- reading the copy ---
 
 - (PortholeAccessibilityMirror *)mirror { return _view ? [_view a11yMirror] : nil; }
+- (PortholeAccessibilityCheck *)check { return _view ? [_view a11yCheck] : nil; }
+- (NSString *)liveRef { return [[self mirror] liveRefFor:_ref] ?: _ref; }
 - (void)begin { PortholeBegin([self mirror]); }
 - (void)end { PortholeEnd([self mirror]); }
 
@@ -958,7 +957,7 @@ static NSArray *PortholeCommonAttributes(void) {
         NSAccessibilityValueAttribute, NSAccessibilityEnabledAttribute, NSAccessibilityFocusedAttribute,
         NSAccessibilitySelectedAttribute, NSAccessibilityParentAttribute, NSAccessibilityChildrenAttribute,
         NSAccessibilityWindowAttribute, NSAccessibilityTopLevelUIElementAttribute, NSAccessibilityPositionAttribute,
-        NSAccessibilitySizeAttribute];
+        NSAccessibilitySizeAttribute, PortholeRefAttribute];
 }
 static NSArray *PortholeRowsAttributes(void) {
     return @[NSAccessibilityRowsAttribute, NSAccessibilityVisibleRowsAttribute, NSAccessibilityColumnsAttribute,
@@ -1023,8 +1022,19 @@ static NSArray *PortholeAttributesOfRole(NSString *role, BOOL withText) {
     return names;
 }
 
+// What it is asked from outside (not on the way to another answer) goes in the question log, but
+// never a check's own question of its ref.
 - (id)accessibilityAttributeValue:(NSString *)attribute {
+    BOOL outermost = !PortholeAnswering;
+    id value = [self answerAttribute:attribute];
+    if (outermost && ![attribute isEqual:PortholeRefAttribute])
+        [[self check] noteQuestion:attribute ref:[self liveRef] param:nil answer:value];
+    return value;
+}
+
+- (id)answerAttribute:(NSString *)attribute {
     if (![PortholeAnsweredAttributes() containsObject:attribute ?: @""]) return nil;
+    if ([attribute isEqualToString:PortholeRefAttribute]) return _view ? [self liveRef] : nil;
     PortholeAnswering++;
     [self begin];
     id value;
@@ -1078,7 +1088,14 @@ static NSArray *PortholeAttributesOfRole(NSString *role, BOOL withText) {
     return settable;
 }
 
+// What a check that only looks may not set.
+static BOOL PortholeIsActingAttribute(NSString *attribute) {
+    return [@[NSAccessibilityValueAttribute, NSAccessibilitySelectedTextRangeAttribute, NSAccessibilitySelectedRowsAttribute,
+              NSAccessibilityFocusedAttribute] containsObject:attribute ?: @""];
+}
+
 - (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
+    if (PortholeIsActingAttribute(attribute) && [[self check] refuses]) return;
     [self begin];
     if ([attribute isEqualToString:NSAccessibilityValueAttribute])
         [self setAccessibilityValue:value];
@@ -1120,7 +1137,25 @@ static NSArray *PortholeParameterizedAttributes(void) {
     return text ? PortholeParameterizedAttributes() : @[];
 }
 
+// The kind of a parameterized question's parameter, for the question log.
+static NSString *PortholeParameterKind(id parameter) {
+    if ([parameter isKindOfClass:[NSNumber class]]) return @"index";
+    if (![parameter isKindOfClass:[NSValue class]]) return nil;
+    const char *kind = [(NSValue *)parameter objCType];
+    if (!strcmp(kind, @encode(NSRange))) return @"range";
+    if (!strcmp(kind, @encode(NSPoint))) return @"point";
+    return nil;
+}
+
 - (id)accessibilityAttributeValue:(NSString *)attribute forParameter:(id)parameter {
+    BOOL outermost = !PortholeAnswering;
+    id value = [self answerAttribute:attribute forParameter:parameter];
+    if (outermost)
+        [[self check] noteQuestion:attribute ref:[self liveRef] param:PortholeParameterKind(parameter) answer:value];
+    return value;
+}
+
+- (id)answerAttribute:(NSString *)attribute forParameter:(id)parameter {
     // Anything else a reader asks is nil at once, as for unparameterized attributes.
     if (![PortholeParameterizedAttributes() containsObject:attribute ?: @""]) return nil;
     NSNumber *number = PortholeNumber(parameter);
@@ -1164,17 +1199,17 @@ static NSArray *PortholeParameterizedAttributes(void) {
     NSDictionary *record = [self record];
     BOOL press = _view && [self pressTarget:record];
     [self end];
-    if (PortholeLogsActions())
-        NSLog(@"[A11Y] actions of %@ (%@, %@ %@): %@", _ref, [self role], record[@"atspi_role"],
-              [PortholeArray(record[@"actions"]) componentsJoinedByString:@","], press ? @"AXPress" : @"none");
     return press ? @[NSAccessibilityPressAction] : @[];
 }
 
 - (NSString *)accessibilityActionDescription:(NSString *)action { return NSAccessibilityActionDescription(action); }
 
+// A check that only looks presses nothing.
 - (void)accessibilityPerformAction:(NSString *)action {
-    BOOL sent = [action isEqualToString:NSAccessibilityPressAction] && [self accessibilityPerformPress];
-    if (PortholeLogsActions()) NSLog(@"[A11Y] perform %@ on %@: %@", action, _ref, sent ? @"press sent" : @"nothing sent");
+    PortholeAccessibilityCheck *check = [self check];
+    BOOL refused = [check refuses];
+    if (!refused && [action isEqualToString:NSAccessibilityPressAction]) [self accessibilityPerformPress];
+    [check noteAction:action ref:[self liveRef] refused:refused];
 }
 
 // --- the view's own questions ---

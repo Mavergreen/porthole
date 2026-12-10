@@ -11,7 +11,7 @@
 // Test seam: an already-connected fd (one end of a socketpair). Not reconnected when closed.
 - (instancetype)initWithFileDescriptor:(int)fd;
 // Asks without waiting. `reply` runs on the main queue with the service's reply, or nil after
-// 2 s (by `clock`; 3 s for the background fetches subtree, extents and provisional, which the
+// 2 s (by `clock`; 3 s for the background fetches subtree, extents, provisional and snapshot, which the
 // service answers at its own 2 s deadline), on an error reply, or when the socket can't be dialed
 // or closes first. A client released before then never runs it: it is let go, on the main thread.
 // Replies and events reach the main queue in the order they arrived.
@@ -36,6 +36,8 @@
 // loop): "count N median Xms p95 Yms worst Zms requests R worst Wms stalls>100ms K", where K
 // counts requests over 100 ms.
 - (NSString *)statsSummary;
+// The same, as numbers: count, median_ms, p95_ms, worst_ms, requests, worst_request_ms, stalls.
+- (NSDictionary *)statsCounts;
 // The summary on demand: each `signo` sent to the process hands `log` "[A11Y] <summary>" on the
 // main queue. The signal is otherwise ignored, so it never kills the viewer.
 - (void)logStatsOnSignal:(int)signo to:(void (^)(NSString *line))log;

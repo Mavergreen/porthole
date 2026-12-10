@@ -3,6 +3,7 @@
 #import "PortholeLayerPresenter.h"
 #import "PortholeBgSample.h"
 #import "PortholeAccessibilityElement.h"
+#import "PortholeAccessibilitySnapshot.h"
 #import <IOSurface/IOSurface.h>
 
 #import "PortholeKeyboard.h"
@@ -65,6 +66,7 @@
     BOOL _inputHandled;
     BOOL _legacy;                      // YES = use the old NSBitmapImageRep path
     NSMapTable *_a11yElements;         // ref -> PortholeAccessibilityElement
+    PortholeAccessibilityCheck *_a11yCheck;   // made when a check or an element first asks
 }
 @synthesize a11yWindowRef = _a11yWindowRef, a11yAttaching = _a11yAttaching, a11yAttachedAt = _a11yAttachedAt,
             a11yAttachMisses = _a11yAttachMisses;
@@ -517,16 +519,43 @@
     if (!_a11yElements) _a11yElements = [[NSMapTable strongToStrongObjectsMapTable] retain];
     return _a11yElements;
 }
+// Its clock is the copy's, which tests move.
+- (PortholeAccessibilityCheck *)a11yCheck {
+    if (!_a11yCheck) {
+        _a11yCheck = [[PortholeAccessibilityCheck alloc] init];
+        __block PortholeView *view = self;   // unretained: the view owns the check
+        _a11yCheck.clock = ^NSTimeInterval {
+            PortholeAccessibilityMirror *mirror = view.a11yMirror;
+            return mirror.clock ? mirror.clock() : [[NSProcessInfo processInfo] systemUptime];
+        };
+    }
+    return _a11yCheck;
+}
 - (BOOL)accessibilityIsIgnored { return NO; }
+// The group's own attributes, and those a check reads and sets (PortholeAccessibilitySnapshot.h).
 - (NSArray *)accessibilityAttributeNames {
     NSMutableArray *names = [[[super accessibilityAttributeNames] mutableCopy] autorelease];
-    for (NSString *name in @[NSAccessibilityRoleAttribute, NSAccessibilityRoleDescriptionAttribute,
-                             NSAccessibilityChildrenAttribute])
+    for (NSString *name in [@[NSAccessibilityRoleAttribute, NSAccessibilityRoleDescriptionAttribute,
+                              NSAccessibilityChildrenAttribute, NSAccessibilityEnabledAttribute] arrayByAddingObjectsFromArray:PortholeAccessibilityCheckAttributes()])
         if (![names containsObject:name]) [names addObject:name];
     return names;
 }
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute {
+    if ([attribute isEqualToString:@"PortholeCheckMode"]) return YES;
+    if ([PortholeAccessibilityCheckAttributes() containsObject:attribute ?: @""] ||
+        [attribute isEqualToString:NSAccessibilityEnabledAttribute]) return NO;
+    return [super accessibilityIsAttributeSettable:attribute];
+}
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
+    if (PortholeAccessibilityCheckSetValue(self, attribute, value)) return;
+    if ([PortholeAccessibilityCheckAttributes() containsObject:attribute ?: @""]) return;
+    [super accessibilitySetValue:value forAttribute:attribute];
+}
 - (id)accessibilityAttributeValue:(NSString *)attribute {
+    if ([PortholeAccessibilityCheckAttributes() containsObject:attribute ?: @""])
+        return PortholeAccessibilityCheckAttributeValue(self, attribute);
     if ([attribute isEqualToString:NSAccessibilityRoleAttribute]) return NSAccessibilityGroupRole;
+    if ([attribute isEqualToString:NSAccessibilityEnabledAttribute]) return @YES;   // a group: never dimmed
     if ([attribute isEqualToString:NSAccessibilityRoleDescriptionAttribute])
         return NSAccessibilityRoleDescription(NSAccessibilityGroupRole, nil);
     if ([attribute isEqualToString:NSAccessibilityChildrenAttribute])
@@ -546,6 +575,7 @@
     [PortholeAccessibilityElement forgetView:self];   // the mirror may be gone already
     [_a11yElements release];
     [_a11yWindowRef release];
+    [_a11yCheck release];
     // balance the `retain` bitmap property's backing ivar
     [_heldKeys release];
     [_suppressedKeys release];

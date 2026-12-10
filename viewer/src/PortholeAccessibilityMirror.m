@@ -86,6 +86,8 @@ static NSDictionary *PortholeMirrorHeld(NSDictionary *record) {
     NSMutableSet *_unrefreshed;           // lists held from before a reset, not fetched since
     NSMutableSet *_doubted;               // lists held whose last fetch was late or unanswered
     NSMutableDictionary *_frameQueue;     // window -> refs whose frames matter, in refresh order
+    NSMutableDictionary *_snapshots;      // xid -> the service's last snapshot reply ("reply") and when ("at")
+    NSMutableSet *_snapshotsAsked;        // xids whose snapshot is on its way
 }
 
 - (instancetype)initWithClient:(id)client {
@@ -118,6 +120,8 @@ static NSDictionary *PortholeMirrorHeld(NSDictionary *record) {
         _unrefreshed = [[NSMutableSet alloc] init];
         _doubted = [[NSMutableSet alloc] init];
         _frameQueue = [[NSMutableDictionary alloc] init];
+        _snapshots = [[NSMutableDictionary alloc] init];
+        _snapshotsAsked = [[NSMutableSet alloc] init];
         _lastAsked = _lastRefresh = -INFINITY;
     }
     return self;
@@ -129,7 +133,7 @@ static NSDictionary *PortholeMirrorHeld(NSDictionary *record) {
     [_hiddenParent release]; [_hidden release]; [_roots release]; [_provisional release]; [_live release];
     [_inflight release]; [_again release]; [_warmBudget release]; [_warmQueue release]; [_warmAt release];
     [_asked release]; [_focusedRef release]; [_boxes release]; [_tell release];
-    [_askedAt release]; [_stale release]; [_warmed release]; [_hits release]; [_hitWanted release]; [_escapees release]; [_hitKept release]; [_graves release]; [_unrefreshed release]; [_doubted release]; [_frameQueue release]; [_changed release]; [_clock release];
+    [_askedAt release]; [_stale release]; [_warmed release]; [_hits release]; [_hitWanted release]; [_escapees release]; [_hitKept release]; [_graves release]; [_unrefreshed release]; [_doubted release]; [_frameQueue release]; [_snapshots release]; [_snapshotsAsked release]; [_changed release]; [_clock release];
     [super dealloc];
 }
 
@@ -701,6 +705,26 @@ static NSComparisonResult PortholeMirrorComparePlaces(NSArray *a, NSArray *b) {
 }
 
 #pragma mark Windows
+
+// A held snapshot older than this is asked again.
+static const NSTimeInterval PortholeMirrorSnapshotLasts = 5.0;
+
+- (NSDictionary *)linuxSnapshotOf:(long)xid {
+    if (!xid) return nil;
+    NSNumber *key = @(xid);
+    NSDictionary *held = _snapshots[key];
+    if (held && [self now] - [held[@"at"] doubleValue] < PortholeMirrorSnapshotLasts) return held[@"reply"];
+    if ([_snapshotsAsked containsObject:key]) return nil;
+    [_snapshotsAsked addObject:key];
+    [_client send:@{@"op": @"snapshot", @"xid": key} reply:^(NSDictionary *reply) {
+        [_snapshotsAsked removeObject:key];
+        if (!PortholeMirrorDictionary(reply)) return;
+        NSMutableDictionary *kept = [[reply mutableCopy] autorelease];
+        [kept removeObjectForKey:@"id"];
+        _snapshots[key] = @{@"reply": kept, @"at": @([self now])};
+    }];
+    return nil;
+}
 
 - (void)addWindow:(NSString *)window {
     _shape++;

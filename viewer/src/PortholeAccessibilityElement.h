@@ -2,6 +2,8 @@
 #import <recaulk/accessibility-element.h>
 #import "PortholeAccessibilityMirror.h"
 
+@class PortholeAccessibilityCheck;
+
 // What a Porthole window's content view offers the elements mirrored into it. (Named a11y*, not
 // accessibility*, so no AppKit or Recaulk method on NSView can ever be one of them.)
 @protocol PortholeAccessibilityHost <NSObject>
@@ -16,6 +18,9 @@
 - (NSRect)a11yScreenFrame;
 // One element per ref, so an element is the same object from question to question.
 - (NSMapTable *)a11yElements;
+// The window's check mode and question log (PortholeAccessibilitySnapshot.h): its elements log what
+// they are asked while a check is on, and refuse to act while it only looks.
+- (PortholeAccessibilityCheck *)a11yCheck;
 // The ref of the Linux window the view stands for, once the app has said (nil = not yet).
 @property(copy) NSString *a11yWindowRef;
 // The app is being asked which of its windows the view stands for.
@@ -36,6 +41,10 @@
 // The view's element for `ref`, made the first time.
 + (instancetype)elementForRef:(NSString *)ref view:(NSView<PortholeAccessibilityHost> *)view;
 @property(readonly) NSString *ref;
+// Every element answers its live ref as the PortholeRef attribute, for a check to match it with the
+// app's. What it is asked (accessibilityAttributeValue:, ...forParameter:, accessibilityPerformAction:)
+// goes into the window's question log while a check is on. In "observe", it performs no action and
+// sets no value, selected text range, selected rows or focus: each is counted as refused.
 // The view is going away, or the node did: answer as gone from now on.
 - (void)detach;
 
