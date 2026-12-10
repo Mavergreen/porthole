@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+# platform: host-agnostic -- pure; runs in the app's container (docker exec) and on any host in CI
+"""porthole_a11y_check: how well VoiceOver can use a Porthole app, reported without any names or text.
+
+A snapshot is a tree of string-free nodes (the service's `snapshot` op, the viewer's own tree, and
+what the Mac's accessibility API says from outside all produce them):
+    {"ref": str|None, "path": "0/3/1", "role": str, "subrole": str|None, "named": bool,
+     "states": [str], "actions": [str], "frame": [x, y, w, h]|None, "attrs": [str],
+     "text": {"length": int, "selection": [loc, len]|None, "lines": int|None}|None, "children": [node]}
+`path` is child indices from the window ("" for the window); `ref` is the service's opaque ref. Every
+string in a node comes from porthole_a11y_vocabulary.json (AX and AT-SPI names), so a toolkit that
+puts a label where a name-free field is expected is refused (assert_string_free), and nothing a
+report prints can be user content.
+
+Usage:  python3 porthole_a11y_check.py [--json] < snapshot.json
+stdin is {"meta", "linux", "outside", "inside", "walk", "cost"}; exits 1 with any finding, 0 with
+none, 2 on bad input.
+"""
+
+import json
+import os
+import re
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name):
+    with open(os.path.join(_HERE, name), encoding='utf-8') as f:
+        return json.load(f)
+
+
+VOCAB = _load('porthole_a11y_vocabulary.json')
+AX_NAMES = frozenset(VOCAB['ax_roles'] + VOCAB['ax_subroles'] + VOCAB['ax_attributes'] + VOCAB['ax_actions'])
+ROLES = frozenset(VOCAB['atspi_roles'] + VOCAB['ax_roles'])
+SUBROLES = frozenset(VOCAB['ax_subroles'])
+STATES = frozenset(VOCAB['atspi_states'])
+ACTIONS = frozenset(VOCAB['ax_actions'] + VOCAB['atspi_actions'] + [''])   # '' is what blank-action-name finds
+ATTRS = frozenset(VOCAB['ax_attributes'])
+WORDS = frozenset(w for v in VOCAB.values() for w in v)
+
+CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
+               'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
+               'inside-outside')
+DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only')
+FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
+
+NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'actions', 'frame', 'attrs',
+                       'text', 'children'))
+TEXT_KEYS = frozenset(('length', 'selection', 'lines'))
+REF = re.compile(r'^:[0-9]+\.[0-9]+/org/a11y/atspi/accessible/(root|[0-9]+)$')   # bus name + object path
+PATH = re.compile(r'^([0-9]+(/[0-9]+)*)?$')
+KEY = re.compile(r'^[a-z][a-z0-9_]*$')
+
+# What a user acts on, by AT-SPI role and AX role.
+LINUX_CONTROLS = frozenset(('push button', 'button', 'check box', 'radio button', 'toggle button',
+                            'combo box', 'link', 'menu item', 'check menu item', 'radio menu item',
+                            'slider', 'spin button', 'page tab', 'entry', 'password text'))
+MAC_CONTROLS = frozenset(('AXButton', 'AXCheckBox', 'AXRadioButton', 'AXPopUpButton', 'AXMenuButton',
+                          'AXComboBox', 'AXLink', 'AXMenuItem', 'AXMenuBarItem', 'AXSlider',
+                          'AXIncrementor', 'AXTextField', 'AXTextArea', 'AXDisclosureTriangle'))
+LINUX_LISTS = frozenset(('list', 'list box', 'table', 'tree', 'tree table'))
+LINUX_ROWS = frozenset(('list item', 'table row', 'tree item'))
+MAC_LISTS = frozenset(('AXList', 'AXTable', 'AXOutline'))
+LINUX_FIELDS = frozenset(('entry', 'text', 'password text'))
+MAC_FIELDS = frozenset(('AXTextField', 'AXTextArea'))
+PRESS_ACTIONS = frozenset(('click', 'press', 'activate', 'jump', 'toggle', 'open', 'expand', 'collapse',
+                           'check', 'uncheck', 'select'))   # as porthole_a11y.PRESS_ACTIONS
+
+
+def _number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _strings(v, allowed):
+    return isinstance(v, list) and all(isinstance(s, str) and s in allowed for s in v)
+
+
+def _node_ok(n):
+    if not isinstance(n, dict) or set(n) != NODE_KEYS:
+        return False
+    text = n['text']
+    return ((n['ref'] is None or (isinstance(n['ref'], str) and REF.match(n['ref'])))
+            and isinstance(n['path'], str) and PATH.match(n['path']) is not None
+            and isinstance(n['role'], str) and n['role'] in ROLES
+            and (n['subrole'] is None or (isinstance(n['subrole'], str) and n['subrole'] in SUBROLES))
+            and isinstance(n['named'], bool)
+            and _strings(n['states'], STATES) and _strings(n['actions'], ACTIONS)
+            and _strings(n['attrs'], ATTRS)
+            and (n['frame'] is None or (isinstance(n['frame'], list) and len(n['frame']) == 4
+                                        and all(_number(x) for x in n['frame'])))
+            and (text is None or (isinstance(text, dict) and set(text) == TEXT_KEYS
+                                  and _int(text['length'])
+                                  and (text['lines'] is None or _int(text['lines']))
+                                  and (text['selection'] is None
+                                       or (isinstance(text['selection'], list) and len(text['selection']) == 2
+                                           and all(_int(x) for x in text['selection'])))))
+            and isinstance(n['children'], list))
+
+
+def assert_string_free(node):
+    """Raise ValueError(path) at the first node holding anything outside the schema's vocabulary.
+    The path is built from child indices, never from the node's own strings."""
+    stack = [(node, [])]
+    while stack:
+        n, at = stack.pop()
+        if not _node_ok(n):
+            raise ValueError('/'.join(at))
+        stack.extend((c, at + [str(i)]) for i, c in reversed(list(enumerate(n['children']))))
+
+
+def _walk(node):
+    yield node
+    for c in node['children']:
+        yield from _walk(c)
+
+
+def _index(root):
+    """Nodes by ref (the first one wins), skipping nodes with none."""
+    found = {}
+    for n in _walk(root):
+        if n['ref'] is not None:
+            found.setdefault(n['ref'], n)
+    return found
+
+
+def _finding(check, node, **detail):
+    return {'check': check, 'path': node['path'], 'detail': detail}
+
+
+def _side_checks(root, side, controls, fields, lists_rows=None):
+    """The checks one tree answers alone. side is 'linux' or 'mac'."""
+    out = {name: [] for name in ('unnamed-control', 'dimmed-container', 'value-length-mismatch',
+                                 'nested-text-field', 'blank-action-name')}
+    for n in _walk(root):
+        role = n['role']
+        if role in controls and not n['named']:
+            out['unnamed-control'].append(_finding('unnamed-control', n, side=side, role=role))
+        if (role not in controls and n['states'] and 'enabled' not in n['states']
+                and 'sensitive' not in n['states']):
+            out['dimmed-container'].append(_finding('dimmed-container', n, side=side, role=role))
+        if '' in n['actions']:
+            out['blank-action-name'].append(_finding('blank-action-name', n, side=side, role=role))
+        if n['text'] is not None and ('editable' in n['states'] or role in fields):
+            parts = [c['text']['length'] for c in n['children'] if c['text'] is not None]
+            if parts and sum(parts) != n['text']['length']:
+                out['value-length-mismatch'].append(_finding(
+                    'value-length-mismatch', n, side=side, length=n['text']['length'], parts=sum(parts)))
+        if role in fields:
+            stack = list(n['children'])
+            while stack:
+                d = stack.pop(0)
+                if d['role'] in fields:
+                    out['nested-text-field'].append(_finding('nested-text-field', d, side=side,
+                                                             role=d['role']))
+                else:
+                    stack.extend(d['children'])
+    return out
+
+
+def _known_pairs(known):
+    return {(k['attr'], k.get('role')) for k in known.get('inside_outside', ())}
+
+
+def run_checks(linux, outside, inside, known):
+    """The findings, grouped by check in CHECK_NAMES order, each group in tree order. The Mac view is
+    outside when there is one, else inside; checks that need the outside itself are skipped without it."""
+    for tree in (linux, outside, inside):
+        if tree is not None:
+            assert_string_free(tree)
+    mac = outside if outside is not None else inside
+    by_check = {name: [] for name in CHECK_NAMES}
+    passed = set(known.get('pass_over_roles', ()))
+
+    for side, root, controls, fields in (('linux', linux, LINUX_CONTROLS, LINUX_FIELDS),
+                                         ('mac', mac, MAC_CONTROLS, MAC_FIELDS)):
+        if root is None:
+            continue
+        for name, found in _side_checks(root, side, controls, fields).items():
+            by_check[name].extend(found)
+
+    if mac is not None:
+        theirs, ours = _index(mac), _index(linux)
+        for n in _walk(linux):
+            m = theirs.get(n['ref']) if n['ref'] is not None else None
+            if m is None:
+                if n['ref'] is not None and n['role'] not in passed:
+                    by_check['unmatched-linux'].append(_finding('unmatched-linux', n, role=n['role']))
+                continue
+            if PRESS_ACTIONS.intersection(n['actions']) and 'AXPress' not in m['actions']:
+                by_check['no-press'].append(_finding('no-press', n, role=n['role']))
+            if n['role'] in LINUX_LISTS:
+                rows = sum(1 for c in n['children'] if c['role'] in LINUX_ROWS)
+                mac_rows = sum(1 for c in m['children'] if c['role'] == 'AXRow')
+                if rows and not mac_rows:
+                    by_check['empty-table'].append(_finding('empty-table', n, linux_rows=rows,
+                                                            mac_rows=mac_rows))
+        if outside is not None:
+            for m in _walk(outside):
+                if m['ref'] is not None and m['ref'] not in ours and m['role'] not in passed:
+                    by_check['unmatched-mac'].append(_finding('unmatched-mac', m, role=m['role']))
+
+    if outside is not None and inside is not None:
+        skip, outers = _known_pairs(known), _index(outside)
+        for i in _walk(inside):
+            o = outers.get(i['ref']) if i['ref'] is not None else None
+            if o is None:
+                continue
+            for attr, only in sorted([(a, 'inside') for a in set(i['attrs']) - set(o['attrs'])]
+                                     + [(a, 'outside') for a in set(o['attrs']) - set(i['attrs'])]):
+                if (attr, None) in skip or (attr, i['role']) in skip:
+                    continue
+                by_check['inside-outside'].append(_finding('inside-outside', i, attr=attr,
+                                                           role=i['role'], only=only))
+    return [f for name in CHECK_NAMES for f in by_check[name]]
+
+
+def _plain(value):
+    """A meta/extra value: an int, a bool, a vocabulary word, or a dict of those under plain keys."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if not (isinstance(k, str) and KEY.match(k)):
+                raise ValueError('key')
+            _plain(v)
+    elif isinstance(value, bool) or _int(value):
+        pass
+    elif not (isinstance(value, str) and value in WORDS):
+        raise ValueError('value')
+
+
+def _lines(prefix, d, out):
+    for k in sorted(d):
+        if isinstance(d[k], dict):
+            out.append('%s%s:' % (prefix, k))
+            _lines(prefix + '  ', d[k], out)
+        else:
+            out.append('%s%s: %s' % (prefix, k, str(d[k]).lower() if isinstance(d[k], bool) else d[k]))
+
+
+def format_report(meta, findings, extra):
+    """The report as text. meta and extra hold counts and vocabulary words only, else ValueError."""
+    _plain(meta)
+    _plain(extra)
+    out = ['porthole check-a11y']
+    _lines('  ', meta, out)
+    _lines('  ', extra, out)
+    out.append('findings: %d' % len(findings) if findings else 'no findings')
+    for f in findings:
+        out.append('%s %s %s' % (f['check'], f['path'] or '-', ' '.join(
+            '%s=%s' % (k, f['detail'][k]) for k in sorted(f['detail']))))
+    return '\n'.join(out) + '\n'
+
+
+def main(argv, stdin, stdout, stderr):
+    args = argv[1:]
+    if any(a != '--json' for a in args):
+        stderr.write('usage: porthole_a11y_check.py [--json]\n')
+        return 2
+    try:
+        snap = json.load(stdin)
+        if not isinstance(snap, dict) or not isinstance(snap.get('linux'), dict):
+            raise ValueError('shape')
+        meta = snap.get('meta') or {}
+        extra = {k: snap[k] for k in ('walk', 'cost') if snap.get(k) is not None}
+        findings = run_checks(snap['linux'], snap.get('outside'), snap.get('inside'), _load('porthole_a11y_known.json'))
+        text = format_report(meta, findings, extra)
+    except (ValueError, TypeError, AttributeError, KeyError) as e:
+        where = e.args[0] if isinstance(e, ValueError) and e.args and re.fullmatch(r'[0-9/]*', str(e.args[0])) else None
+        stderr.write('bad snapshot%s\n' % (' at path ' + (where or '(window)') if where is not None else ''))
+        return 2
+    if '--json' in args:
+        stdout.write(json.dumps({'meta': meta, 'findings': findings, 'extra': extra}, sort_keys=True) + '\n')
+    else:
+        stdout.write(text)
+    return 1 if findings else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv, sys.stdin, sys.stdout, sys.stderr))

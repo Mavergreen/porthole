@@ -53,3 +53,9 @@ PY
   echo "$output"
   [ "$status" -eq 0 ]
 }
+
+@test "the accessibility check's findings, string-freedom and report pass their tests" {
+  cd "$ROOT" && run python3 -m unittest tests/base/test_a11y_check.py
+  echo "$output"
+  [ "$status" -eq 0 ] || false
+}

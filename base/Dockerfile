@@ -111,6 +111,9 @@ COPY --chmod=755 porthole-menu-daemon.py /usr/local/bin/porthole-menu-daemon.py
 # AT-SPI tree; a preset with accessibility on starts it from the child script. Its saved-structure
 # store (porthole_a11y_structure.py) sits beside it, where it imports it from.
 COPY porthole_a11y.py porthole_a11y_structure.py /usr/local/lib/
+# `porthole check-a11y` runs its checks here (docker exec ... porthole_a11y_check.py), over
+# string-free snapshots: the module, the names it allows, and the differences it knows to expect.
+COPY porthole_a11y_check.py porthole_a11y_vocabulary.json porthole_a11y_known.json /usr/local/lib/
 # Where that store lives: a per-app volume mounts here, inheriting this ownership (the app user is uid 1000).
 RUN install -d -o 1000 -g 1000 /var/lib/porthole-a11y
 COPY mac-fonts.conf /etc/fonts/conf.d/09-mac-fonts.conf

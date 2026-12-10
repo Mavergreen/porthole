@@ -1,0 +1,14 @@
+{
+ "pass_over_roles": [
+  "filler",
+  "panel",
+  "section",
+  "grouping",
+  "redundant object",
+  "unknown",
+  "separator",
+  "AXUnknown",
+  "AXSplitter"
+ ],
+ "inside_outside": []
+}
