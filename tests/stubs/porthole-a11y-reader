@@ -11,7 +11,7 @@ if [ -f "$STUB_DIR/reader-exit.$_cmd" ]; then
   [ "$_rc" -eq 3 ] && echo "porthole-a11y-reader: allow Terminal in System Preferences" >&2
   exit "$_rc"
 fi
-[ "$_cmd" = mode ] && [ -f "$STUB_DIR/mode-hangs" ] && [ "$4" != off ] && exec sleep 600
+[ "$_cmd" = mode ] && [ -f "$STUB_DIR/mode-hangs" ] && [ "$4" != off ] && { echo $$ > "$STUB_DIR/mode-started"; exec sleep 600; }
 case $_cmd in
   dump)
     if [ -f "$STUB_DIR/dump-hangs" ]; then echo $$ > "$STUB_DIR/dump-started"; exec sleep 600; fi

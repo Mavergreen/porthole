@@ -189,4 +189,18 @@ reader mode off" ]
   run env PORTHOLE_CHECK_TIMEOUT=1 "$PORTHOLE" check-a11y demo
   [ "$status" -eq 2 ]
   [[ "$output" == *"viewer didn't answer"* ]] || false
+  # the viewer may have gone to observe before it stopped answering: off is sent regardless
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+}
+
+@test "Ctrl-C during the first observe still sets off" {
+  : > "$STUB_DIR/mode-hangs"
+  perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y demo >"$WORK/out" 2>&1 &
+  _pid=$!
+  for _i in $(seq 100); do [ -f "$STUB_DIR/mode-started" ] && break; sleep 0.1; done
+  [ -f "$STUB_DIR/mode-started" ]
+  kill -INT "$_pid"
+  _rc=0; wait "$_pid" || _rc=$?
+  [ "$_rc" -eq 130 ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
 }

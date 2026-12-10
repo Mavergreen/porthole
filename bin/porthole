@@ -637,7 +637,7 @@ cmd_check_a11y() {
     check_reader "$@" || {
       _crc=$?
       case "$_crc" in
-        3) ;;
+        3) [ -z "${_check_first:-}" ] || _check_mode= ;;   # not allowed: nothing could have been set
         124) echo "$_who's viewer didn't answer" >&2; _crc=2 ;;
         *) _crc=2 ;;
       esac
@@ -645,8 +645,11 @@ cmd_check_a11y() {
     }
   }
   _ct=${PORTHOLE_CHECK_TIMEOUT:-30} _cdt=${PORTHOLE_CHECK_DUMP_TIMEOUT:-180}
+  # Off is owed from the moment observe is asked: a call that times out or is interrupted may have
+  # been heard. Only the reader saying it isn't trusted (3) means nothing was set.
+  _check_mode=1 _check_first=1
   check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" observe
-  _check_mode=1
+  _check_first=
   check_step "$_cdt" "$_check_tmp/dump" dump --pid "$_check_viewer"
   check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" observe
   check_step "$_ct" "$_check_tmp/log" log --pid "$_check_viewer"
