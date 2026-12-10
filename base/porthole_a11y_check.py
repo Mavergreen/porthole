@@ -48,7 +48,9 @@ FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
 NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'actions', 'frame', 'attrs',
                        'text', 'children'))
 TEXT_KEYS = frozenset(('length', 'selection', 'lines'))
-REF = re.compile(r'^:[0-9]+\.[0-9]+/org/a11y/atspi/accessible/(root|[0-9]+)$')   # bus name + object path
+# The service's refs: a unique bus name + a D-Bus object path. The path's elements may name the app
+# (GTK4: /org/gnome/TextEditor/a11y/<hex id>); that identifies the app, it is not user content.
+REF = re.compile(r':[0-9]+\.[0-9]+(/[A-Za-z0-9_]+)+\Z')
 PATH = re.compile(r'^([0-9]+(/[0-9]+)*)?$')
 KEY = re.compile(r'^[a-z][a-z0-9_]*$')
 

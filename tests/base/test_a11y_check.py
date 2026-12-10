@@ -191,6 +191,19 @@ class StringFreedom(unittest.TestCase):
                                            frame=[1, 2, 30.5, 4],
                                            text={'length': 3, 'selection': [0, 1], 'lines': None})))
 
+    def test_a_gtk4_ref_passes(self):
+        gtk4 = node('0', 'push button', 2)
+        gtk4['ref'] = ':1.5/org/gnome/TextEditor/a11y/0a1b2c3d4e5f'
+        check.assert_string_free(tree(gtk4))
+
+    def test_a_ref_with_content_like_text_is_refused(self):
+        for bad in (':1.5/org/gnome/Text Editor/a11y/1', ':1.5/org/gnome/Alice, Bob', ':1.5/',
+                    ':1.5/org/gnome/a-b/1', ':1.5', 'org.gnome.TextEditor/a11y/1', ':1.5/org//1',
+                    ':1.5/org/gnome/caf\u00e9/1', ':1.5/org/gnome/1\n'):
+            n = node('0', 'push button', 2)
+            n['ref'] = bad
+            self.refused(tree(n), '0')
+
     def test_any_string_outside_the_vocabulary_is_refused(self):
         self.refused(tree(node('0', 'push button', 2, label='Alice')), '0')
         self.refused(tree(node('0', 'Alice', 2)), '0')
