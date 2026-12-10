@@ -413,50 +413,50 @@ def _flat_parts(kept, by_ref):
 WINDOW = (800, 600)   # every fixture's window: its real size is no part of it
 
 
-def _inward(box, parent):
-    """A box with its edges rounded inward to hundredths, so it stays inside the (rounded) frame it
-    was cut from; that frame itself where rounding would leave nothing."""
-    x0, y0 = math.ceil(box[0] * 100) / 100, math.ceil(box[1] * 100) / 100
-    x1, y1 = math.floor((box[0] + box[2]) * 100) / 100, math.floor((box[1] + box[3]) * 100) / 100
-    if x1 <= x0 or y1 <= y0:
-        return list(parent)
-    return [x0, y0, round(x1 - x0, 2), round(y1 - y0, 2)]
+def _split(start, size, weights):
+    """(start, size) of each part of a span shared out by weight, in order: the first starts where
+    the span does, each next exactly where the one before ends (as a double's own sum has it), and
+    the last ends where the span does or, where no double's sum lands there, one step short: nothing
+    is rounded, nothing left between, and no part reaches outside the span."""
+    end, total, parts, at, done = start + size, sum(weights), [], start, 0.0
+    for i, weight in enumerate(weights):
+        done += weight
+        to = end if i == len(weights) - 1 else start + size * (done / total)
+        length = to - at
+        while at + length < to:   # a double's sum may land a step off: walk the length to it,
+            length = math.nextafter(length, math.inf)
+        while at + length > to:   # and never past it, which would be outside the span
+            length = math.nextafter(length, 0.0)
+        parts.append((at, length))
+        at += length
+    return parts
 
 
 def _made_up_frames(kept, rng):
     """ref -> a frame made up for each record, none of its real geometry kept: the window WINDOW at
-    the origin, and each child a non-empty part of its parent's frame, siblings in their order across
-    it (down at even depths, along at odd ones), at random sizes with random gaps between them, and
-    across the other way a random inset. A record without a frame has none; its children are laid out
-    in its parent's."""
+    the origin; an only child its parent's frame exactly; siblings their parent's frame shared out
+    among them in their order (down at even depths, along at odd ones) at random weights, with no gap
+    and nothing rounded, each right across it the other way. So depth alone never shrinks a frame,
+    only branching does. A record without a frame has none; its children share out what was its."""
     by_ref = {r['ref']: (r, kids) for r, kids, _ in kept}
     frames = {}
-    root = kept[0][0]['ref']
-    stack = [(root, [0, 0, WINDOW[0], WINDOW[1]], None, 0)]
+    stack = [(kept[0][0]['ref'], [0, 0, WINDOW[0], WINDOW[1]], 0)]
     while stack:
-        ref, box, parent, depth = stack.pop()
+        ref, frame, depth = stack.pop()
         r, kids = by_ref[ref]
-        frame = _inward(box, parent)
         framed = isinstance(r.get('extents'), list) and len(r['extents']) == 4
         if framed:
             frames[ref] = frame
-        if not kids:
-            continue
-        along = depth % 2   # 0: down (y), 1: along (x)
-        x, y, w, h = frame
-        size = h if along == 0 else w
-        weights = [rng.uniform(1, 4) for _ in kids]
-        gaps = [rng.uniform(0, 1) for _ in range(len(kids) + 1)]
-        unit = size / (sum(weights) + sum(gaps))
-        at = (y if along == 0 else x) + gaps[0] * unit
-        for kid, weight, gap in zip(kids, weights, gaps[1:]):
-            length = weight * unit
-            cross, cross_size = (x, w) if along == 0 else (y, h)
-            inset = rng.uniform(0, 0.2) * cross_size
-            span = cross_size - inset - rng.uniform(0, 0.2) * cross_size
-            box = ([cross + inset, at, span, length] if along == 0 else [at, cross + inset, length, span])
-            stack.append((kid, box, frame, depth + 1 if framed else depth))
-            at += length + gap * unit
+            depth += 1
+        if len(kids) == 1:
+            stack.append((kids[0], list(frame), depth))
+        elif kids:
+            axis = depth % 2   # 1 (y, down) for the children of the window, then 0 (x, along), and so on
+            parts = _split(frame[axis], frame[axis + 2], [rng.uniform(1, 3) for _ in kids])
+            for kid, (at, length) in zip(kids, parts):
+                box = list(frame)
+                box[axis], box[axis + 2] = at, length
+                stack.append((kid, box, depth))
     return frames
 
 

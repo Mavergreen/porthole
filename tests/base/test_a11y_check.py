@@ -585,6 +585,67 @@ class Scramble(unittest.TestCase):
                 for a_, b_ in zip(kids, kids[1:]):   # each sibling after the one before it
                     self.assertTrue(b_[0] >= a_[0] + a_[2] or b_[1] >= a_[1] + a_[3], (kids, seed))
 
+    def deep_chain(self, levels=40):
+        """A chain `levels` deep, each link with one leaf beside it (before it at every third level), as
+        an Electron tree nests; under the last link an only child and its only child."""
+        records, at = [], 1
+        for level in range(levels):
+            leaf, link = at + 1, at + 2
+            kids = [leaf, link] if level % 3 else [link, leaf]
+            records.append(record(at, 'AXGroup', 'section', kids, parent=at - 2 if level else None,
+                                  extents=[level, level, 1000 - level, 700 - level]))
+            records.append(record(leaf, 'AXStaticText', 'label', parent=at, extents=[level, level, 50, 20]))
+            at = link
+        records.append(record(at, 'AXGroup', 'section', [at + 1], parent=at - 2))
+        records.append(record(at + 1, 'AXGroup', 'section', [at + 2], parent=at))
+        records.append(record(at + 2, 'AXStaticText', 'label', parent=at + 1))
+        return records
+
+    def test_depth_alone_never_shrinks_a_frame(self):
+        chain = [record(n, 'AXGroup', 'section', [n + 1] if n < 40 else [], parent=n - 1 if n > 1 else None)
+                 for n in range(1, 41)]
+        for seed in range(1, 6):
+            for r in check.scramble(chain, seed):
+                self.assertEqual(r['extents'], [0, 0, 800, 600])   # an only child has its parent's frame
+
+    def test_a_deep_tree_keeps_every_frame_and_its_siblings_order(self):
+        for seed in range(1, 21):
+            out = check.scramble(self.deep_chain(), seed)
+            self.assertEqual(len(out), 83)
+            by = {r['ref']: r for r in out}
+            axes = []
+            for r in out:
+                x, y, w, h = r['extents']
+                self.assertTrue(w > 0 and h > 0, (r['extents'], seed))
+                if r['parent'] is not None:
+                    px, py, pw, ph = by[r['parent']]['extents']
+                    self.assertTrue(px <= x and py <= y and x + w <= px + pw and y + h <= py + ph, (r, seed))
+                kids = [by[c]['extents'] for c in r['children']]
+                if len(kids) == 1:
+                    self.assertEqual(kids[0], r['extents'])
+                if len(kids) < 2:
+                    continue
+                axis = 0 if kids[0][0] != kids[1][0] else 1
+                axes.append(axis)
+                other = 1 - axis
+                self.assertEqual(kids[0][axis], r['extents'][axis])   # no gap before the first,
+                end = r['extents'][axis] + r['extents'][axis + 2]   # nor after the last, but a double's step
+                self.assertLessEqual(kids[-1][axis] + kids[-1][axis + 2], end)
+                self.assertAlmostEqual(kids[-1][axis] + kids[-1][axis + 2], end, delta=1e-9)
+                for k in kids:   # each right across its parent the other way,
+                    self.assertEqual((k[other], k[other + 2]), (r['extents'][other], r['extents'][other + 2]))
+                for a_, b_ in zip(kids, kids[1:]):   # and each strictly after the one before, touching it
+                    self.assertGreater(b_[axis], a_[axis], (kids, seed))
+                    self.assertEqual(b_[axis], a_[axis] + a_[axis + 2], (kids, seed))
+            self.assertTrue(all(a_ != b_ for a_, b_ in zip(axes, axes[1:])), axes)   # the axis turns each level
+            smallest = min(min(r['extents'][2:]) for r in out)
+            self.assertGreater(smallest, 1e-9, seed)
+
+    def test_frames_are_not_rounded(self):
+        out = check.scramble(self.tree_of_frames(), 1)
+        sizes = [v for r in out[1:] for v in r['extents']]
+        self.assertTrue(any(v != round(v, 2) for v in sizes), sizes)
+
     def test_equal_real_widths_make_no_equal_steps(self):
         steps = []
         for seed in range(1, 11):
@@ -601,8 +662,20 @@ class Scramble(unittest.TestCase):
         size = fixtures[0]['window']['size']
         self.assertNotEqual(size, [1234, 777])
         self.assertEqual(fixtures[0]['records'][0]['extents'], [0, 0] + size)
-        self.assertNotIn('1234', json.dumps(fixtures))
-        self.assertNotIn('777', json.dumps(fixtures))
+        numbers = []   # every number in the fixture, as a number: a double's digits may hold any three
+
+        def gather(v):
+            if isinstance(v, dict):
+                v = list(v.values())
+            if isinstance(v, list):
+                for item in v:
+                    gather(item)
+            elif isinstance(v, (int, float)) and not isinstance(v, bool):
+                numbers.append(v)
+        gather(fixtures)
+        self.assertIn(800, numbers)
+        self.assertNotIn(1234, numbers)
+        self.assertNotIn(777, numbers)
 
     def test_a_strings_length_says_little_of_its_own(self):
         value = 'abcdefghij\n' * 20   # twenty stretches: their sum must not settle on the real length
