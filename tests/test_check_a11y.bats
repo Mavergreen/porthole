@@ -4,7 +4,8 @@
 # dump, set observe again (the log then holds none of the dump's own questions), read the log and set
 # off, then has the app's container check what it read. Whatever ends it, check mode goes back off.
 # With --record DIR it also reads the window's records before off and has the container scramble them
-# into a fixture per window there.
+# into a fixture per window there. With --walk it reads the viewer's stats, says it is taking the
+# screen, waits 5 s and has the reader walk the app with VoiceOver, before the log is read.
 
 load test_helper
 
@@ -249,5 +250,54 @@ reader mode off" ]
   [[ "$output" == *"rebuild with: porthole up --rebuild"* ]] || false
   [ -z "$(ls "$WORK/fixtures")" ]
   [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+}
+
+@test "--walk announces first, waits, walks after the dump's log is emptied, and passes on the walk and its cost" {
+  # sleep, logged; the 5 s wait isn't waited here
+  printf '#!/bin/sh\nprintf "sleep %%s\\n" "$*" >> "$STUB_LOG"\n[ "$1" = 5 ] && exit 0\nexec /bin/sleep "$@"\n' > "$WORK/bin/sleep"
+  chmod 755 "$WORK/bin/sleep"
+  run "$PORTHOLE" check-a11y --walk demo
+  [ "$status" -eq 0 ]
+  [ "$(readerlog)" = "reader mode observe
+reader dump
+reader mode observe
+reader log
+reader walk --mode observe
+reader log
+reader mode off" ]
+  _say="This takes over the screen and VoiceOver for a few minutes. Ctrl-C stops it and puts everything back."
+  [ "$(printf '%s\n' "$output" | head -1)" = "$_say" ]
+  [ "$(printf '%s\n' "$output" | sed -n 2p)" = "walking" ]
+  # the 5 s wait comes between the stats and the walk
+  _wait=$(grep -n '^sleep 5$' "$STUB_LOG" | cut -d: -f1)
+  [ -n "$_wait" ]
+  [ "$_wait" -gt "$(grep -n '^reader log' "$STUB_LOG" | head -1 | cut -d: -f1)" ] || false
+  [ "$_wait" -lt "$(grep -n '^reader walk' "$STUB_LOG" | cut -d: -f1)" ] || false
+  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}},"walk":{"steps":[],"restored":true},"cost":{"before":{"log":[],"stats":{"refused":0}}}}' ]
+}
+
+@test "--walk refuses a locked screen: says so, exits 4, and mode still goes off" {
+  echo 4 > "$STUB_DIR/reader-exit.walk"
+  run env PORTHOLE_CHECK_WALK_DELAY=0 "$PORTHOLE" check-a11y --walk demo
+  [ "$status" -eq 4 ]
+  [[ "$output" == *"The screen is locked; unlock it and run this again."* ]] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  ! grep -q 'python3' "$STUB_LOG" || false
+}
+
+@test "Ctrl-C mid-walk waits for VoiceOver to be put back, then sets off" {
+  : > "$STUB_DIR/walk-hangs"
+  PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --walk demo >"$WORK/out" 2>&1 &
+  _pid=$!
+  for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; sleep 0.1; done
+  [ -f "$STUB_DIR/walk-started" ]
+  kill -INT "$_pid"
+  _rc=0; wait "$_pid" || _rc=$?
+  [ "$_rc" -eq 130 ]
+  [ -f "$STUB_DIR/walk-restored" ]
+  ! kill -0 "$(cat "$STUB_DIR/walk-started")" 2>/dev/null || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  ! grep -q 'python3' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
 }

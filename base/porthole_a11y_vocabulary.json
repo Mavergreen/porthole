@@ -487,5 +487,22 @@
   "tk",
   "true",
   "yes"
+ ],
+ "log_words": [
+  "array",
+  "attributed",
+  "bool",
+  "dictionary",
+  "element",
+  "index",
+  "nil",
+  "number",
+  "point",
+  "range",
+  "rect",
+  "refused",
+  "size",
+  "string",
+  "value"
  ]
 }

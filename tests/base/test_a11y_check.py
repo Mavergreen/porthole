@@ -357,6 +357,116 @@ class Cli(unittest.TestCase):
         self.assertEqual(leak.returncode, 2)
         self.assertNotIn('Alice', leak.stdout + leak.stderr)
 
+    def test_from_reader_with_a_walk_reports_silent_steps_and_cost(self):
+        w = walk(step(1, 2, length=0, questions=[question(2)] * 3, cpu_ms=7), step(2, None))
+        cost = {'before': {'log': [], 'stats': {'count': 1, 'requests': 1, 'worst_request_ms': 2}}}
+        snap = json.loads(self.reader(self.window(), self.window(),
+                                      log={'log': [], 'stats': {'count': 9, 'requests': 5,
+                                                                'worst_request_ms': 3}}))
+        snap.update(walk=w, cost=cost)
+        r = self.run_cli(json.dumps(snap), '--from-reader')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('silent-step 0 role=AXButton step=1 window=0', r.stdout)
+        self.assertEqual(r.stdout.count('silent-step'), 1)   # found in the first window it is in
+        self.assertIn('requests_per_step: 2', r.stdout)
+        self.assertIn('restored: true', r.stdout)
+        out = json.loads(self.run_cli(json.dumps(snap), '--from-reader', '--json').stdout)
+        self.assertEqual(out['extra']['walk'], {'steps': 2, 'silent': 1, 'restored': True})
+        self.assertEqual(out['extra']['cost']['questions'], 3)
+        snap['walk'] = walk(step(1, 2, questions=[question(2, answer='Alice')]))
+        leak = self.run_cli(json.dumps(snap), '--from-reader')
+        self.assertEqual(leak.returncode, 2)
+        self.assertNotIn('Alice', leak.stdout + leak.stderr)
+
+
+def question(n, q='AXRole', answer='string', **kw):
+    """A question log entry, as the viewer keeps it (PortholeAccessibilityCheck questionLog)."""
+    e = {'t': 5, 'ref': ref(n) if n is not None else None, 'q': q, 'param': None, 'answer': answer,
+         'length': 8, 'empty': False}
+    e.update(kw)
+    return e
+
+
+def step(n, at, length=12, questions=(), cpu_ms=3):
+    """One step of the reader's walk: VoiceOver's cursor moved once, onto the element whose ref is `at`."""
+    return {'n': n, 'phrase_length': length, 'empty': length == 0, 'ref': ref(at) if at is not None else None,
+            'questions': list(questions), 'cpu_ms': cpu_ms}
+
+
+def walk(*steps, restored=True):
+    return {'steps': list(steps), 'restored': restored}
+
+
+class Walk(unittest.TestCase):
+    def trees(self):
+        linux = tree(node('0', 'push button', 2, actions=['press']), node('1', 'filler', 3))
+        outside = tree(node('0', 'AXButton', 2, actions=['AXPress']), node('1', 'AXUnknown', 3),
+                       role='AXWindow')
+        return linux, outside
+
+    def test_an_empty_phrase_at_a_control_is_silent_step(self):
+        linux, outside = self.trees()
+        found = check.run_checks(linux, outside, None, KNOWN, walk=walk(step(1, 2, length=0), step(2, 2)))
+        self.assertEqual([(f['check'], f['path'], f['detail']) for f in found],
+                         [('silent-step', '0', {'step': 1, 'role': 'AXButton'})])
+
+    def test_a_spoken_step_and_a_silent_pass_over_role_are_no_finding(self):
+        linux, outside = self.trees()
+        self.assertEqual(check.run_checks(linux, outside, None, KNOWN,
+                                          walk=walk(step(1, 2), step(2, 3, length=0))), [])
+
+    def test_a_silent_step_on_nothing_the_snapshots_hold_is_still_reported(self):
+        linux, outside = self.trees()
+        found = check.run_checks(linux, outside, None, KNOWN, walk=walk(step(1, None, length=0),
+                                                                         step(2, 99, length=0)))
+        self.assertEqual([(f['check'], f['path'], f['detail']) for f in found],
+                         [('silent-step', '', {'step': 1}), ('silent-step', '', {'step': 2})])
+
+    def test_with_no_walk_there_is_no_silent_step(self):
+        linux, outside = self.trees()
+        self.assertEqual(check.run_checks(linux, outside, None, KNOWN), [])
+        self.assertIn('silent-step', check.CHECK_NAMES)
+
+    def test_a_walk_holding_anything_but_counts_words_and_refs_is_refused(self):
+        linux, outside = self.trees()
+        bad_steps = [dict(step(1, 2), phrase='Alice'), dict(step(1, 2), ref='Alice'),
+                     dict(step(1, 2), phrase_length='Alice'), dict(step(1, 2), empty='Alice'),
+                     dict(step(1, 2), phrase_length=-1), dict(step(1, 2), cpu_ms=-1),
+                     step(1, 2, questions=[question(2, answer='Alice')]),
+                     step(1, 2, questions=[question(2, q='Alice')]),
+                     step(1, 2, questions=[question(2, param='Alice')]),
+                     step(1, 2, questions=[dict(question(2), value='Alice')]),
+                     step(1, 2, questions=[question(2, ref='Alice')]),
+                     step(1, 2, questions=[question(2, length='Alice')])]
+        for bad in bad_steps:
+            with self.assertRaises(ValueError, msg=bad):
+                check.run_checks(linux, outside, None, KNOWN, walk=walk(bad))
+        with self.assertRaises(ValueError):
+            check.run_checks(linux, outside, None, KNOWN, walk=walk(step(1, 2), restored='Alice'))
+        with self.assertRaises(ValueError):
+            check.run_checks(linux, outside, None, KNOWN, walk={'steps': 'Alice', 'restored': True})
+
+    def test_every_answer_word_the_viewer_logs_is_allowed(self):
+        linux, outside = self.trees()
+        questions = [question(2, answer=a) for a in ('nil', 'string', 'attributed', 'array', 'dictionary',
+                                                     'bool', 'number', 'range', 'point', 'size', 'rect',
+                                                     'value', 'element', 'refused')]
+        questions += [question(2, param=p) for p in ('range', 'index', 'point')]
+        questions += [question(None, q='other', length=None, empty=True), question(2, q='AXPress')]
+        self.assertEqual(check.run_checks(linux, outside, None, KNOWN,
+                                          walk=walk(step(1, 2, questions=questions))), [])
+
+    def test_cost_is_per_step_information(self):
+        w = walk(step(1, 2, questions=[question(2)] * 4, cpu_ms=10),
+                 step(2, 2, questions=[question(2)] * 2, cpu_ms=30))
+        before = {'count': 100, 'requests': 10, 'worst_request_ms': 40, 'stalls': 1, 'refused': 0}
+        after = {'count': 130, 'requests': 16, 'worst_request_ms': 75, 'stalls': 2, 'refused': 0}
+        self.assertEqual(check.cost_figures(w, before, after), {
+            'steps': 2, 'questions': 6, 'questions_per_step': 3, 'most_questions_in_a_step': 4,
+            'service_questions': 30, 'requests': 6, 'requests_per_step': 3, 'cpu_ms': 40,
+            'cpu_ms_per_step': 20, 'most_cpu_ms_in_a_step': 30, 'slowest_request_ms': 75, 'stalls': 1})
+        self.assertEqual(check.cost_figures(walk(), before, before)['steps'], 0)
+
 
 def record(n, role, atspi_role, children=(), parent=None, **kw):
     """A service record (porthole_a11y.record(), as a subtree reply has it)."""

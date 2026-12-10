@@ -5,15 +5,22 @@
 //   porthole-a11y-reader mode --pid PID off|observe|act
 //   porthole-a11y-reader log --pid PID    {"log": [...], "stats": {...}}
 //   porthole-a11y-reader record --pid PID {"windows": [{"records", "window": {"size"}}]}
+//   porthole-a11y-reader walk --pid PID --mode observe [--max-steps N]
+//                                         {"steps": [{"n", "phrase_length", "empty", "ref", "questions",
+//                                         "cpu_ms"}], "restored"}: real VoiceOver moved through the
+//                                         window (PortholeAccessibilityWalk.h), then put back
 //
 // JSON on stdout, never a name, text or value (PortholeAccessibilitySnapshot.h), but for `record`:
 // the service's records as the viewer holds them, names and text and all, which `porthole check-a11y
 // --record` scrambles in the app's container before writing anything; one line on stderr
 // saying why when it fails. Exits 2 when PID has no Porthole window, 3 when this terminal may not
-// use accessibility (after asking the system to prompt for it), 64 on a bad command line.
+// use accessibility (after asking the system to prompt for it), 4 when `walk` won't take the screen
+// (it is locked, or VoiceOver may not be controlled with AppleScript), 64 on a bad command line. A
+// walk ended by a signal puts VoiceOver back, then ends by that signal.
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import "PortholeAccessibilityReader.h"
+#import "PortholeAccessibilityWalk.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdio.h>
@@ -21,7 +28,8 @@
 
 static int usage(void) {
     fprintf(stderr, "usage: porthole-a11y-reader dump|log|record --pid PID\n"
-                    "       porthole-a11y-reader mode --pid PID off|observe|act\n");
+                    "       porthole-a11y-reader mode --pid PID off|observe|act\n"
+                    "       porthole-a11y-reader walk --pid PID --mode observe [--max-steps N]\n");
     return 64;
 }
 
@@ -46,9 +54,18 @@ int main(int argc, const char *argv[]) {
         char *end = NULL;
         long pid = strtol(argv[3], &end, 10);
         if (!*argv[3] || *end || pid <= 0) return usage();
-        BOOL isMode = [command isEqualToString:@"mode"];
-        if (isMode ? (argc != 5 || ![@[@"off", @"observe", @"act"] containsObject:mode])
-                   : (argc != 4 || ![@[@"dump", @"log", @"record"] containsObject:command]))
+        BOOL isMode = [command isEqualToString:@"mode"], isWalk = [command isEqualToString:@"walk"];
+        long maxSteps = 400;
+        if (isWalk) {
+            // --mode observe [--max-steps N]; acting comes later.
+            if ((argc != 6 && argc != 8) || strcmp(argv[4], "--mode") || strcmp(argv[5], "observe")) return usage();
+            if (argc == 8) {
+                if (strcmp(argv[6], "--max-steps")) return usage();
+                maxSteps = strtol(argv[7], &end, 10);
+                if (!*argv[7] || *end || maxSteps <= 0) return usage();
+            }
+        } else if (isMode ? (argc != 5 || ![@[@"off", @"observe", @"act"] containsObject:mode])
+                          : (argc != 4 || ![@[@"dump", @"log", @"record"] containsObject:command]))
             return usage();
 
         // Asks the system to show its prompt (once); never waits for an answer.
@@ -67,7 +84,28 @@ int main(int argc, const char *argv[]) {
         if ([command isEqualToString:@"dump"]) answer = PortholeReaderDump(app, asker);
         else if ([command isEqualToString:@"log"]) answer = PortholeReaderLog(app, asker);
         else if ([command isEqualToString:@"record"]) answer = PortholeReaderRecord(app, asker);
-        else {
+        else if (isWalk) {
+            NSString *refusal = nil;
+            int signalled = 0;
+            @try {
+                answer = PortholeReaderWalk(app, (pid_t)pid, asker, PortholeWalkerSystem(), @"observe",
+                                            (NSUInteger)maxSteps, &refusal, &signalled);
+            } @catch (NSException *e) {   // VoiceOver is back as it was by now
+                fprintf(stderr, "porthole-a11y-reader: the walk stopped: %s\n", e.name.UTF8String);
+                return 1;
+            }
+            if (signalled) {
+                signal(signalled, SIG_DFL);
+                raise(signalled);
+            }
+            if (refusal) {
+                fprintf(stderr, "porthole-a11y-reader: %s\n", refusal.UTF8String);
+                return 4;
+            }
+            if (answer && ![answer[@"restored"] isEqual:@YES])
+                fprintf(stderr, "porthole-a11y-reader: VoiceOver may not be as it was; check whether it is on (Command-F5) "
+                                "and VoiceOver Utility › Navigation › Keyboard focus follows VoiceOver cursor\n");
+        } else {
             NSUInteger set = PortholeReaderSetMode(app, asker, mode);
             if (set) answer = @{@"mode": mode, @"windows": @(set)};
         }

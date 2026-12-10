@@ -18,7 +18,9 @@ stdin is {"meta", "linux", "outside", "inside", "walk", "cost"}; exits 1 with an
 none, 2 on bad input. With --from-reader, stdin is what `porthole check-a11y` assembles from the
 Mac's reader, {"meta", "dump": {"windows": [{"linux", "outside", "inside", ...}]}, "log": {"log",
 "stats"}}: each window is checked (one with no linux side is only counted) and its findings carry
-its index as `window`.
+its index as `window`. With `--walk` it also holds "walk" (the reader's VoiceOver walk, {"steps",
+"restored"}) and "cost" ({"before": the log as read just before the walk}): a step where VoiceOver
+said nothing is a finding (silent-step); what the walk cost (cost_figures) is information.
 
 With --scramble, stdin is the reader's `record` output, {"windows": [{"records": [service records],
 "window": {"size": [w, h]}}]}, and stdout is a fixture per line (tests/fixtures/a11y/README.md), one for
@@ -48,17 +50,23 @@ SUBROLES = frozenset(VOCAB['ax_subroles'])
 STATES = frozenset(VOCAB['atspi_states'])
 ACTIONS = frozenset(VOCAB['ax_actions'] + VOCAB['atspi_actions'] + [''])   # '' is what blank-action-name finds
 ATTRS = frozenset(VOCAB['ax_attributes'])
+# What a question log entry may say: the question (an attribute or action name, else "other"), and
+# its parameter's kind and its answer's type (PortholeAccessibilityCheck in the viewer).
+QUESTIONS = frozenset(VOCAB['ax_attributes'] + VOCAB['ax_actions'] + ['other'])
+LOG_WORDS = frozenset(VOCAB['log_words'])
 WORDS = frozenset(w for v in VOCAB.values() for w in v)
 
 CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
                'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
-               'inside-outside')
-DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only', 'window')
+               'inside-outside', 'silent-step')
+DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only', 'window', 'step')
 FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
 
 NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'actions', 'frame', 'attrs',
                        'text', 'children'))
 TEXT_KEYS = frozenset(('length', 'selection', 'lines'))
+STEP_KEYS = frozenset(('n', 'phrase_length', 'empty', 'ref', 'questions', 'cpu_ms'))
+QUESTION_KEYS = frozenset(('t', 'ref', 'q', 'param', 'answer', 'length', 'empty'))
 # The service's refs: a unique bus name + a D-Bus object path. The path's elements may name the app
 # (GTK4: /org/gnome/TextEditor/a11y/<hex id>); that identifies the app, it is not user content.
 REF = re.compile(r':[0-9]+\.[0-9]+(/[A-Za-z0-9_]+)+\Z')
@@ -126,6 +134,98 @@ def assert_string_free(node):
         stack.extend((c, at + [str(i)]) for i, c in reversed(list(enumerate(n['children']))))
 
 
+def _ref_ok(r):
+    return r is None or (isinstance(r, str) and REF.match(r) is not None)
+
+
+def _question_ok(e):
+    return (isinstance(e, dict) and set(e) == QUESTION_KEYS and _int(e['t']) and _ref_ok(e['ref'])
+            and isinstance(e['q'], str) and e['q'] in QUESTIONS
+            and (e['param'] is None or (isinstance(e['param'], str) and e['param'] in LOG_WORDS))
+            and isinstance(e['answer'], str) and e['answer'] in LOG_WORDS
+            and (e['length'] is None or _int(e['length'])) and isinstance(e['empty'], bool))
+
+
+def _step_ok(s):
+    return (isinstance(s, dict) and set(s) == STEP_KEYS
+            and all(_int(s[k]) and s[k] >= 0 for k in ('n', 'phrase_length', 'cpu_ms'))
+            and isinstance(s['empty'], bool) and _ref_ok(s['ref'])
+            and isinstance(s['questions'], list) and all(_question_ok(e) for e in s['questions']))
+
+
+def assert_walk_string_free(walk):
+    """Raise ValueError('walk') unless the reader's walk ({"steps", "restored"}) holds only counts,
+    refs, and question log words: VoiceOver's phrases are only ever their lengths."""
+    if not (isinstance(walk, dict) and set(walk) == {'steps', 'restored'}
+            and isinstance(walk['restored'], bool) and isinstance(walk['steps'], list)
+            and all(_step_ok(s) for s in walk['steps'])):
+        raise ValueError('walk')
+
+
+def silent_steps(walk, windows, known):
+    """silent-step findings: each step where VoiceOver said nothing, at the element its cursor was on
+    as the first of `windows` ([(index or None, linux, mac)]) holding its ref has it, unless its role
+    there is a pass-over one; one on nothing they hold is reported at no path."""
+    assert_walk_string_free(walk)
+    passed = set(known.get('pass_over_roles', ()))
+    indexed = [(index, _index(mac) if mac is not None else {}, _index(linux) if linux is not None else {})
+               for index, linux, mac in windows]
+    found = []
+    for s in walk['steps']:
+        if not s['empty']:
+            continue
+        at = None
+        for index, macs, linuxes in indexed:
+            m, n = macs.get(s['ref']), linuxes.get(s['ref'])
+            if m is not None or n is not None:
+                at = (index, m, n)
+                break
+        if at is None:
+            found.append({'check': 'silent-step', 'path': '', 'detail': {'step': s['n']}})
+            continue
+        index, m, n = at
+        if (m is not None and m['role'] in passed) or (n is not None and n['role'] in passed):
+            continue
+        f = _finding('silent-step', m if m is not None else n, step=s['n'], role=(m or n)['role'])
+        if index is not None:
+            f['detail']['window'] = index
+        found.append(f)
+    return found
+
+
+def walk_figures(walk):
+    """The walk, told as counts: steps, silent ones, and whether VoiceOver was put back."""
+    assert_walk_string_free(walk)
+    return {'steps': len(walk['steps']), 'silent': sum(1 for s in walk['steps'] if s['empty']),
+            'restored': walk['restored']}
+
+
+def cost_figures(walk, before, after):
+    """What the walk cost the viewer: VoiceOver's questions (from the question log), the service's
+    questions and requests (the viewer's stats before and after), and the viewer's CPU, in all and per
+    step, as whole numbers. slowest_request_ms is the slowest since the viewer started."""
+    assert_walk_string_free(walk)
+    steps = walk['steps']
+    n = len(steps)
+
+    def delta(key):
+        a, b = (after or {}).get(key, 0), (before or {}).get(key, 0)
+        return max(0, a - b) if _number(a) and _number(b) else 0
+
+    def per(total):
+        return int(round(total / n)) if n else 0
+
+    asked = [len(s['questions']) for s in steps]
+    cpu = [s['cpu_ms'] for s in steps]
+    requests = delta('requests')
+    worst = (after or {}).get('worst_request_ms', 0)
+    return {'steps': n, 'questions': sum(asked), 'questions_per_step': per(sum(asked)),
+            'most_questions_in_a_step': max(asked or [0]), 'service_questions': delta('count'),
+            'requests': requests, 'requests_per_step': per(requests), 'cpu_ms': sum(cpu),
+            'cpu_ms_per_step': per(sum(cpu)), 'most_cpu_ms_in_a_step': max(cpu or [0]),
+            'slowest_request_ms': int(round(worst)) if _number(worst) else 0, 'stalls': delta('stalls')}
+
+
 def _walk(node):
     yield node
     for c in node['children']:
@@ -179,9 +279,10 @@ def _known_pairs(known):
     return {(k['attr'], k.get('role')) for k in known.get('inside_outside', ())}
 
 
-def run_checks(linux, outside, inside, known):
+def run_checks(linux, outside, inside, known, walk=None):
     """The findings, grouped by check in CHECK_NAMES order, each group in tree order. The Mac view is
-    outside when there is one, else inside; checks that need the outside itself are skipped without it."""
+    outside when there is one, else inside; checks that need the outside itself are skipped without it.
+    With the reader's walk, silent-step too (silent_steps), in step order."""
     for tree in (linux, outside, inside):
         if tree is not None:
             assert_string_free(tree)
@@ -229,6 +330,8 @@ def run_checks(linux, outside, inside, known):
                     continue
                 by_check['inside-outside'].append(_finding('inside-outside', i, attr=attr,
                                                            role=i['role'], only=only))
+    if walk is not None:
+        by_check['silent-step'] = silent_steps(walk, [(None, linux, mac)], known)
     return [f for name in CHECK_NAMES for f in by_check[name]]
 
 
@@ -287,6 +390,16 @@ def _from_reader(snap):
     counts = dict(logged.get('stats') or {})
     counts['entries'] = len(logged.get('log') or ())
     extra = {'windows': len(windows), 'without_linux': without, 'log': counts}
+    walk = snap.get('walk')
+    if walk is not None:
+        macs = [(i, w['linux'], w.get('outside') if w.get('outside') is not None else w.get('inside'))
+                for i, w in enumerate(windows)]
+        for tree in (t for _, linux, mac in macs for t in (linux, mac) if t is not None):
+            assert_string_free(tree)
+        findings.extend(silent_steps(walk, macs, known))
+        before = ((snap.get('cost') or {}).get('before') or {}).get('stats') or {}
+        extra['walk'] = walk_figures(walk)
+        extra['cost'] = cost_figures(walk, before, logged.get('stats') or {})
     return snap.get('meta') or {}, findings, extra
 
 
@@ -617,8 +730,11 @@ def main(argv, stdin, stdout, stderr):
                 raise ValueError('shape')
             meta = snap.get('meta') or {}
             extra = {k: snap[k] for k in ('walk', 'cost') if snap.get(k) is not None}
+            walk = extra.get('walk') if isinstance(extra.get('walk'), dict) and 'restored' in extra['walk'] else None
+            if walk is not None:   # the reader's walk itself, not a summary of one
+                extra['walk'] = walk_figures(walk)
             findings = run_checks(snap['linux'], snap.get('outside'), snap.get('inside'),
-                                  _load('porthole_a11y_known.json'))
+                                  _load('porthole_a11y_known.json'), walk=walk)
         text = format_report(meta, findings, extra)
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         where = e.args[0] if isinstance(e, ValueError) and e.args and re.fullmatch(r'[0-9/]*', str(e.args[0])) else None

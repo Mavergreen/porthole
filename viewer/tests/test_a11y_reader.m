@@ -9,6 +9,7 @@
 #import "support/a11y_fixture.h"
 #import "PortholeAccessibilityReader.h"
 #import "PortholeAccessibilityReduction.h"
+#import "PortholeAccessibilityWalk.h"
 #import <ApplicationServices/ApplicationServices.h>
 
 // The application element: its windows.
@@ -297,6 +298,290 @@ static void test_a_walk_cut_short_keeps_every_path(void) {
     printf("  ok test_a_walk_cut_short_keeps_every_path\n");
 }
 
+#pragma mark The VoiceOver walk
+
+// VoiceOver and the Mac as the walk drives them: records each call; a move runs onMove (VoiceOver
+// asking the window what it is on), a look answers onLook.
+@interface FakeVoiceOver : NSObject <PortholeVoiceOverDriving>
+@property(assign) BOOL locked, allowed, running;
+@property(retain) id follows;
+@property(retain) NSNumber *front;
+@property(readonly) NSMutableArray *calls, *scripts;
+@property(readonly) NSUInteger moves;
+@property(copy) void (^onMove)(NSUInteger n);
+@property(copy) NSAppleEventDescriptor *(^onLook)(NSUInteger n);
+@property(copy) void (^onStart)(void);
+@property(assign) double cpu;
+@end
+@implementation FakeVoiceOver
+- (instancetype)init {
+    if ((self = [super init])) {
+        _calls = [[NSMutableArray alloc] init];
+        _scripts = [[NSMutableArray alloc] init];
+        _allowed = YES;
+        _front = [@77 retain];
+    }
+    return self;
+}
+- (void)dealloc {
+    [_follows release]; [_front release]; [_calls release]; [_scripts release];
+    [_onMove release]; [_onLook release]; [_onStart release];
+    [super dealloc];
+}
+- (BOOL)screenLocked { return _locked; }
+- (BOOL)appleScriptAllowed { return _allowed; }
+- (BOOL)voiceOverRunning { return _running; }
+- (BOOL)setVoiceOverRunning:(BOOL)running {
+    [_calls addObject:running ? @"vo on" : @"vo off"];
+    _running = running;
+    if (running && _onStart) _onStart();
+    return YES;
+}
+- (id)followsFocus { return _follows; }
+- (BOOL)setFollowsFocus:(id)value {
+    [_calls addObject:[NSString stringWithFormat:@"follows %@", value ?: @"unset"]];
+    self.follows = value;
+    return YES;
+}
+- (NSNumber *)frontmost { return _front; }
+- (void)activate:(NSNumber *)pid {
+    [_calls addObject:[NSString stringWithFormat:@"activate %@", pid]];
+    self.front = pid;
+}
+- (NSAppleEventDescriptor *)run:(NSString *)source {
+    [_scripts addObject:source];
+    if ([source isEqual:PortholeWalkMoveScript]) {
+        [_calls addObject:@"move"];
+        _moves++;
+        if (_onMove) _onMove(_moves);
+        return [NSAppleEventDescriptor nullDescriptor];
+    }
+    if ([source isEqual:PortholeWalkLookScript]) {
+        [_calls addObject:@"look"];
+        return _onLook ? _onLook(_moves) : nil;
+    }
+    [_calls addObject:@"script"];
+    return nil;
+}
+- (double)cpuMillisecondsOf:(pid_t)pid { (void)pid; return _cpu; }
+@end
+
+// What a look answers: {length of the last phrase, {x1, y1, x2, y2}}.
+static NSAppleEventDescriptor *look(SInt32 length, NSRect r) {
+    NSAppleEventDescriptor *bounds = [NSAppleEventDescriptor listDescriptor];
+    double edges[4] = {NSMinX(r), NSMinY(r), NSMaxX(r), NSMaxY(r)};
+    for (int i = 0; i < 4; i++) [bounds insertDescriptor:[NSAppleEventDescriptor descriptorWithInt32:(SInt32)edges[i]] atIndex:i + 1];
+    NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
+    [list insertDescriptor:[NSAppleEventDescriptor descriptorWithInt32:length] atIndex:1];
+    [list insertDescriptor:bounds atIndex:2];
+    return list;
+}
+
+// Three elements, each somewhere of its own.
+static Fixture walkable(void) {
+    NSMutableDictionary *send = node(@"send", @"AXButton", @"Send", @[]), *cancel = node(@"cancel", @"AXButton", @"Cancel", @[]);
+    NSMutableDictionary *t = text(@"t", @"hello");
+    send[@"extents"] = @[@10, @20, @100, @30];
+    t[@"extents"] = @[@10, @60, @200, @30];
+    cancel[@"extents"] = @[@10, @100, @100, @30];
+    buildApp(@[@"send", @"t", @"cancel"], @[send, t, cancel]);
+    return served();
+}
+
+// Each child's frame as the AX API answers it (top left), asked while nothing is logged.
+static NSArray *framesOf(Fixture f, InProcessAsker *asker) {
+    NSMutableArray *frames = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 3; i++) {
+        NSPoint p = [[asker valueOf:child(f, i) attribute:NSAccessibilityPositionAttribute] pointValue];
+        NSSize s = [[asker valueOf:child(f, i) attribute:NSAccessibilitySizeAttribute] sizeValue];
+        [frames addObject:[NSValue valueWithRect:NSMakeRect(p.x, p.y, s.width, s.height)]];
+    }
+    return frames;
+}
+
+// VoiceOver moving through the three children, then stuck on the last: each move asks the element
+// its role and title; the phrase is empty on the text field.
+static FakeVoiceOver *voiceOverOver(Fixture f, NSArray *frames) {
+    FakeVoiceOver *vo = [[[FakeVoiceOver alloc] init] autorelease];
+    __block FakeVoiceOver *fake = vo;   // unretained: it owns the blocks
+    vo.onStart = ^{ (void)[child(f, 0) accessibilityAttributeValue:NSAccessibilityRoleAttribute]; fakeNow += 0.5; };
+    vo.onMove = ^(NSUInteger n) {
+        id e = child(f, MIN(n, 3) - 1);
+        fakeNow += 0.1;
+        (void)[e accessibilityAttributeValue:NSAccessibilityRoleAttribute];
+        (void)[e accessibilityAttributeValue:NSAccessibilityTitleAttribute];
+        fakeNow += 0.1;
+        fake.cpu += 4;
+    };
+    vo.onLook = ^NSAppleEventDescriptor *(NSUInteger n) {
+        NSUInteger i = MIN(n, 3) - 1;
+        return look(i == 1 ? 0 : 9, [frames[i] rectValue]);
+    };
+    return vo;
+}
+
+static NSString *jsonText(id object) {
+    return [[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object options:0 error:NULL]
+                                  encoding:NSUTF8StringEncoding] autorelease];
+}
+
+static void test_the_walk_records_each_step_and_what_voiceover_asked_there(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    NSArray *frames = framesOf(f, asker);
+    FakeVoiceOver *vo = voiceOverOver(f, frames);
+    vo.follows = @YES;
+    FakeApplication *app = applicationOf(f);
+    assert(PortholeReaderSetMode(app, asker, @"observe") == 1);   // as porthole check-a11y leaves it
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(app, 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert(walk && !refusal && !signalled);
+    assert([[NSSet setWithArray:[walk allKeys]] isEqual:([NSSet setWithArray:@[@"steps", @"restored"]])]);
+    assert([walk[@"restored"] isEqual:@YES]);
+    NSArray *steps = walk[@"steps"];
+    assert(steps.count == 3);   // the three moves that went somewhere; stuck three times, it stopped
+    assert(vo.moves == 6);
+    NSArray *refs = @[R(@"send"), R(@"t"), R(@"cancel")];
+    for (NSUInteger i = 0; i < 3; i++) {
+        NSDictionary *s = steps[i];
+        assert([[NSSet setWithArray:[s allKeys]] isEqual:([NSSet setWithArray:@[@"n", @"phrase_length", @"empty", @"ref", @"questions", @"cpu_ms"]])]);
+        assert([s[@"n"] isEqual:@(i + 1)] && [s[@"ref"] isEqual:refs[i]]);
+        assert([s[@"phrase_length"] isEqual:@(i == 1 ? 0 : 9)] && [s[@"empty"] isEqual:@(i == 1)]);
+        assert([s[@"cpu_ms"] isEqual:@4]);
+        NSArray *qs = s[@"questions"];
+        assert(qs.count == 2);   // its own move's questions: none of the stuck moves', none from before
+        assert([qs[0][@"q"] isEqual:@"AXRole"] && [qs[1][@"q"] isEqual:@"AXTitle"]);
+        for (NSDictionary *q in qs) {
+            assert([q[@"ref"] isEqual:refs[i]]);
+            assert([[NSSet setWithArray:[q allKeys]] isEqual:([NSSet setWithArray:@[@"t", @"ref", @"q", @"param", @"answer", @"length", @"empty"]])]);
+            assert(PortholeAccessibilityKnows(@"log_words", q[@"answer"]));
+        }
+    }
+    // The log started afresh once the walk knew where everything was: its own reading isn't in it.
+    assert([PortholeReaderLog(app, asker)[@"log"] count] == 1 + 2 * 6);
+    // VoiceOver: following focus off before it starts, the app in front; then all put back.
+    NSArray *expected = @[@"follows 0", @"vo on", @"activate 4242", @"move", @"look", @"move", @"look", @"move", @"look",
+                          @"move", @"look", @"move", @"look", @"move", @"look", @"vo off", @"follows 1", @"activate 77"];
+    assert([vo.calls isEqual:expected]);
+    assert(!vo.running && [vo.follows isEqual:@YES]);
+    // Observing only moves: nothing performed, typed or interacted with, each script guarded.
+    for (NSString *script in vo.scripts) {
+        assert([script rangeOfString:@"with timeout of 20 seconds"].location != NSNotFound);
+        for (NSString *never in @[@"perform", @"interact", @"keystroke", @"key code", @"click", @"select", @"press"])
+            assert([script rangeOfString:never].location == NSNotFound);
+    }
+    assert([PortholeWalkMoveScript rangeOfString:@"tell vo cursor to move right"].location != NSNotFound);
+    NSString *json = jsonText(walk);
+    for (NSString *content in @[@"Send", @"Cancel", @"hello", @"Sign In", @"Email"])
+        assert([json rangeOfString:content].location == NSNotFound);
+    printf("  ok test_the_walk_records_each_step_and_what_voiceover_asked_there\n");
+}
+
+static void test_a_locked_screen_or_voiceover_closed_to_applescript_is_refused_first(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    FakeVoiceOver *vo = voiceOverOver(f, framesOf(f, asker));
+    vo.locked = YES;
+    NSString *refusal = nil;
+    int signalled = 0;
+    assert(PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled) == nil);
+    assert([refusal rangeOfString:@"locked"].location != NSNotFound);
+    vo.locked = NO;
+    vo.allowed = NO;
+    refusal = nil;
+    assert(PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled) == nil);
+    assert([refusal rangeOfString:@"VoiceOver Utility › General › Allow VoiceOver to be controlled with AppleScript"].location != NSNotFound);
+    assert(vo.calls.count == 0 && vo.scripts.count == 0);
+    assert([[f.view accessibilityAttributeValue:@"PortholeCheckMode"] isEqual:@"off"]);
+    // No Porthole window: nil, and no refusal.
+    vo.allowed = YES;
+    refusal = nil;
+    assert(PortholeReaderWalk([[[FakeApplication alloc] init] autorelease], 4242, asker, vo, @"observe", 400, &refusal, &signalled) == nil);
+    assert(!refusal && vo.calls.count == 0);
+    printf("  ok test_a_locked_screen_or_voiceover_closed_to_applescript_is_refused_first\n");
+}
+
+static void test_a_step_that_throws_still_puts_voiceover_back(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    FakeVoiceOver *vo = voiceOverOver(f, framesOf(f, asker));
+    vo.running = YES;   // the user's own VoiceOver, its preference unset
+    void (^moved)(NSUInteger) = [[vo.onMove copy] autorelease];
+    vo.onMove = ^(NSUInteger n) {
+        if (n == 2) [NSException raise:@"VoiceOverWentAway" format:@"gone"];
+        moved(n);
+    };
+    struct sigaction before, after;
+    sigaction(SIGINT, NULL, &before);
+    BOOL thrown = NO;
+    @try {
+        NSString *refusal = nil;
+        int signalled = 0;
+        PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    } @catch (NSException *e) {
+        thrown = [e.name isEqual:@"VoiceOverWentAway"];
+    }
+    assert(thrown);
+    NSArray *expected = @[@"vo off", @"follows 0", @"vo on", @"activate 4242", @"move", @"look", @"move",
+                          @"vo off", @"follows unset", @"vo on", @"activate 77"];
+    assert([vo.calls isEqual:expected]);
+    assert(vo.running && vo.follows == nil);
+    sigaction(SIGINT, NULL, &after);
+    assert(after.sa_handler == before.sa_handler);
+    printf("  ok test_a_step_that_throws_still_puts_voiceover_back\n");
+}
+
+static void test_sigint_stops_the_walk_after_its_step_and_puts_voiceover_back(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    FakeVoiceOver *vo = voiceOverOver(f, framesOf(f, asker));
+    void (^moved)(NSUInteger) = [[vo.onMove copy] autorelease];
+    vo.onMove = ^(NSUInteger n) {
+        moved(n);
+        if (n == 2) raise(SIGINT);
+    };
+    signal(SIGINT, SIG_IGN);   // whatever it was before, it is again after
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert(signalled == SIGINT);
+    assert([walk[@"steps"] count] == 2 && [walk[@"restored"] isEqual:@YES]);
+    assert([[vo.calls subarrayWithRange:NSMakeRange(vo.calls.count - 3, 3)] isEqual:(@[@"vo off", @"follows unset", @"activate 77"])]);
+    assert(!vo.running && vo.moves == 2);
+    struct sigaction now;
+    sigaction(SIGINT, NULL, &now);
+    assert(now.sa_handler == SIG_IGN);
+    signal(SIGINT, SIG_DFL);
+    printf("  ok test_sigint_stops_the_walk_after_its_step_and_puts_voiceover_back\n");
+}
+
+static void test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    FakeVoiceOver *vo = voiceOverOver(f, framesOf(f, asker));
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 2, &refusal, &signalled);
+    assert([walk[@"steps"] count] == 2 && vo.moves == 2);
+    vo = voiceOverOver(f, framesOf(f, asker));
+    vo.onLook = nil;   // no answer
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert([walk[@"steps"] count] == 0 && vo.moves == 1 && [walk[@"restored"] isEqual:@YES] && !vo.running);
+    printf("  ok test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering\n");
+}
+
+static void test_the_cursor_is_placed_by_its_bounds(void) {
+    NSArray *placed = @[@{@"ref": @":1.2/w", @"frame": @[@0, @0, @800, @600], @"depth": @0},
+                        @{@"ref": @":1.2/a", @"frame": @[@10, @20, @100, @30], @"depth": @1},
+                        @{@"ref": @":1.2/b", @"frame": @[@10, @20, @100, @30], @"depth": @2},
+                        @{@"ref": @":1.2/c", @"frame": @[@300, @300, @50, @50], @"depth": @1}];
+    assert([PortholeWalkRefAt(placed, NSMakeRect(10.4, 19.6, 100, 30)) isEqual:@":1.2/b"]);   // the deepest that is it
+    assert([PortholeWalkRefAt(placed, NSMakeRect(305, 305, 10, 10)) isEqual:@":1.2/c"]);      // the smallest around it
+    assert(PortholeWalkRefAt(placed, NSMakeRect(900, 900, 10, 10)) == nil);
+    printf("  ok test_the_cursor_is_placed_by_its_bounds\n");
+}
+
 // Through the real AX API, as VoiceOver reads this process's own window.
 static int live(void) {
     if (!AXIsProcessTrusted()) {
@@ -346,6 +631,12 @@ int main(int argc, char *argv[]) {
         test_an_app_with_no_porthole_window_is_said_so();
         test_mode_and_log_go_through_the_group();
         test_record_reads_each_windows_records_and_size();
+        test_the_cursor_is_placed_by_its_bounds();
+        test_the_walk_records_each_step_and_what_voiceover_asked_there();
+        test_a_locked_screen_or_voiceover_closed_to_applescript_is_refused_first();
+        test_a_step_that_throws_still_puts_voiceover_back();
+        test_sigint_stops_the_walk_after_its_step_and_puts_voiceover_back();
+        test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering();
     }
     printf("test_a11y_reader: OK\n");
     return 0;

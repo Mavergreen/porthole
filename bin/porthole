@@ -17,12 +17,15 @@
 #       Ensure the container is up, then run <command> inside it (docker exec). The generic
 #       primitive a companion CLI (e.g. bin/op) is built on. Flags before `--` pass straight
 #       through to docker exec (-i, -it, -u U, -e K=V, ...).
-#   check-a11y [--json] [--record DIR] <app>
+#   check-a11y [--json] [--walk] [--record DIR] <app>
 #       How well VoiceOver can use a running Porthole app, reported without any names or text: the
 #       viewer's tree is read from outside (as VoiceOver reads it) and from inside, set beside the
 #       Linux app's own, and checked in the app's container. <app> is its name or slug, or its spec.
 #       --record DIR also writes a test fixture per window to DIR (<slug>-<n>.json): the service's
 #       records as the viewer holds them, scrambled in the container (no name or text survives).
+#       --walk also takes over the screen and real VoiceOver for a few minutes (said first) to move
+#       through the app as a person does, reporting where VoiceOver says nothing and what each move
+#       cost; VoiceOver is put back as it was however it ends.
 #   prime-a11y <container-spec>
 #       For an app with accessibility on: run it once from its image in a throwaway container with
 #       an empty volume, to save its first-run layout for VoiceOver. Install's --prepare runs it.
@@ -41,7 +44,7 @@ usage:
   porthole up [--rebuild] [--image-only] <container-spec>
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
   porthole forget <slug> [--keep-data | --delete-data]
-  porthole check-a11y [--json] [--record DIR] <app>
+  porthole check-a11y [--json] [--walk] [--record DIR] <app>
   porthole prime-a11y <container-spec>
   porthole describe-data <volume>
   porthole prepare-for-install [--root R] [--apps-dir DIR] [<conf>...]
@@ -573,14 +576,15 @@ check_find_spec() {
 }
 # One reader call, at most $1 seconds, its stdout in $2 and its stderr left on the terminal (what to
 # allow for exit 3 is said there). Runs in the background so a signal ends it at once; one still
-# running at the limit is told to end, killed 2 seconds on, and counts as 124.
+# running at the limit is told to end, killed 2 seconds on ($_cgrace ticks of 0.2 s: a walk has 30 s
+# to put VoiceOver back), and counts as 124.
 check_reader() {  # SECONDS OUTFILE ARG...
   _clim=$(( $1 * 5 )) _co=$2; shift 2
   "$_check_reader" "$@" > "$_co" & _check_pid=$!
   _ci=0 _ctold=
   while kill -0 "$_check_pid" 2>/dev/null; do
     if [ "$_ci" -eq "$_clim" ]; then kill "$_check_pid" 2>/dev/null || true; _ctold=1; fi
-    if [ "$_ci" -ge $(( _clim + 10 )) ]; then kill -KILL "$_check_pid" 2>/dev/null || true; break; fi
+    if [ "$_ci" -ge $(( _clim + ${_cgrace:-10} )) ]; then kill -KILL "$_check_pid" 2>/dev/null || true; break; fi
     sleep 0.2; _ci=$((_ci + 1))
   done
   _crc=0; wait "$_check_pid" 2>/dev/null || _crc=$?
@@ -589,7 +593,14 @@ check_reader() {  # SECONDS OUTFILE ARG...
   return $_crc
 }
 check_cleanup() {
-  [ -z "${_check_pid:-}" ] || kill "$_check_pid" 2>/dev/null || true
+  if [ -n "${_check_pid:-}" ]; then
+    # Told to end, a walk puts VoiceOver back first: it is waited for as long as it may take.
+    kill "$_check_pid" 2>/dev/null || true
+    _ci=0
+    while kill -0 "$_check_pid" 2>/dev/null && [ "$_ci" -lt "${_cgrace:-10}" ]; do sleep 0.2; _ci=$((_ci + 1)); done
+    ! kill -0 "$_check_pid" 2>/dev/null || kill -KILL "$_check_pid" 2>/dev/null || true
+    _check_pid=
+  fi
   if [ -n "${_check_mode:-}" ]; then
     _check_mode=
     check_reader 10 /dev/null mode --pid "$_check_viewer" off 2>/dev/null || true
@@ -614,10 +625,11 @@ check_record() {
   [ "$_cn" -gt 0 ] || echo "$_who's viewer holds nothing to record yet" >&2
 }
 cmd_check_a11y() {
-  _cjson= _crecord=
+  _cjson= _crecord= _cwalk=
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) _cjson=--json; shift ;;
+      --walk) _cwalk=1; shift ;;
       --record) [ $# -ge 2 ] || usage; _crecord=$2; shift 2 ;;
       -*) echo "porthole check-a11y: unknown option: $1" >&2; usage ;;
       *) break ;;
@@ -651,12 +663,13 @@ cmd_check_a11y() {
   trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
   # Observe is set before the dump, so the check's own questions to the viewer press nothing, and again
   # after it, which empties the question log of them. Any failure ends the run; 3 (not allowed to use
-  # accessibility) is passed on, the reader having said what to allow.
+  # accessibility) and 4 (the walk won't take the screen) are passed on, the reader having said why.
   check_step() {  # SECONDS OUTFILE ARG...
     check_reader "$@" || {
       _crc=$?
       case "$_crc" in
         3) [ -z "${_check_first:-}" ] || _check_mode= ;;   # not allowed: nothing could have been set
+        4) ;;
         124) echo "$_who's viewer didn't answer" >&2; _crc=2 ;;
         *) _crc=2 ;;
       esac
@@ -671,6 +684,16 @@ cmd_check_a11y() {
   _check_first=
   check_step "$_cdt" "$_check_tmp/dump" dump --pid "$_check_viewer"
   check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" observe
+  # --walk: the viewer's stats just before (for what the walk cost), then the walk, which starts the
+  # log afresh itself; the log read after it holds the walk's questions.
+  if [ -n "$_cwalk" ]; then
+    check_step "$_ct" "$_check_tmp/before" log --pid "$_check_viewer"
+    echo "This takes over the screen and VoiceOver for a few minutes. Ctrl-C stops it and puts everything back." >&2
+    sleep "${PORTHOLE_CHECK_WALK_DELAY:-5}"
+    _cgrace=150
+    check_step "${PORTHOLE_CHECK_WALK_TIMEOUT:-900}" "$_check_tmp/walk" walk --pid "$_check_viewer" --mode observe
+    _cgrace=
+  fi
   check_step "$_ct" "$_check_tmp/log" log --pid "$_check_viewer"
   # The records as the viewer holds them, after the dump had it fetch the whole window: names and text
   # and all, so they go only to the container, which scrambles them, and are removed at once.
@@ -681,6 +704,10 @@ cmd_check_a11y() {
   {
     printf '{"meta":{},"dump":'; cat "$_check_tmp/dump"
     printf ',"log":'; cat "$_check_tmp/log"
+    if [ -n "$_cwalk" ]; then
+      printf ',"walk":'; cat "$_check_tmp/walk"
+      printf ',"cost":{"before":'; cat "$_check_tmp/before"; printf '}'
+    fi
     printf '}\n'
   } > "$_check_tmp/merged"
   _crc=0

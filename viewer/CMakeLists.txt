@@ -185,7 +185,7 @@ mavericks_assert_binary_compatible(Porthole)
 # --- the outside reader: a running viewer's accessibility through the AX API, as VoiceOver reads
 # it, for `porthole check-a11y`. Ships beside the viewer in Porthole.app/Contents/MacOS (copied in
 # after each build), and bin/porthole materialize copies it into each app beside its engine binary.
-set(PORTHOLE_READER_SOURCES src/PortholeAccessibilityReader.m src/PortholeAccessibilityReduction.m)
+set(PORTHOLE_READER_SOURCES src/PortholeAccessibilityReader.m src/PortholeAccessibilityWalk.m src/PortholeAccessibilityReduction.m)
 add_executable(porthole-a11y-reader tools/a11y-reader.m ${PORTHOLE_READER_SOURCES})
 target_include_directories(porthole-a11y-reader PRIVATE src)
 target_link_libraries(porthole-a11y-reader PRIVATE ${COCOA_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
@@ -339,7 +339,7 @@ add_test(NAME a11y_fixtures COMMAND test_a11y_fixtures)
 
 # --- the outside reader, over an in-process window; "live": through the real AX API (77: skipped
 # when this process may not use accessibility, as on a runner nobody allowed) ---
-add_executable(test_a11y_reader tests/test_a11y_reader.m src/PortholeAccessibilityReader.m src/PortholeWindow.m src/PortholeKeyboard.m
+add_executable(test_a11y_reader tests/test_a11y_reader.m src/PortholeAccessibilityReader.m src/PortholeAccessibilityWalk.m src/PortholeWindow.m src/PortholeKeyboard.m
   src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
 target_include_directories(test_a11y_reader PRIVATE src)
 target_compile_definitions(test_a11y_reader PRIVATE PORTHOLE_A11Y_VOCABULARY="${PORTHOLE_A11Y_VOCABULARY}")
