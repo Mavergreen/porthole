@@ -262,6 +262,7 @@ reader mode off" ]
   [ "$(readerlog)" = "reader mode observe
 reader dump
 reader mode observe
+reader walk --check
 reader log
 reader walk --mode observe
 reader log
@@ -273,15 +274,18 @@ reader mode off" ]
   _wait=$(grep -n '^sleep 5$' "$STUB_LOG" | cut -d: -f1)
   [ -n "$_wait" ]
   [ "$_wait" -gt "$(grep -n '^reader log' "$STUB_LOG" | head -1 | cut -d: -f1)" ] || false
-  [ "$_wait" -lt "$(grep -n '^reader walk' "$STUB_LOG" | cut -d: -f1)" ] || false
+  [ "$_wait" -gt "$(grep -n '^reader walk --pid 4242 --check' "$STUB_LOG" | cut -d: -f1)" ] || false
+  [ "$_wait" -lt "$(grep -n '^reader walk --pid 4242 --mode' "$STUB_LOG" | cut -d: -f1)" ] || false
   [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}},"walk":{"steps":[],"restored":true},"cost":{"before":{"log":[],"stats":{"refused":0}}}}' ]
 }
 
-@test "--walk refuses a locked screen: says so, exits 4, and mode still goes off" {
+@test "--walk refuses a locked screen before it says it is taking it: says so, exits 4, and mode still goes off" {
   echo 4 > "$STUB_DIR/reader-exit.walk"
   run env PORTHOLE_CHECK_WALK_DELAY=0 "$PORTHOLE" check-a11y --walk demo
   [ "$status" -eq 4 ]
   [[ "$output" == *"The screen is locked; unlock it and run this again."* ]] || false
+  [[ "$output" != *"This takes over the screen"* ]] || false
+  ! grep -q '^reader walk --pid 4242 --mode' "$STUB_LOG" || false
   [ "$(readerlog | tail -1)" = "reader mode off" ]
   ! grep -q 'python3' "$STUB_LOG" || false
 }
@@ -296,8 +300,24 @@ reader mode off" ]
   _rc=0; wait "$_pid" || _rc=$?
   [ "$_rc" -eq 130 ]
   [ -f "$STUB_DIR/walk-restored" ]
+  grep -q 'Putting VoiceOver back' "$WORK/out" || false
   ! kill -0 "$(cat "$STUB_DIR/walk-started")" 2>/dev/null || false
   [ "$(readerlog | tail -1)" = "reader mode off" ]
   ! grep -q 'python3' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+}
+
+@test "a second Ctrl-C while VoiceOver is being put back doesn't skip setting off" {
+  : > "$STUB_DIR/walk-hangs"
+  PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --walk demo >"$WORK/out" 2>&1 &
+  _pid=$!
+  for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; sleep 0.1; done
+  [ -f "$STUB_DIR/walk-started" ]
+  kill -INT "$_pid"
+  for _i in $(seq 50); do grep -q 'Putting VoiceOver back' "$WORK/out" && break; sleep 0.1; done
+  kill -INT "$_pid"
+  _rc=0; wait "$_pid" || _rc=$?
+  [ "$_rc" -eq 130 ]
+  [ -f "$STUB_DIR/walk-restored" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
 }

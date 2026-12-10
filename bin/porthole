@@ -576,8 +576,8 @@ check_find_spec() {
 }
 # One reader call, at most $1 seconds, its stdout in $2 and its stderr left on the terminal (what to
 # allow for exit 3 is said there). Runs in the background so a signal ends it at once; one still
-# running at the limit is told to end, killed 2 seconds on ($_cgrace ticks of 0.2 s: a walk has 30 s
-# to put VoiceOver back), and counts as 124.
+# running at the limit is told to end, killed 2 seconds on ($_cgrace ticks of 0.2 s: a walk has 60 s,
+# its PortholeWalkStopWithin, to end the AppleScript under way and put VoiceOver back), and counts as 124.
 check_reader() {  # SECONDS OUTFILE ARG...
   _clim=$(( $1 * 5 )) _co=$2; shift 2
   "$_check_reader" "$@" > "$_co" & _check_pid=$!
@@ -593,9 +593,11 @@ check_reader() {  # SECONDS OUTFILE ARG...
   return $_crc
 }
 check_cleanup() {
+  trap '' INT   # a second Ctrl-C can't skip putting things back
   if [ -n "${_check_pid:-}" ]; then
     # Told to end, a walk puts VoiceOver back first: it is waited for as long as it may take.
     kill "$_check_pid" 2>/dev/null || true
+    [ -z "${_cgrace:-}" ] || ! kill -0 "$_check_pid" 2>/dev/null || echo "Putting VoiceOver back…" >&2
     _ci=0
     while kill -0 "$_check_pid" 2>/dev/null && [ "$_ci" -lt "${_cgrace:-10}" ]; do sleep 0.2; _ci=$((_ci + 1)); done
     ! kill -0 "$_check_pid" 2>/dev/null || kill -KILL "$_check_pid" 2>/dev/null || true
@@ -687,10 +689,11 @@ cmd_check_a11y() {
   # --walk: the viewer's stats just before (for what the walk cost), then the walk, which starts the
   # log afresh itself; the log read after it holds the walk's questions.
   if [ -n "$_cwalk" ]; then
+    check_step "$_ct" "$_check_tmp/out" walk --pid "$_check_viewer" --check   # won't take it: says why, 4
     check_step "$_ct" "$_check_tmp/before" log --pid "$_check_viewer"
     echo "This takes over the screen and VoiceOver for a few minutes. Ctrl-C stops it and puts everything back." >&2
     sleep "${PORTHOLE_CHECK_WALK_DELAY:-5}"
-    _cgrace=150
+    _cgrace=300
     check_step "${PORTHOLE_CHECK_WALK_TIMEOUT:-900}" "$_check_tmp/walk" walk --pid "$_check_viewer" --mode observe
     _cgrace=
   fi

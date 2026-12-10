@@ -15,8 +15,10 @@
 // AppleScript.
 - (BOOL)appleScriptAllowed;
 - (BOOL)voiceOverRunning;
-// Starts or quits VoiceOver, and waits a while until it has: whether it did.
-- (BOOL)setVoiceOverRunning:(BOOL)running;
+// Starts or quits VoiceOver, giving each AppleScript and each wait at most `seconds`: whether it did.
+// A start the walk makes gives up early on SIGINT, SIGTERM or SIGHUP (one that puts VoiceOver back
+// doesn't).
+- (BOOL)setVoiceOverRunning:(BOOL)running within:(NSTimeInterval)seconds;
 // VoiceOver's "Keyboard focus follows VoiceOver cursor" preference as stored, nil where unset; and
 // setting it (nil unsets it). VoiceOver reads it when it starts.
 - (id)followsFocus;
@@ -32,29 +34,47 @@
 
 id<PortholeVoiceOverDriving> PortholeWalkerSystem(void);
 
-// The AppleScripts the walk runs, each guarded by `with timeout of 20 seconds`: one step (VoiceOver's
-// cursor moved right, nothing else: observing never performs an action, types or interacts), and a
-// look at where the cursor is ({length of the last phrase, bounds of the cursor}).
+// The AppleScripts the walk runs, each guarded by `with timeout of 20 seconds`: VoiceOver's cursor
+// moved right, into the item it is on (interacting with it) and out of it again, and a look at where
+// the cursor is ({length of the last phrase, bounds of the cursor}). Interacting moves only VoiceOver's
+// cursor: with keyboard focus not following it, the app's focus and state are untouched (ruling for
+// Task 7). Observing never performs an action, clicks, selects or types.
 extern NSString *const PortholeWalkMoveScript;
+extern NSString *const PortholeWalkIntoScript;
+extern NSString *const PortholeWalkOutScript;
 extern NSString *const PortholeWalkLookScript;
 
-// The ref of the element the VoiceOver cursor is on, from its bounds (top left, as the AX API's
-// frames): among `placed` ({"ref", "frame": [x, y, w, h], "depth"}), the deepest whose frame is the
-// bounds (within a point), else the smallest whose frame holds the bounds' centre; else nil.
-NSString *PortholeWalkRefAt(NSArray *placed, NSRect bounds);
+// How long a walk told to stop (SIGINT, SIGTERM, SIGHUP) may take to end, VoiceOver put back, at
+// worst: the AppleScript under way (20 s), quitting VoiceOver (5 s to ask, 5 s to wait, 2 s more after
+// SIGTERM), starting the user's own again (5 s to start, 5 s for it to answer, an answer taking 5 s),
+// with a margin. `porthole check-a11y` waits this long before killing the reader.
+extern const NSTimeInterval PortholeWalkStopWithin;
+
+// Why the walk won't take the screen (it is locked, or VoiceOver may not be controlled with
+// AppleScript), in one sentence; nil when it may.
+NSString *PortholeWalkRefusal(id<PortholeVoiceOverDriving> system);
+
+// The element the VoiceOver cursor is on, from its bounds (top left, as the AX API's frames): among
+// `placed` ({"ref", "frame": [x, y, w, h], "path": "<window>:<path>", "role", "kids"}) below `within`
+// (the item VoiceOver is interacting with; nil: anywhere), the shallowest whose frame is the bounds
+// (within a point), else the smallest whose frame holds the bounds' centre; else nil.
+NSDictionary *PortholeWalkPlaceAt(NSArray *placed, NSRect bounds, NSDictionary *within);
 
 // Walks `app` (process `pid`) with VoiceOver: {"steps": [{"n", "phrase_length", "empty", "ref",
 // "questions": [question log entries], "cpu_ms"}], "restored": bool}.
 //
-// Refuses, changing nothing, when the screen is locked or VoiceOver may not be controlled with
-// AppleScript: nil, and *refusal says so in one sentence. nil with no refusal: `app` has no Porthole
-// window. Otherwise: reads where each element is (the outside snapshot); sets every window's check
-// mode to "off" then `mode` (a fresh question log); saves VoiceOver's running state and its
-// keyboard-focus-follows-cursor preference; turns VoiceOver on with that preference off; brings the
-// app to the front; then moves VoiceOver's cursor right, at most `maxSteps` times, or 10 minutes, or
-// until it stops moving. A step's questions are the log's entries from its move until the next one.
-// Then, however it ends (an exception, which goes on up after, or SIGINT, SIGTERM or SIGHUP, which
-// stop it after the step under way and are given back in *signalled), VoiceOver, the preference and
-// the frontmost app are put back as they were; "restored" says whether they were.
+// Refuses, changing nothing, as PortholeWalkRefusal does: nil, and *refusal says why. nil with no
+// refusal: `app` has no Porthole window. Otherwise: reads where each element is (the outside
+// snapshot); sets every window's check mode to "off" then `mode` (a fresh question log); saves
+// VoiceOver's running state and its keyboard-focus-follows-cursor preference; turns VoiceOver on with
+// that preference off; brings the app to the front; then walks depth first: moves VoiceOver's cursor
+// right, into each container it lands on (group, scroll area, web area, table, list, outline) that
+// has anything in it, and at the end of a row out again and on right; until the top row is done,
+// `maxSteps` steps (a move that lands somewhere new), or 10 minutes. A step's questions are the log's
+// entries from its move until the next move. However it ends (an exception, which goes on up after,
+// or SIGINT, SIGTERM or SIGHUP, which stop it within the AppleScript under way and are given back in
+// *signalled, the log then left unread), the preference is put back first, then VoiceOver, then the
+// preference again (VoiceOver may save its own on quitting), then the frontmost app, each step
+// bounded (PortholeWalkStopWithin); "restored" says whether all are as they were.
 NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> asker, id<PortholeVoiceOverDriving> system,
                                  NSString *mode, NSUInteger maxSteps, NSString **refusal, int *signalled);

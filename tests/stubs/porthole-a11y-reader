@@ -3,7 +3,8 @@
 # Stub porthole-a11y-reader: logs "reader <args>" to $STUB_LOG and answers like the real one.
 # `dump` hangs (until told to end) when $STUB_DIR/dump-hangs exists, writing its pid to
 # $STUB_DIR/dump-started; any command exits with $STUB_DIR/reader-exit.<command> when that file exists
-# (printing what the real one says for 3 and 4). `walk` says "walking" on stderr; when
+# (printing what the real one says for 3 and 4). `walk --check` answers at once; `walk` says
+# "walking" on stderr; when
 # $STUB_DIR/walk-hangs exists it writes its pid to $STUB_DIR/walk-started and runs until told to end,
 # then takes a second to put VoiceOver back (writing $STUB_DIR/walk-restored) before it ends.
 printf 'reader %s\n' "$*" >> "$STUB_LOG"
@@ -21,6 +22,7 @@ case $_cmd in
     echo '{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]}' ;;
   log) echo '{"log":[],"stats":{"refused":0}}' ;;
   walk)
+    [ "$4" = --check ] && exit 0
     echo walking >&2
     if [ -f "$STUB_DIR/walk-hangs" ]; then
       trap '/bin/sleep 1; : > "$STUB_DIR/walk-restored"; exit 143' TERM

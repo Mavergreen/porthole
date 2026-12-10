@@ -5,6 +5,7 @@
 //   porthole-a11y-reader mode --pid PID off|observe|act
 //   porthole-a11y-reader log --pid PID    {"log": [...], "stats": {...}}
 //   porthole-a11y-reader record --pid PID {"windows": [{"records", "window": {"size"}}]}
+//   porthole-a11y-reader walk --pid PID --check   nothing, or exits 4 saying why it won't walk
 //   porthole-a11y-reader walk --pid PID --mode observe [--max-steps N]
 //                                         {"steps": [{"n", "phrase_length", "empty", "ref", "questions",
 //                                         "cpu_ms"}], "restored"}: real VoiceOver moved through the
@@ -29,7 +30,7 @@
 static int usage(void) {
     fprintf(stderr, "usage: porthole-a11y-reader dump|log|record --pid PID\n"
                     "       porthole-a11y-reader mode --pid PID off|observe|act\n"
-                    "       porthole-a11y-reader walk --pid PID --mode observe [--max-steps N]\n");
+                    "       porthole-a11y-reader walk --pid PID --check | --mode observe [--max-steps N]\n");
     return 64;
 }
 
@@ -56,7 +57,9 @@ int main(int argc, const char *argv[]) {
         if (!*argv[3] || *end || pid <= 0) return usage();
         BOOL isMode = [command isEqualToString:@"mode"], isWalk = [command isEqualToString:@"walk"];
         long maxSteps = 400;
-        if (isWalk) {
+        BOOL isCheck = isWalk && argc == 5 && !strcmp(argv[4], "--check");
+        if (isCheck) {
+        } else if (isWalk) {
             // --mode observe [--max-steps N]; acting comes later.
             if ((argc != 6 && argc != 8) || strcmp(argv[4], "--mode") || strcmp(argv[5], "observe")) return usage();
             if (argc == 8) {
@@ -68,6 +71,12 @@ int main(int argc, const char *argv[]) {
                           : (argc != 4 || ![@[@"dump", @"log", @"record"] containsObject:command]))
             return usage();
 
+        if (isCheck) {   // whether the walk would take the screen: before anyone is told it will
+            NSString *refusal = PortholeWalkRefusal(PortholeWalkerSystem());
+            if (!refusal) return 0;
+            fprintf(stderr, "porthole-a11y-reader: %s\n", refusal.UTF8String);
+            return 4;
+        }
         // Asks the system to show its prompt (once); never waits for an answer.
         if (!AXIsProcessTrustedWithOptions((CFDictionaryRef)@{(id)kAXTrustedCheckOptionPrompt: @YES})) {
             fprintf(stderr, "porthole-a11y-reader: allow %s in System Preferences › Security & Privacy › Accessibility\n",
