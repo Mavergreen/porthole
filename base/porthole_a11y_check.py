@@ -309,34 +309,47 @@ def _is_emoji(c):
 
 
 def _scrambled(s, rng, cuts=()):
-    """(the text scrambled, where each of its offsets 0..len(s) falls in that). Each stretch of
-    plain text, between kept characters and the offsets in `cuts` (where a part starts or ends, a caret
-    or a selection's end), becomes placeholders of a length drawn for it alone, between 1 and twice its
-    own: no two strings, nor two stretches, keep their lengths or the ratio between them, and an offset
-    that matters keeps no share of its line. A line break, an object character and a mention's mark
-    stay themselves, and an emoji (with what joins or modifies it) becomes the one emoji mark."""
-    out, offs, i = [], [], 0
+    """(the text scrambled, where each of its offsets 0..len(s) falls in that). Its whole length is
+    drawn once, between 1 and twice its own, and shared out at random among its stretches of plain
+    text (between kept characters and the offsets in `cuts`: where a part starts or ends, a caret or a
+    selection's end), each getting at least 1: no string keeps its length, no stretch its share, and an
+    offset that matters keeps no place in its line. A line break, an object character and a mention's
+    mark stay themselves, and an emoji (with what joins or modifies it, short of a cut) becomes the one
+    emoji mark."""
+    tokens, i = [], 0   # tokens: (start, end, the kept character or None for a stretch)
     while i < len(s):
         c = s[i]
         if c in KEEP_CHARS or _is_emoji(c):
             j = i + 1
             if c not in KEEP_CHARS:   # an emoji: its modifiers and joined emoji fold into it
-                while j < len(s) and (s[j] in EMOJI_TRAILERS
-                                      or (s[j] == ZWJ and j + 1 < len(s) and _is_emoji(s[j + 1]))):
+                while j < len(s) and j not in cuts and (
+                        s[j] in EMOJI_TRAILERS
+                        or (s[j] == ZWJ and j + 1 < len(s) and j + 1 not in cuts and _is_emoji(s[j + 1]))):
                     j += 2 if s[j] == ZWJ else 1
-            start = len(out)
-            out.append(c if c in KEEP_CHARS else EMOJI_MARK)
-            offs.extend([start] + [start + 1] * (j - i - 1))
+            tokens.append((i, j, c if c in KEEP_CHARS else EMOJI_MARK))
             i = j
             continue
         j = i
         while j < len(s) and s[j] not in KEEP_CHARS and not _is_emoji(s[j]) and (j == i or j not in cuts):
             j += 1
-        k, start = j - i, len(out)
-        m = rng.randint(1, 2 * k)
-        out.extend(PLACEHOLDER * m)
-        offs.extend(start + (t * m) // k for t in range(k))
+        tokens.append((i, j, None))
         i = j
+    stretches = sum(1 for t in tokens if t[2] is None)
+    kept = len(tokens) - stretches
+    budget = max(stretches, rng.randint(1, 2 * len(s)) - kept) if s else 0
+    # Each stretch 1, the rest shared out where random cut points fall.
+    points = sorted(rng.randint(0, budget - stretches) for _ in range(stretches - 1)) if stretches else []
+    shares = [b - a + 1 for a, b in zip([0] + points, points + [budget - stretches])]
+    out, offs = [], []
+    for start, end, ch in tokens:
+        at = len(out)
+        if ch is not None:
+            out.append(ch)
+            offs.extend([at] + [at + 1] * (end - start - 1))
+        else:
+            m, k = shares.pop(0), end - start
+            out.extend(PLACEHOLDER * m)
+            offs.extend(at + (t * m) // k for t in range(k))
     offs.append(len(out))
     return ''.join(out), offs
 
@@ -397,25 +410,54 @@ def _flat_parts(kept, by_ref):
     return found
 
 
-GRID = 16   # px a fixture's frame origins are rounded to
+WINDOW = (800, 600)   # every fixture's window: its real size is no part of it
 
 
-def _frame(extents, rng):
-    """A frame that keeps where a node is only roughly and none of its size: its origin on a GRID px
-    grid, its width and height each scaled by its own factor in [0.5, 2] (never exactly kept)."""
-    if not (isinstance(extents, list) and len(extents) == 4 and all(_number(v) for v in extents)):
-        return extents
-    x, y, w, h = extents
-    sized = []
-    for v in (w, h):
-        out = v
-        while v > 0 and out == v:
-            out = round(v * rng.uniform(0.5, 2.0))
-            out = min(max(out, math.ceil(v / 2)), math.floor(v * 2))
-            if math.ceil(v / 2) == math.floor(v * 2):
-                break
-        sized.append(out)
-    return [int(round(x / GRID)) * GRID, int(round(y / GRID)) * GRID] + sized
+def _inward(box, parent):
+    """A box with its edges rounded inward to hundredths, so it stays inside the (rounded) frame it
+    was cut from; that frame itself where rounding would leave nothing."""
+    x0, y0 = math.ceil(box[0] * 100) / 100, math.ceil(box[1] * 100) / 100
+    x1, y1 = math.floor((box[0] + box[2]) * 100) / 100, math.floor((box[1] + box[3]) * 100) / 100
+    if x1 <= x0 or y1 <= y0:
+        return list(parent)
+    return [x0, y0, round(x1 - x0, 2), round(y1 - y0, 2)]
+
+
+def _made_up_frames(kept, rng):
+    """ref -> a frame made up for each record, none of its real geometry kept: the window WINDOW at
+    the origin, and each child a non-empty part of its parent's frame, siblings in their order across
+    it (down at even depths, along at odd ones), at random sizes with random gaps between them, and
+    across the other way a random inset. A record without a frame has none; its children are laid out
+    in its parent's."""
+    by_ref = {r['ref']: (r, kids) for r, kids, _ in kept}
+    frames = {}
+    root = kept[0][0]['ref']
+    stack = [(root, [0, 0, WINDOW[0], WINDOW[1]], None, 0)]
+    while stack:
+        ref, box, parent, depth = stack.pop()
+        r, kids = by_ref[ref]
+        frame = _inward(box, parent)
+        framed = isinstance(r.get('extents'), list) and len(r['extents']) == 4
+        if framed:
+            frames[ref] = frame
+        if not kids:
+            continue
+        along = depth % 2   # 0: down (y), 1: along (x)
+        x, y, w, h = frame
+        size = h if along == 0 else w
+        weights = [rng.uniform(1, 4) for _ in kids]
+        gaps = [rng.uniform(0, 1) for _ in range(len(kids) + 1)]
+        unit = size / (sum(weights) + sum(gaps))
+        at = (y if along == 0 else x) + gaps[0] * unit
+        for kid, weight, gap in zip(kids, weights, gaps[1:]):
+            length = weight * unit
+            cross, cross_size = (x, w) if along == 0 else (y, h)
+            inset = rng.uniform(0, 0.2) * cross_size
+            span = cross_size - inset - rng.uniform(0, 0.2) * cross_size
+            box = ([cross + inset, at, span, length] if along == 0 else [at, cross + inset, length, span])
+            stack.append((kid, box, frame, depth + 1 if framed else depth))
+            at += length + gap * unit
+    return frames
 
 
 def _offsets(r, at=0):
@@ -449,6 +491,7 @@ def scramble(records, seed):
     by_ref = {r['ref']: r for r, _, _ in kept}
     refs = {r['ref']: FIXTURE_REF % i for i, (r, _, _) in enumerate(kept)}
     parts = _flat_parts(kept, by_ref)
+    frames = _made_up_frames(kept, rng)
     # Each flat region's text first, broken wherever a part of it starts or ends or has a caret or a
     # selection's end: each stretch between is drawn alone, and each part with text keeps some.
     region_text = {}   # region ref -> (scrambled text, offsets)
@@ -516,7 +559,7 @@ def scramble(records, seed):
             if _int(r.get('length')) and r['length'] > 0:   # a password: no text to follow
                 n['length'] = rng.randint(1, 2 * r['length'])
         if 'extents' in r:
-            n['extents'] = _frame(r['extents'], rng)
+            n['extents'] = frames.get(r['ref'], r['extents'] if r['extents'] is None else None)
         n['ref'] = refs[r['ref']]
         if 'parent' in r:
             n['parent'] = refs.get(r['parent'])
@@ -545,7 +588,7 @@ def _scramble_reader(snap, seed=None):
             raise ValueError('shape')
         if records:
             fixtures.append({'records': scramble(records, pick.getrandbits(64) if seed is None else seed),
-                             'window': {'size': size}})
+                             'window': {'size': list(WINDOW)}})
     return fixtures
 
 

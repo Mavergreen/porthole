@@ -557,21 +557,69 @@ class Scramble(unittest.TestCase):
         self.assertEqual(out[-1]['value'], out[1]['value'])
         self.assertEqual(out[-1]['value'], ''.join(r['value'] for r in out[2:-1]))
 
-    def test_frames_keep_neither_size_nor_exact_place(self):
-        records = [record(1, 'AXGroup', 'frame', [2, 3], extents=[0, 0, 800, 600]),
-                   record(2, 'AXButton', 'push button', parent=1, extents=[103, 41, 120, 30]),
-                   record(3, 'AXButton', 'push button', parent=1, extents=[300, 41, 120, 30])]
-        widths = []
+    def tree_of_frames(self):
+        """A window, a toolbar of three equal buttons and a list of rows, each with a real frame."""
+        return ([record(1, 'AXGroup', 'frame', [2, 6], extents=[0, 0, 1234, 777]),
+                 record(2, 'AXGroup', 'tool bar', [3, 4, 5], parent=1, extents=[0, 0, 1234, 40])]
+                + [record(n, 'AXButton', 'push button', parent=2, extents=[10 + 110 * (n - 3), 5, 100, 30])
+                   for n in (3, 4, 5)]
+                + [record(6, 'AXList', 'list', [7, 8], parent=1, extents=[0, 40, 300, 737])]
+                + [record(n, 'AXRow', 'list item', [n + 10], parent=6, extents=[0, 40 + 60 * (n - 7), 300, 60])
+                   for n in (7, 8)]
+                + [record(n + 10, 'AXStaticText', 'label', parent=n, extents=[8, 48 + 60 * (n - 7), 200, 20])
+                   for n in (7, 8)])
+
+    def test_frames_are_made_up_inside_their_parents_in_order(self):
         for seed in range(1, 11):
-            out = check.scramble(records, seed)
-            for r, o in zip(out, records):
+            out = check.scramble(self.tree_of_frames(), seed)
+            by = {r['ref']: r for r in out}
+            for r in out:
                 x, y, w, h = r['extents']
-                self.assertEqual((x % 16, y % 16), (0, 0))
-                self.assertNotEqual(w, o['extents'][2])
-                self.assertTrue(o['extents'][2] / 2 <= w <= o['extents'][2] * 2)
-                self.assertTrue(o['extents'][3] / 2 <= h <= o['extents'][3] * 2)
-            widths.append(out[1]['extents'][2] == out[2]['extents'][2])
-        self.assertFalse(all(widths))
+                self.assertTrue(w > 0 and h > 0)
+                for v in r['extents']:
+                    self.assertNotIn(v, (1234, 777, 737, 110, 300))
+                if r['parent'] is not None:
+                    px, py, pw, ph = by[r['parent']]['extents']
+                    self.assertTrue(px <= x and py <= y and x + w <= px + pw and y + h <= py + ph, (r, seed))
+                kids = [by[c]['extents'] for c in r['children']]
+                for a_, b_ in zip(kids, kids[1:]):   # each sibling after the one before it
+                    self.assertTrue(b_[0] >= a_[0] + a_[2] or b_[1] >= a_[1] + a_[3], (kids, seed))
+
+    def test_equal_real_widths_make_no_equal_steps(self):
+        steps = []
+        for seed in range(1, 11):
+            out = check.scramble(self.tree_of_frames(), seed)
+            b = [r['extents'] for r in out if r['atspi_role'] == 'push button']
+            axis = 0 if b[1][0] != b[0][0] else 1
+            steps.append((b[1][axis] - b[0][axis], b[2][axis] - b[1][axis]))
+        self.assertFalse(all(s1 == s2 for s1, s2 in steps), steps)
+        self.assertGreater(len({s1 for s1, _ in steps}), 5, steps)
+
+    def test_the_real_window_size_never_appears(self):
+        reader = {'windows': [{'records': self.tree_of_frames(), 'window': {'size': [1234, 777]}}]}
+        fixtures = check._scramble_reader(reader)
+        size = fixtures[0]['window']['size']
+        self.assertNotEqual(size, [1234, 777])
+        self.assertEqual(fixtures[0]['records'][0]['extents'], [0, 0] + size)
+        self.assertNotIn('1234', json.dumps(fixtures))
+        self.assertNotIn('777', json.dumps(fixtures))
+
+    def test_a_strings_length_says_little_of_its_own(self):
+        value = 'abcdefghij\n' * 20   # twenty stretches: their sum must not settle on the real length
+        records = [record(1, 'AXTextField', 'entry', value=value, length=len(value), caret=17, selection=[30, 90])]
+        lengths = [check.scramble(records, seed)[0]['length'] for seed in range(1, 41)]
+        mean = sum(lengths) / len(lengths)
+        sd = (sum((n - mean) ** 2 for n in lengths) / len(lengths)) ** 0.5
+        self.assertGreaterEqual(sd, 0.3 * len(value), (sd, lengths))
+        self.assertTrue(all(1 <= n <= 2 * len(value) for n in lengths))
+
+    def test_an_emoji_is_not_folded_across_a_caret(self):
+        value = 'a\U0001F44D\U0001F3FDb'
+        records = [record(1, 'AXTextField', 'entry', value=value, length=len(value), caret=2)]
+        got = check.scramble(records, 1)[0]
+        self.assertEqual(got['value'].count(EMOJI), 2)
+        self.assertEqual(got['value'][got['caret'] - 1], EMOJI)
+        self.assertEqual(got['value'][got['caret']], EMOJI)
 
     def test_a_flat_regions_parts_are_never_trimmed(self):
         records = self.flat_composer(['line %d' % i for i in range(7)])
