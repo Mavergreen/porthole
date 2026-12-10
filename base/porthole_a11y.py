@@ -74,7 +74,8 @@ together from its parts) is left out, and the walk truncated.
 `snapshot` ({"xid"}) is a check's view of a window (porthole check-a11y): the same walk under the
 X window's AT-SPI window, reduced to porthole_a11y_check's string-free schema (reduce_records):
 {"snapshot": node}, plus "partial": true for a walk cut short; no window there answers gone. It
-holds no name, text or value, only whether a node is named and its text's length and lines. It is
+holds no name, text or value, only whether a node is named and its text's length and lines; a
+role, state or action name outside porthole_a11y_vocabulary.json is "other". It is
 background work too.
 
 Gone and late are never the same answer. A question about a node that has left the app answers
@@ -771,12 +772,33 @@ def _node_text(r):
             'lines': text.count('\n') + 1 if isinstance(text, str) else None}
 
 
+OTHER = 'other'   # what a snapshot says for a name outside the vocabulary (R6)
+
+
+@functools.lru_cache(maxsize=None)
+def _vocabulary():
+    """(roles, states, actions) a snapshot may name: porthole_a11y_vocabulary.json's AT-SPI
+    names, beside this file in the image."""
+    with open(os.path.join(_HERE, 'porthole_a11y_vocabulary.json'), encoding='utf-8') as f:
+        vocab = json.load(f)
+    return tuple(frozenset(vocab[k]) for k in ('atspi_roles', 'atspi_states', 'atspi_actions'))
+
+
+def _known_word(word, words):
+    """The word where the vocabulary has it, else OTHER: a translated action name, a newer
+    libatspi's role or a label in an action's name never leaves, and any app stays checkable."""
+    return word if isinstance(word, str) and word in words else OTHER
+
+
 def _snapshot_node(r, path, labelled):
     box = r.get('extents')
-    return {'ref': r['ref'], 'path': path, 'role': r.get('atspi_role') or 'unknown', 'subrole': None,
+    roles, states, actions = _vocabulary()
+    return {'ref': r['ref'], 'path': path, 'role': _known_word(r.get('atspi_role') or 'unknown', roles),
+            'subrole': None,   # AT-SPI has none
             'named': bool(r.get('label')) or r['ref'] in labelled,
-            'states': sorted(r.get('states') or ()),
-            'actions': [a.lower() for a in r.get('actions') or ()],
+            'states': sorted(_known_word(s, states) for s in r.get('states') or ()),
+            'actions': [_known_word(a.lower() if isinstance(a, str) else a, actions)
+                        for a in r.get('actions') or ()],
             'frame': list(box) if box is not None and len(box) == 4 else None,
             'attrs': [], 'text': _node_text(r), 'children': []}
 
@@ -784,6 +806,7 @@ def _snapshot_node(r, path, labelled):
 def reduce_records(records):
     """A walk's records (subtree's, the window's first) as porthole_a11y_check's string-free
     snapshot: AT-SPI role and state names, action names in lower case (as a press reads them),
+    each outside the vocabulary as OTHER,
     whether it has a name or a label saying what it is (`named`, never the name), its frame, and
     its text's length, selection and line count. Its children are those walked, in order; `path`
     is their indices from the window. None for no records."""

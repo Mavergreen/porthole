@@ -1405,6 +1405,40 @@ class SnapshotTests(unittest.TestCase):
                               'PreviousPage']   # Qt's QAccessibleActionInterface names
         check.assert_string_free(self.ask(ad)['snapshot'])
 
+    def test_a_translated_action_is_other(self):
+        # R6: Qt names actions in the user's language; any app must be checkable, and nothing
+        # outside the vocabulary leaves the service.
+        ad = self.window()
+        self.blank.actions = ['Drücken', 'Press']
+        snap = self.ask(ad)['snapshot']
+        check.assert_string_free(snap)
+        self.assertEqual(snap['children'][1]['actions'], ['other', 'press'])
+        self.assertNotIn('cken', json.dumps(snap))
+
+    def test_an_unknown_role_is_other(self):
+        ad = self.window()
+        self.send.role = 'hologram'   # a libatspi newer than the vocabulary
+        snap = self.ask(ad)['snapshot']
+        check.assert_string_free(snap)
+        self.assertEqual(snap['children'][0]['role'], 'other')
+        self.assertNotIn('hologram', json.dumps(snap))
+
+    def test_a_label_in_an_action_name_never_leaves(self):
+        ad = self.window()
+        self.send.actions = ['click', 'Send to Alice', 'Reply to Alice']
+        snap = self.ask(ad)['snapshot']
+        check.assert_string_free(snap)
+        self.assertEqual(snap['children'][0]['actions'], ['click', 'other', 'other'])
+        self.assertNotIn('Alice', json.dumps(snap))
+
+    def test_names_outside_the_vocabulary_are_other_in_every_field(self):
+        records = [{'ref': BUS + '/a/1', 'atspi_role': 'frame',
+                    'label': '', 'states': ['showing', 'Alice'], 'actions': ['Alice'],
+                    'extents': [0, 0, 1, 1], 'length': None, 'children': []}]
+        snap = a11y.reduce_records(records)
+        check.assert_string_free(snap)
+        self.assertEqual((snap['states'], snap['actions']), (['other', 'showing'], ['other']))
+
     def test_a_late_walk_answers_partial(self):
         ad = self.window()
         bus, answer = self.bus, self.bus.answer
