@@ -413,9 +413,9 @@ class Scramble(unittest.TestCase):
             # Lengths and offsets follow the text: the caret is still just past the line's first
             # character, the selection still from the first line's second to the second's third.
             self.assertEqual(region['length'], len(got))
-            self.assertRegex(got[:region['caret']], r'\Ax+\nx{1,2}\Z')
+            self.assertRegex(got[:region['caret']], r'\Ax+\nx*\Z')
             start, end = region['selection']
-            self.assertTrue(0 < start < got.index('\n') < end < len(got))
+            self.assertTrue(0 <= start <= got.index('\n') < end <= len(got))
             # A password's length, which has no text to follow, is hidden too.
             self.assertTrue(1 <= out[5]['length'] <= 14)
             # No original substring of two or more characters survives, in any string.
@@ -468,6 +468,75 @@ class Scramble(unittest.TestCase):
             self.assertTrue(all(c in by for c in r['children']))
         self.assertEqual(out[0]['ref'], by[out[0]['children'][0]]['parent'])
 
+    def test_two_equal_strings_scramble_independently(self):
+        records = [record(1, 'AXGroup', 'frame', [2, 3]),
+                   record(2, 'AXButton', 'push button', parent=1, label='Alice Example'),
+                   record(3, 'AXButton', 'push button', parent=1, label='Alice Example')]
+        pairs = [(len(o[1]['label']), len(o[2]['label'])) for o in (check.scramble(records, seed) for seed in range(1, 6))]
+        self.assertTrue(any(a != b for a, b in pairs), pairs)
+
+    def test_the_length_ratio_of_two_strings_is_not_kept(self):
+        records = [record(1, 'AXGroup', 'frame', [2]),
+                   record(2, 'AXButton', 'push button', parent=1, label='ab', description='abab')]
+        ratios = [(o[1]['label'], o[1]['description']) for o in (check.scramble(records, seed) for seed in range(1, 6))]
+        self.assertTrue(any(len(d) != 2 * len(l) for l, d in ratios), ratios)
+
+    def flat_composer(self, blocks):
+        """A flat region whose blocks hold its text: each block a paragraph with its own text."""
+        text = '\n'.join(blocks)
+        kids = list(range(10, 10 + len(blocks)))
+        out = [record(1, 'AXGroup', 'frame', [2]),
+               record(2, 'AXTextArea', 'section', kids, parent=1, value=text, length=len(text), caret=len(text),
+                      selection=None, flat=True, states=['editable', 'multi line', 'showing'])]
+        for n, b in zip(kids, blocks):
+            out.append(record(n, 'AXGroup', 'paragraph', parent=2, value=b, length=len(b), caret=len(b) // 2,
+                              states=['showing']))
+        return out
+
+    def test_a_flat_regions_parts_still_make_its_text(self):
+        records = self.flat_composer(['hi there ' + E, 'second line', E + ' yo'])
+        records[1]['children'].append(ref(20))   # a part no record was held for
+        records[2]['children'] = [ref(30)]
+        records.append(record(30, 'AXStaticText', 'static', parent=10, value='there', length=5))
+        for seed in range(1, 6):
+            out = check.scramble(records, seed)
+            region, parts = out[1], out[2:5]
+            self.assertEqual(region['value'], '\n'.join(p['value'] for p in parts))
+            self.assertEqual([c for c in region['value'] if c in '\n' + E],
+                             [c for c in records[1]['value'] if c in '\n' + E])
+            self.assertEqual(region['caret'], len(region['value']))
+            for p in parts:
+                self.assertEqual(p['length'], len(p['value']))
+                self.assertTrue(0 <= p['caret'] <= p['length'])
+            static = out[5]
+            self.assertEqual((static['length'], static['value'] in parts[0]['value']), (len(static['value']), True))
+
+    def test_a_flat_regions_parts_are_never_trimmed(self):
+        records = self.flat_composer(['line %d' % i for i in range(7)])
+        out = check.scramble(records, 1)
+        self.assertEqual(len(out[1]['children']), 7)
+        self.assertEqual(out[1]['value'], '\n'.join(r['value'] for r in out[2:]))
+
+    def test_emoji_sequences_are_one_mark_and_other_scripts_are_text(self):
+        value = 'a\U0001F44D\U0001F3FDb\u00a9\ufe0fc\U0001F469\u200d\U0001F4BBd\u2615\U00020000'
+        records = [record(1, 'AXTextField', 'entry', value=value, length=len(value), caret=len(value))]
+        got = check.scramble(records, 1)[0]
+        self.assertEqual([c for c in got['value'] if c != 'x'], [EMOJI] * 4)
+        self.assertEqual(got['caret'], len(got['value']))
+
+    def test_lengths_only_where_there_were_and_child_count_less_only_what_was_trimmed(self):
+        records = [record(1, 'AXGroup', 'frame', [2, 99], child_count=5),
+                   record(2, 'AXSlider', 'slider', parent=1, value='half', length=None)]
+        out = check.scramble(records, 1)
+        self.assertEqual(out[0]['child_count'], 5)
+        self.assertIsNone(out[1]['length'])
+
+    def test_names_outside_the_vocabulary_are_other(self):
+        records = [record(1, 'AXWeird', 'weird', subrole='AXOdd', states=['showing', 'bogus'])]
+        got = check.scramble(records, 1)[0]
+        self.assertEqual((got['role'], got['subrole'], got['atspi_role'], got['states']),
+                         ('other', 'other', 'other', ['showing', 'other']))
+
     def test_scramble_drops_children_no_record_was_held_for(self):
         records = [record(1, 'AXGroup', 'frame', [2, 3]), record(2, 'AXButton', 'push button', parent=1)]
         out = check.scramble(records, 1)
@@ -509,6 +578,10 @@ class Fixtures(unittest.TestCase):
         allowed = set(STRUCTURAL) | {'x'}
         for path in _fixtures():
             for r in json.loads(path.read_text(encoding='utf-8'))['records']:
+                for k, words in (('role', VOCAB['ax_roles']), ('subrole', VOCAB['ax_subroles']),
+                                 ('atspi_role', VOCAB['atspi_roles'])):
+                    self.assertTrue(r.get(k) is None or r[k] in words + ['other'], '%s: %s' % (path.name, k))
+                self.assertTrue(set(r.get('states') or ()) <= set(VOCAB['atspi_states'] + ['other']), path.name)
                 for k in ('label', 'description', 'value', 'placeholder'):
                     if isinstance(r.get(k), str):
                         self.assertTrue(set(r[k]) <= allowed, '%s: %s of %s' % (path.name, k, r['ref']))

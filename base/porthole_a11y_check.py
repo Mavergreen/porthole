@@ -291,8 +291,12 @@ def _from_reader(snap):
 
 # --- fixtures: a window's records as the viewer holds them, scrambled -----------------------------------
 
-KEEP_CHARS = frozenset(('\n', '\ufffc', '@'))   # a line break, a block, a mention's mark
+KEEP_CHARS = frozenset(('\n', '￼', '@'))   # a line break, a block, a mention's mark
 EMOJI_MARK = '\U0001F600'   # what every emoji (and an emoji image's name) becomes
+EMOJI_RANGES = ((0x1F000, 0x1FAFF), (0x2300, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0xA9, 0xA9),
+                (0xAE, 0xAE))
+EMOJI_TRAILERS = frozenset(['️'] + [chr(c) for c in range(0x1F3FB, 0x1F400)])   # presentation, skin tone
+ZWJ = '‍'
 PLACEHOLDER = 'x'
 MAX_RUN = 4   # siblings of one role in a row that a fixture keeps
 SCRAMBLED_KEYS = ('label', 'description', 'value', 'placeholder')
@@ -300,120 +304,178 @@ FIXTURE_REF = ':1.1/node/%d'
 
 
 def _is_emoji(c):
-    o = ord(c)
-    return o >= 0x1F000 or 0x2600 <= o <= 0x27BF
+    return any(lo <= ord(c) <= hi for lo, hi in EMOJI_RANGES)
 
 
-class _Scrambler:
-    """Each character of text becomes one or two placeholders, the same for the same character all
-    through one scramble, so that a region's text and the parts it is put together from still agree,
-    and an offset in it still falls where it fell; a line break, an object character and a mention's
-    mark stay themselves and an emoji becomes the emoji mark, at the same places in proportion."""
-
-    def __init__(self, seed):
-        self.rng = random.Random(seed)
-        self.widths = {}
-
-    def text(self, s):
-        out = []
-        for c in s:
-            if c in KEEP_CHARS:
-                out.append(c)
-            elif _is_emoji(c):
-                out.append(EMOJI_MARK)
-            else:
-                if c not in self.widths:
-                    self.widths[c] = self.rng.choice((1, 2))
-                out.append(PLACEHOLDER * self.widths[c])
-        return ''.join(out)
-
-    def offset(self, s, at):
-        return len(self.text(s[:max(0, min(at, len(s)))]))
-
-    def anything(self, v):
-        """A value under a key a record isn't known to have: text scrambled, numbers kept."""
-        if isinstance(v, str):
-            return self.text(v)
-        if isinstance(v, list):
-            return [self.anything(x) for x in v]
-        if isinstance(v, dict):
-            return {k: self.anything(x) for k, x in v.items()}
-        return v
+def _scrambled(s, rng):
+    """(the text scrambled, where each of its offsets 0..len(s) falls in that). Each stretch of
+    plain text becomes placeholders of a length drawn for it alone, between 1 and twice its own, so no
+    two strings, nor two stretches, keep their lengths or the ratio between them; a line break, an
+    object character and a mention's mark stay themselves, and an emoji (with what joins or modifies
+    it) becomes the one emoji mark, each where it was in proportion."""
+    out, offs, i = [], [], 0
+    while i < len(s):
+        c = s[i]
+        if c in KEEP_CHARS or _is_emoji(c):
+            j = i + 1
+            if c not in KEEP_CHARS:   # an emoji: its modifiers and joined emoji fold into it
+                while j < len(s) and (s[j] in EMOJI_TRAILERS
+                                      or (s[j] == ZWJ and j + 1 < len(s) and _is_emoji(s[j + 1]))):
+                    j += 2 if s[j] == ZWJ else 1
+            start = len(out)
+            out.append(c if c in KEEP_CHARS else EMOJI_MARK)
+            offs.extend([start] + [start + 1] * (j - i - 1))
+            i = j
+            continue
+        j = i
+        while j < len(s) and s[j] not in KEEP_CHARS and not _is_emoji(s[j]):
+            j += 1
+        k, start = j - i, len(out)
+        m = rng.randint(1, 2 * k)
+        out.extend(PLACEHOLDER * m)
+        offs.extend(start + (t * m) // k for t in range(k))
+        i = j
+    offs.append(len(out))
+    return ''.join(out), offs
 
 
 def _trimmed(records):
     """The records reachable from the first along children that have records, no run of more than
-    MAX_RUN siblings of one role in a row among them; each record's children and child_count to match."""
+    MAX_RUN siblings of one role in a row among them, but within a flat region, whose text holds every
+    part; each record's kept children, and how many were cut."""
     by_ref = {}
     for r in records:
         by_ref.setdefault(r['ref'], r)
-    kids, kept, stack = {}, set(), [records[0]['ref']]
-    kept.add(records[0]['ref'])
+    kids, cut, kept = {}, {}, {records[0]['ref']}
+    stack = [(records[0]['ref'], bool(records[0].get('flat')))]
     while stack:
-        at = stack.pop()
-        listed, run, last = [], 0, object()
+        at, flat = stack.pop()
+        listed, run, last, cut[at] = [], 0, object(), 0
         for c in by_ref[at].get('children') or ():
             if c not in by_ref or c in kept:
                 continue
             role = (by_ref[c].get('atspi_role'), by_ref[c].get('role'))
             run = run + 1 if role == last else 1
             last = role
-            if run > MAX_RUN:
+            if run > MAX_RUN and not flat:
+                cut[at] += 1
                 continue
             listed.append(c)
             kept.add(c)
-            stack.append(c)
+            stack.append((c, flat or bool(by_ref[c].get('flat'))))
         kids[at] = listed
     out, seen = [], set()
     for r in records:
         if r['ref'] in kept and r['ref'] not in seen:
             seen.add(r['ref'])
-            out.append((r, kids[r['ref']]))
+            out.append((r, kids[r['ref']], cut[r['ref']]))
     return out
 
 
+def _flat_parts(kept, by_ref):
+    """For each flat region's text, where its parts' texts lie in it: part ref -> (region ref, start),
+    found in document order, each part within the one holding it."""
+    kids = {r['ref']: k for r, k, _ in kept}
+    found = {}
+
+    def place(ref, text, region, lo, hi):
+        for c in kids.get(ref, ()):
+            value = by_ref[c].get('value')
+            at = text.find(value, lo, hi) if isinstance(value, str) and value else -1
+            if at < 0:
+                place(c, text, region, lo, hi)
+                continue
+            found[c] = (region, at)
+            place(c, text, region, at, at + len(value))
+            lo = at + len(value)
+
+    for r, _, _ in kept:
+        if r.get('flat') and isinstance(r.get('value'), str) and r['ref'] not in found:
+            place(r['ref'], r['value'], r['ref'], 0, len(r['value']))
+    return found
+
+
+def _word(word, words):
+    return word if word is None or word in words else 'other'
+
+
 def scramble(records, seed):
-    """A window's records (the service's, as the viewer holds them, the window's first) fit to commit:
-    every string of text (label, description, value, placeholder, and anything unknown) placeholders
-    of a random length between its own and twice it (_Scrambler), a password's length random up to
-    twice its own, lengths, carets and selections moved with the text; refs renumbered; a role, state
-    and vocabulary action name kept, any other action name "other"; children without a record left
-    out, and runs of more than MAX_RUN siblings of one role cut to MAX_RUN. The input is unchanged."""
+    """A window's records (the service's, as the viewer holds them, the window's first) fit to commit.
+    Every string of text (label, description, value, placeholder, and anything unknown) is scrambled
+    on its own (_scrambled), but a flat region's parts, whose texts are cut from the region's scrambled
+    text where they lay in it; lengths, carets and selections follow the text, and a password's length
+    is random up to twice its own. Refs are renumbered; a role, subrole, AT-SPI role, state or action
+    name outside the vocabulary is "other". Children without a record are left out, and runs of more
+    than MAX_RUN siblings of one role cut to MAX_RUN, but within a flat region. The input is unchanged."""
     if not records:
         return []
-    s = _Scrambler(seed)
-    actions = frozenset(VOCAB['atspi_actions'])
+    rng = random.Random(seed)
     kept = _trimmed(records)
-    refs = {r['ref']: FIXTURE_REF % i for i, (r, _) in enumerate(kept)}
+    by_ref = {r['ref']: r for r, _, _ in kept}
+    refs = {r['ref']: FIXTURE_REF % i for i, (r, _, _) in enumerate(kept)}
+    parts = _flat_parts(kept, by_ref)
+    region_text = {}   # region ref -> (scrambled text, offsets)
+
+    def text(v):
+        return _scrambled(v, rng)[0] if isinstance(v, str) else v
+
+    def anything(v):
+        if isinstance(v, list):
+            return [anything(x) for x in v]
+        if isinstance(v, dict):
+            return {k: anything(x) for k, x in v.items()}
+        return text(v)
+
     out = []
-    for r, kids in kept:
-        n = {k: s.anything(v) for k, v in r.items()
+    for r, kids, cut in kept:
+        n = {k: anything(v) for k, v in r.items()
              if k not in SCRAMBLED_KEYS + ('ref', 'parent', 'children', 'label_for', 'role', 'subrole',
-                                      'atspi_role', 'states', 'actions', 'length', 'caret', 'selection')}
-        for k in ('role', 'subrole', 'atspi_role', 'states', 'length', 'caret', 'selection'):
+                                           'atspi_role', 'states', 'actions', 'length', 'caret', 'selection')}
+        for k in ('length', 'caret', 'selection'):
             if k in r:
                 n[k] = r[k]
-        for k in SCRAMBLED_KEYS:
+        for k, words in (('role', VOCAB['ax_roles']), ('subrole', VOCAB['ax_subroles']),
+                         ('atspi_role', VOCAB['atspi_roles'])):
             if k in r:
-                n[k] = s.text(r[k]) if isinstance(r[k], str) else r[k]
+                n[k] = _word(r[k], words)
+        if 'states' in r:
+            n['states'] = [_word(x, STATES) for x in r['states'] or ()]
+        for k in ('label', 'description', 'placeholder'):
+            if k in r:
+                n[k] = text(r[k])
         if 'actions' in r:
-            n['actions'] = [a if isinstance(a, str) and (a == '' or a.lower() in actions) else 'other'
+            n['actions'] = [a if isinstance(a, str) and (a == '' or a.lower() in ACTIONS) else 'other'
                             for a in r['actions'] or ()]
-        text = r.get('value')
-        if isinstance(text, str):
-            n['length'] = len(n['value'])
-            if _int(r.get('caret')):
-                n['caret'] = s.offset(text, r['caret']) if r['caret'] >= 0 else r['caret']
-            if isinstance(r.get('selection'), list) and len(r['selection']) == 2:
-                n['selection'] = [s.offset(text, x) for x in r['selection']]
-        elif _int(r.get('length')) and r['length'] > 0:   # a password: no text to follow
-            n['length'] = s.rng.randint(1, 2 * r['length'])
+        value = r.get('value')
+        if isinstance(value, str):
+            if r['ref'] in parts:
+                region, at = parts[r['ref']]
+                whole, offs = region_text[region]
+                base = offs[at]
+                scrambled = whole[base:offs[at + len(value)]]
+                local = [offs[at + i] - base for i in range(len(value) + 1)]
+            else:
+                scrambled, local = _scrambled(value, rng)
+                if r.get('flat'):
+                    region_text[r['ref']] = (scrambled, local)
+            n['value'] = scrambled
+            if r.get('length') is not None:
+                n['length'] = len(scrambled)
+            if _int(r.get('caret')) and r['caret'] >= 0:
+                n['caret'] = local[min(r['caret'], len(value))]
+            if isinstance(r.get('selection'), list) and len(r['selection']) == 2 and all(_int(x) for x in r['selection']):
+                n['selection'] = [local[max(0, min(x, len(value)))] for x in r['selection']]
+        else:
+            if 'value' in r:
+                n['value'] = value
+            if _int(r.get('length')) and r['length'] > 0:   # a password: no text to follow
+                n['length'] = rng.randint(1, 2 * r['length'])
         n['ref'] = refs[r['ref']]
         if 'parent' in r:
             n['parent'] = refs.get(r['parent'])
         n['children'] = [refs[c] for c in kids]
         if _int(r.get('child_count')):
-            n['child_count'] = max(0, r['child_count'] - (len(r.get('children') or ()) - len(kids)))
+            n['child_count'] = max(0, r['child_count'] - cut)
         if 'label_for' in r:
             n['label_for'] = [refs[t] for t in r['label_for'] or () if t in refs]
         out.append(n)
