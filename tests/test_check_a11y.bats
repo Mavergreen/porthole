@@ -12,7 +12,7 @@ setup() {
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/check-a11y.XXXXXX")"
   export STUB_DIR="$WORK/stub" STUB_LOG="$WORK/stub/log"
   mkdir -p "$STUB_DIR" "$WORK/bin"; : > "$STUB_LOG"
-  APPS="$WORK/Applications"; BUNDLE="$APPS/Linux Demo.app"
+  APPS="$WORK/Applications"; export BUNDLE; BUNDLE="$APPS/Linux Demo.app"
   mkdir -p "$BUNDLE/Contents/Resources" "$BUNDLE/Contents/MacOS"
   cat > "$BUNDLE/Contents/Resources/demo.container" <<'SPEC'
 NAME='Linux Demo'
@@ -31,11 +31,25 @@ case "$*" in
     cat > "$STUB_DIR/merged"; echo "the report"; exit "$(cat "$STUB_DIR/report-exit" 2>/dev/null || echo 0)" ;;
 esac
 SH
+  # pgrep over a fake process table, "pid argv" a line: the viewer first, its launcher its child
+  # (how a double-click runs), after another app's viewer. $STUB_DIR/direct makes it the launcher's
+  # own exec of the viewer instead.
   cat > "$WORK/bin/pgrep" <<'SH'
 #!/bin/sh
 printf 'pgrep %s\n' "$*" >> "$STUB_LOG"
 [ -f "$STUB_DIR/no-viewer" ] && exit 1
-echo 4242
+{
+  echo "1111 /Applications/Linux Other.app/Contents/MacOS/Porthole --launch /Applications/Linux Other.app/Contents/Resources/bin/other"
+  if [ -f "$STUB_DIR/direct" ]; then
+    echo "4242 $BUNDLE/Contents/MacOS/Porthole /tmp/demo-xpra.sock"
+  else
+    echo "4242 $BUNDLE/Contents/MacOS/Porthole --launch $BUNDLE/Contents/Resources/bin/demo"
+    echo "4243 /bin/sh $BUNDLE/Contents/Resources/bin/demo"
+  fi
+} | while read -r pid args; do
+  printf '%s\n' "$args" | grep -Eq -- "$2" && echo "$pid"
+done
+exit 0
 SH
   chmod 755 "$WORK/bin/docker" "$WORK/bin/pgrep"
   export PATH="$WORK/bin:$PATH" DOCKER_HOST=tcp://192.0.2.1:2376 PORTHOLE_APPS_DIRS="$APPS" TMPDIR="$WORK"
@@ -65,8 +79,22 @@ readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
   run "$PORTHOLE" check-a11y demo
   [ "$status" -eq 2 ]
   [ "$output" = "Linux Demo's viewer isn't running; open it first." ]
-  grep -F 'pgrep -f ^/' "$STUB_LOG" | grep -qF 'Linux Demo\.app/Contents/MacOS/Porthole ' || false
+  grep -qF 'pgrep -f ^/' "$STUB_LOG" || false
   ! grep -q '^reader ' "$STUB_LOG" || false
+}
+
+@test "the viewer is found when the app was opened as a double-click does (viewer first, launcher its child)" {
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ]
+  [ "$(readerlog | head -1)" = "reader mode observe" ]
+  grep -q '^reader mode --pid 4242 observe$' "$STUB_LOG" || false
+}
+
+@test "the viewer is found when its launcher ran it directly with the socket" {
+  : > "$STUB_DIR/direct"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ]
+  grep -q '^reader mode --pid 4242 observe$' "$STUB_LOG" || false
 }
 
 @test "an old image is told to rebuild" {
@@ -144,4 +172,21 @@ reader mode off" ]
   ! kill -0 "$(cat "$STUB_DIR/dump-started")" 2>/dev/null || false
   ! grep -q 'python3' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+}
+
+@test "a reader that never answers is ended, says so, exits 2, and mode still goes off" {
+  : > "$STUB_DIR/dump-hangs"
+  run env PORTHOLE_CHECK_DUMP_TIMEOUT=1 "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Linux Demo's viewer didn't answer"* ]] || false
+  ! kill -0 "$(cat "$STUB_DIR/dump-started")" 2>/dev/null || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  ! grep -q 'python3' "$STUB_LOG" || false
+}
+
+@test "a mode call that never answers is bounded too" {
+  : > "$STUB_DIR/mode-hangs"
+  run env PORTHOLE_CHECK_TIMEOUT=1 "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"viewer didn't answer"* ]] || false
 }
