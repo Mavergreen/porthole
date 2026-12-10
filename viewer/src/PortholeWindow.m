@@ -5,6 +5,7 @@
 #import "PortholeAccessibilityElement.h"
 #import "PortholeAccessibilitySnapshot.h"
 #import <IOSurface/IOSurface.h>
+#import <objc/message.h>
 
 #import "PortholeKeyboard.h"
 
@@ -550,7 +551,20 @@
 - (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
     if (PortholeAccessibilityCheckSetValue(self, attribute, value)) return;
     if ([PortholeAccessibilityCheckAttributes() containsObject:attribute ?: @""]) return;
+    // A check that only looks never focuses the window, nor sets anything on it.
+    if (PortholeAccessibilityIsActingAttribute(attribute) && [[self a11yCheck] refuses]) return;
     [super accessibilitySetValue:value forAttribute:attribute];
+}
+- (void)accessibilityPerformAction:(NSString *)action {
+    if ([[self a11yCheck] refuses]) return;
+    [super accessibilityPerformAction:action];
+}
+// 10.10's own way in, which AppKit calls directly from 10.10 on (NSView has it there, not on 10.9).
+- (void)setAccessibilityFocused:(BOOL)focused {
+    if ([[self a11yCheck] refuses]) return;
+    if (![NSView instancesRespondToSelector:_cmd]) return;
+    struct objc_super up = { self, [NSView class] };
+    ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&up, _cmd, focused);
 }
 - (id)accessibilityAttributeValue:(NSString *)attribute {
     if ([PortholeAccessibilityCheckAttributes() containsObject:attribute ?: @""])

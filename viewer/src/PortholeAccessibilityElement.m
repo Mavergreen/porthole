@@ -508,8 +508,19 @@ static id PortholeAnswer(id value) {
     return PortholeString(value) ?: PortholeNumber(value);
 }
 
+// Every way in that acts on the app (10.9's attribute API, and 10.10's methods, which AppKit calls
+// directly from 10.10 on) asks this first: a check that only looks has it refused, and counted.
+- (BOOL)refuses { return [[self check] refuses]; }
+
+- (void)setAccessibilityValue:(id)value { if (![self refuses]) [self putValue:value]; }
+- (void)setAccessibilityFocused:(BOOL)focused { if (![self refuses]) [self putFocused:focused]; }
+- (void)setAccessibilitySelectedTextRange:(NSRange)range { if (![self refuses]) [self putSelectedTextRange:range]; }
+- (BOOL)accessibilityPerformPress { return ![self refuses] && [self press]; }
+// Rows aren't selected from the Mac; a check that only looks is still refused it.
+- (void)setAccessibilitySelectedRows:(NSArray *)rows { (void)rows; (void)[self refuses]; }
+
 // The app's answer comes back as events: a refused set leaves the app's value showing.
-- (void)setAccessibilityValue:(id)value {
+- (void)putValue:(id)value {
     if (!PortholeString(value)) return;
     [self begin];
     if (PortholeIsEditableRole(PortholeString([self record][@"role"])))
@@ -769,7 +780,7 @@ static id PortholeAnswer(id value) {
     return selected;
 }
 
-- (void)setAccessibilityFocused:(BOOL)focused {
+- (void)putFocused:(BOOL)focused {
     if (!focused) return;   // the Mac can't unfocus an element without focusing another
     [self begin];
     [self act:@{@"op": @"focus_element"}];
@@ -806,7 +817,7 @@ static id PortholeAnswer(id value) {
     return range;
 }
 
-- (void)setAccessibilitySelectedTextRange:(NSRange)range {
+- (void)putSelectedTextRange:(NSRange)range {
     [self begin];
     if (PortholeIsText([self record]) && range.location != NSNotFound) {
         NSRange linux = PortholeLinuxRange([self text], range);
@@ -927,7 +938,7 @@ static NSInteger PortholeLineOf(NSString *text, NSUInteger index) {
     return range;
 }
 
-- (BOOL)accessibilityPerformPress {
+- (BOOL)press {
     [self begin];
     NSString *target = _view ? [self pressTarget:[self record]] : nil;
     if (target) {
@@ -1088,21 +1099,15 @@ static NSArray *PortholeAttributesOfRole(NSString *role, BOOL withText) {
     return settable;
 }
 
-// What a check that only looks may not set.
-static BOOL PortholeIsActingAttribute(NSString *attribute) {
-    return [@[NSAccessibilityValueAttribute, NSAccessibilitySelectedTextRangeAttribute, NSAccessibilitySelectedRowsAttribute,
-              NSAccessibilityFocusedAttribute] containsObject:attribute ?: @""];
-}
-
 - (void)accessibilitySetValue:(id)value forAttribute:(NSString *)attribute {
-    if (PortholeIsActingAttribute(attribute) && [[self check] refuses]) return;
+    if (PortholeAccessibilityIsActingAttribute(attribute) && [self refuses]) return;
     [self begin];
     if ([attribute isEqualToString:NSAccessibilityValueAttribute])
-        [self setAccessibilityValue:value];
+        [self putValue:value];
     else if ([attribute isEqualToString:NSAccessibilityFocusedAttribute])
-        [self setAccessibilityFocused:[PortholeNumber(value) boolValue]];
+        [self putFocused:[PortholeNumber(value) boolValue]];
     else if ([attribute isEqualToString:NSAccessibilitySelectedTextRangeAttribute] && [value isKindOfClass:[NSValue class]])
-        [self setAccessibilitySelectedTextRange:[(NSValue *)value rangeValue]];
+        [self putSelectedTextRange:[(NSValue *)value rangeValue]];
     [self end];
 }
 
@@ -1208,7 +1213,7 @@ static NSString *PortholeParameterKind(id parameter) {
 - (void)accessibilityPerformAction:(NSString *)action {
     PortholeAccessibilityCheck *check = [self check];
     BOOL refused = [check refuses];
-    if (!refused && [action isEqualToString:NSAccessibilityPressAction]) [self accessibilityPerformPress];
+    if (!refused && [action isEqualToString:NSAccessibilityPressAction]) [self press];
     [check noteAction:action ref:[self liveRef] refused:refused];
 }
 

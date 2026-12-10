@@ -184,6 +184,11 @@ NSDictionary *PortholeAccessibilityInsideSnapshot(id root) {
 
 #pragma mark The check
 
+BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
+    return [@[NSAccessibilityValueAttribute, NSAccessibilitySelectedTextRangeAttribute, NSAccessibilitySelectedRowsAttribute,
+              NSAccessibilityFocusedAttribute] containsObject:attribute ?: @""];
+}
+
 @implementation PortholeAccessibilityCheck {
     NSString *_mode;
     NSTimeInterval _setAt;     // when the mode was last set

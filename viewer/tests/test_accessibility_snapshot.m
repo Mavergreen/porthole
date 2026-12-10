@@ -268,9 +268,10 @@ static void buildActs(void) {
     buildApp(@[@"send", @"t"], @[send, text(@"t", @"hello")]);
 }
 
-// Press, set a value, set a selection, set focus.
+// Press, set a value, set a selection, set focus; and focus the window's group.
 static void actOn(Fixture f) {
     id send = child(f, 0), field = child(f, 1);
+    [f.view accessibilitySetValue:@YES forAttribute:NSAccessibilityFocusedAttribute];
     [send accessibilityPerformAction:NSAccessibilityPressAction];
     [field accessibilitySetValue:@"typed" forAttribute:NSAccessibilityValueAttribute];
     [field accessibilitySetValue:[NSValue valueWithRange:NSMakeRange(1, 2)] forAttribute:NSAccessibilitySelectedTextRangeAttribute];
@@ -284,17 +285,58 @@ static void test_observe_refuses_every_act_and_counts_it(void) {
     assert([f.view accessibilityIsAttributeSettable:@"PortholeCheckMode"]);
     [f.view accessibilitySetValue:@"observe" forAttribute:@"PortholeCheckMode"];
     assert([[f.view accessibilityAttributeValue:@"PortholeCheckMode"] isEqual:@"observe"]);
+    [f.window.nativeWindow makeFirstResponder:nil];
     NSUInteger from = f.client.sent.count;
     actOn(f);
     [child(f, 1) accessibilitySetValue:@[] forAttribute:NSAccessibilitySelectedRowsAttribute];
+    [f.view accessibilityPerformAction:NSAccessibilityPressAction];
     assert(f.client.sent.count == from);
+    assert(f.window.nativeWindow.firstResponder != f.view);   // the group's focus wasn't set either
     NSDictionary *stats = jsonOf([f.view accessibilityAttributeValue:@"PortholeCheckStats"]);
-    assert([stats[@"refused"] isEqual:@5]);
+    assert([stats[@"refused"] isEqual:@7]);
     // A mode not one of the three is ignored.
     [f.view accessibilitySetValue:@"sneaky" forAttribute:@"PortholeCheckMode"];
     [f.view accessibilitySetValue:@3 forAttribute:@"PortholeCheckMode"];
     assert([[f.view accessibilityAttributeValue:@"PortholeCheckMode"] isEqual:@"observe"]);
     printf("  ok test_observe_refuses_every_act_and_counts_it\n");
+}
+
+// 10.10's methods, which AppKit calls directly from 10.10 on (RecaulkAccessibilityElement is
+// NSAccessibilityElement there), and NSView's.
+@interface NSObject (TenTenActing)
+- (void)setAccessibilityValue:(id)value;
+- (void)setAccessibilityFocused:(BOOL)focused;
+- (void)setAccessibilitySelectedTextRange:(NSRange)range;
+- (void)setAccessibilitySelectedRows:(NSArray *)rows;
+- (BOOL)accessibilityPerformPress;
+@end
+
+static void actTheTenTenWay(Fixture f) {
+    id send = child(f, 0), field = child(f, 1);
+    (void)[send accessibilityPerformPress];
+    [field setAccessibilityValue:@"typed"];
+    [field setAccessibilitySelectedTextRange:NSMakeRange(1, 2)];
+    [field setAccessibilityFocused:YES];
+    [field setAccessibilitySelectedRows:@[]];
+    [f.view setAccessibilityFocused:YES];
+}
+
+static void test_observe_refuses_the_ten_ten_way_in_too(void) {
+    buildActs();
+    Fixture f = served();
+    [f.view accessibilitySetValue:@"observe" forAttribute:@"PortholeCheckMode"];
+    [f.window.nativeWindow makeFirstResponder:nil];
+    NSUInteger from = f.client.sent.count;
+    actTheTenTenWay(f);
+    assert(f.client.sent.count == from);
+    assert(f.window.nativeWindow.firstResponder != f.view);
+    assert([jsonOf([f.view accessibilityAttributeValue:@"PortholeCheckStats"])[@"refused"] isEqual:@6]);
+    [f.view accessibilitySetValue:@"act" forAttribute:@"PortholeCheckMode"];
+    from = f.client.sent.count;
+    actTheTenTenWay(f);
+    assert(SentSince(f, @"press", from) == 1 && SentSince(f, @"set_value", from) == 1);
+    assert(SentSince(f, @"set_selection", from) == 1 && SentSince(f, @"focus_element", from) == 1);
+    printf("  ok test_observe_refuses_the_ten_ten_way_in_too\n");
 }
 
 static void test_act_lets_them_through(void) {
@@ -430,6 +472,7 @@ int main(void) {
         test_names_outside_the_vocabulary_are_other();
         test_observe_refuses_every_act_and_counts_it();
         test_act_lets_them_through();
+        test_observe_refuses_the_ten_ten_way_in_too();
         test_the_question_log_records_shape_never_content();
         test_the_linux_snapshot_is_asked_once_and_held_5_seconds();
         test_check_mode_falls_back_to_off_after_10_minutes();

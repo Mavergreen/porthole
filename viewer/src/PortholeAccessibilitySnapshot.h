@@ -21,6 +21,11 @@ NSDictionary *PortholeAccessibilityInsideSnapshot(id root);
 // Test seam: how many inside snapshots have been taken.
 NSUInteger PortholeAccessibilityInsideSnapshotsTaken(void);
 
+// What a check that only looks may not set, on an element or the window's group: AXValue,
+// AXSelectedTextRange, AXSelectedRows, AXFocused. Setting one, or performing any action, while the
+// mode is "observe" does nothing and counts as refused.
+BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute);
+
 // A window's check mode and question log. Main thread only.
 @interface PortholeAccessibilityCheck : NSObject
 // Monotonic seconds (nil: the system's uptime).
