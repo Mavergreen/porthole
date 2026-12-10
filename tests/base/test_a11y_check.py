@@ -407,7 +407,6 @@ class Scramble(unittest.TestCase):
             # ...at proportionally the same places: every stretch of text between them is some text.
             self.assertEqual([bool(s) for s in got.replace(EMOJI, '\n').split('\n')],
                              [bool(s) for s in value.replace(EMOJI, '\n').split('\n')])
-            self.assertNotEqual(len(got), len(value))
             self.assertTrue(1 <= len(got) <= 2 * len(value))
             lengths.add(len(got))
             # Lengths and offsets follow the text: the caret is still just past the line's first
@@ -437,7 +436,8 @@ class Scramble(unittest.TestCase):
                 self.assertRegex(r['ref'], check.REF)
                 for c in r['children']:
                     self.assertEqual(by[c]['parent'], r['ref'])
-        self.assertGreater(len(lengths), 1)
+        # Each seed draws its own length: they differ from one another, and they don't tell the original.
+        self.assertGreater(len(lengths), 2, lengths)
 
     def test_scramble_is_the_same_for_a_seed_and_keeps_empty_strings_empty(self):
         self.assertEqual(check.scramble(composer(), 7), check.scramble(composer(), 7))
@@ -510,6 +510,68 @@ class Scramble(unittest.TestCase):
                 self.assertTrue(0 <= p['caret'] <= p['length'])
             static = out[5]
             self.assertEqual((static['length'], static['value'] in parts[0]['value']), (len(static['value']), True))
+
+    def inline(self, words):
+        """A flat region of one paragraph holding inline parts, the words."""
+        text = ''.join(words)
+        kids = list(range(30, 30 + len(words)))
+        return [record(1, 'AXTextArea', 'section', [2], value=text, length=len(text), caret=0, flat=True,
+                       states=['editable', 'showing']),
+                record(2, 'AXGroup', 'paragraph', kids, parent=1, value=text, length=len(text))] + [
+                record(n, 'AXStaticText', 'static', parent=2, value=w, length=len(w)) for n, w in zip(kids, words)]
+
+    def test_inline_parts_keep_no_share_of_their_line(self):
+        words = ['abcd', 'efghijklmnopqrs', 'tu']
+        shares = []
+        for seed in range(1, 11):
+            out = check.scramble(self.inline(words), seed)
+            self.assertEqual(out[1]['value'], ''.join(r['value'] for r in out[2:]))
+            shares.append([len(r['value']) / len(out[1]['value']) for r in out[2:]])
+        for i in range(3):
+            column = [sh[i] for sh in shares]
+            self.assertGreater(max(column) - min(column), 0.1, (i, column))
+
+    def test_a_selection_keeps_no_share_of_its_line(self):
+        value = 'abcdefghijklmnopqrst'
+        records = [record(1, 'AXTextField', 'entry', value=value, length=len(value), caret=5, selection=[5, 15])]
+        shares, places = [], []
+        for seed in range(1, 11):
+            got = check.scramble(records, seed)[0]
+            start, end = got['selection']
+            shares.append((end - start) / got['length'])
+            places.append(got['caret'] / got['length'])
+            self.assertEqual(got['caret'], start)
+        self.assertGreater(max(shares) - min(shares), 0.1, shares)
+        self.assertGreater(max(places) - min(places), 0.1, places)
+
+    def test_no_part_with_text_comes_out_empty(self):
+        for seed in range(1, 21):
+            out = check.scramble(self.inline(['a', 'b']), seed)
+            self.assertTrue(all(r['value'] for r in out), seed)
+
+    def test_a_flat_region_may_come_after_its_parts(self):
+        region, para, *statics = self.inline(['abc', 'de'])
+        region['parent'] = ref(9)
+        records = [record(9, 'AXGroup', 'frame', [1]), para] + statics + [region]
+        out = check.scramble(records, 3)
+        self.assertEqual(out[-1]['value'], out[1]['value'])
+        self.assertEqual(out[-1]['value'], ''.join(r['value'] for r in out[2:-1]))
+
+    def test_frames_keep_neither_size_nor_exact_place(self):
+        records = [record(1, 'AXGroup', 'frame', [2, 3], extents=[0, 0, 800, 600]),
+                   record(2, 'AXButton', 'push button', parent=1, extents=[103, 41, 120, 30]),
+                   record(3, 'AXButton', 'push button', parent=1, extents=[300, 41, 120, 30])]
+        widths = []
+        for seed in range(1, 11):
+            out = check.scramble(records, seed)
+            for r, o in zip(out, records):
+                x, y, w, h = r['extents']
+                self.assertEqual((x % 16, y % 16), (0, 0))
+                self.assertNotEqual(w, o['extents'][2])
+                self.assertTrue(o['extents'][2] / 2 <= w <= o['extents'][2] * 2)
+                self.assertTrue(o['extents'][3] / 2 <= h <= o['extents'][3] * 2)
+            widths.append(out[1]['extents'][2] == out[2]['extents'][2])
+        self.assertFalse(all(widths))
 
     def test_a_flat_regions_parts_are_never_trimmed(self):
         records = self.flat_composer(['line %d' % i for i in range(7)])

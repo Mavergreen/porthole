@@ -27,6 +27,7 @@ trace of any name, text or value.
 """
 
 import json
+import math
 import os
 import random
 import re
@@ -307,12 +308,13 @@ def _is_emoji(c):
     return any(lo <= ord(c) <= hi for lo, hi in EMOJI_RANGES)
 
 
-def _scrambled(s, rng):
+def _scrambled(s, rng, cuts=()):
     """(the text scrambled, where each of its offsets 0..len(s) falls in that). Each stretch of
-    plain text becomes placeholders of a length drawn for it alone, between 1 and twice its own, so no
-    two strings, nor two stretches, keep their lengths or the ratio between them; a line break, an
-    object character and a mention's mark stay themselves, and an emoji (with what joins or modifies
-    it) becomes the one emoji mark, each where it was in proportion."""
+    plain text, between kept characters and the offsets in `cuts` (where a part starts or ends, a caret
+    or a selection's end), becomes placeholders of a length drawn for it alone, between 1 and twice its
+    own: no two strings, nor two stretches, keep their lengths or the ratio between them, and an offset
+    that matters keeps no share of its line. A line break, an object character and a mention's mark
+    stay themselves, and an emoji (with what joins or modifies it) becomes the one emoji mark."""
     out, offs, i = [], [], 0
     while i < len(s):
         c = s[i]
@@ -328,7 +330,7 @@ def _scrambled(s, rng):
             i = j
             continue
         j = i
-        while j < len(s) and s[j] not in KEEP_CHARS and not _is_emoji(s[j]):
+        while j < len(s) and s[j] not in KEEP_CHARS and not _is_emoji(s[j]) and (j == i or j not in cuts):
             j += 1
         k, start = j - i, len(out)
         m = rng.randint(1, 2 * k)
@@ -395,6 +397,39 @@ def _flat_parts(kept, by_ref):
     return found
 
 
+GRID = 16   # px a fixture's frame origins are rounded to
+
+
+def _frame(extents, rng):
+    """A frame that keeps where a node is only roughly and none of its size: its origin on a GRID px
+    grid, its width and height each scaled by its own factor in [0.5, 2] (never exactly kept)."""
+    if not (isinstance(extents, list) and len(extents) == 4 and all(_number(v) for v in extents)):
+        return extents
+    x, y, w, h = extents
+    sized = []
+    for v in (w, h):
+        out = v
+        while v > 0 and out == v:
+            out = round(v * rng.uniform(0.5, 2.0))
+            out = min(max(out, math.ceil(v / 2)), math.floor(v * 2))
+            if math.ceil(v / 2) == math.floor(v * 2):
+                break
+        sized.append(out)
+    return [int(round(x / GRID)) * GRID, int(round(y / GRID)) * GRID] + sized
+
+
+def _offsets(r, at=0):
+    """The offsets in a record's text that must fall between stretches: its caret and selection's ends,
+    `at` on (where the record's text starts in its region's)."""
+    out = set()
+    if _int(r.get('caret')) and r['caret'] >= 0:
+        out.add(at + r['caret'])
+    sel = r.get('selection')
+    if isinstance(sel, list) and len(sel) == 2 and all(_int(x) for x in sel):
+        out.update(at + max(0, x) for x in sel)
+    return out
+
+
 def _word(word, words):
     return word if word is None or word in words else 'other'
 
@@ -414,7 +449,17 @@ def scramble(records, seed):
     by_ref = {r['ref']: r for r, _, _ in kept}
     refs = {r['ref']: FIXTURE_REF % i for i, (r, _, _) in enumerate(kept)}
     parts = _flat_parts(kept, by_ref)
+    # Each flat region's text first, broken wherever a part of it starts or ends or has a caret or a
+    # selection's end: each stretch between is drawn alone, and each part with text keeps some.
     region_text = {}   # region ref -> (scrambled text, offsets)
+    for r, _, _ in kept:
+        if r.get('flat') and isinstance(r.get('value'), str) and r['ref'] not in parts:
+            cuts = _offsets(r)
+            for part, (region, at) in parts.items():
+                if region == r['ref']:
+                    cuts.update((at, at + len(by_ref[part]['value'])))
+                    cuts.update(_offsets(by_ref[part], at))
+            region_text[r['ref']] = _scrambled(r['value'], rng, cuts)
 
     def text(v):
         return _scrambled(v, rng)[0] if isinstance(v, str) else v
@@ -454,10 +499,10 @@ def scramble(records, seed):
                 base = offs[at]
                 scrambled = whole[base:offs[at + len(value)]]
                 local = [offs[at + i] - base for i in range(len(value) + 1)]
+            elif r['ref'] in region_text:
+                scrambled, local = region_text[r['ref']]
             else:
-                scrambled, local = _scrambled(value, rng)
-                if r.get('flat'):
-                    region_text[r['ref']] = (scrambled, local)
+                scrambled, local = _scrambled(value, rng, _offsets(r))
             n['value'] = scrambled
             if r.get('length') is not None:
                 n['length'] = len(scrambled)
@@ -470,6 +515,8 @@ def scramble(records, seed):
                 n['value'] = value
             if _int(r.get('length')) and r['length'] > 0:   # a password: no text to follow
                 n['length'] = rng.randint(1, 2 * r['length'])
+        if 'extents' in r:
+            n['extents'] = _frame(r['extents'], rng)
         n['ref'] = refs[r['ref']]
         if 'parent' in r:
             n['parent'] = refs.get(r['parent'])
