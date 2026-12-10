@@ -306,6 +306,46 @@ class Cli(unittest.TestCase):
                           outside=tree(node('0', 'AXUnknown', 6), role='AXWindow'))
         self.assertEqual(self.run_cli(s).returncode, 0)
 
+    def reader(self, *windows, log=None, meta=None):
+        return json.dumps({'meta': meta or {'toolkit': 'gtk3'}, 'dump': {'windows': list(windows)},
+                           'log': log or {'log': [], 'stats': {'questions': 4}}})
+
+    def window(self, **kw):
+        w = {'title_present': True, 'partial': False,
+             'linux': tree(node('0', 'push button', 2, actions=['press'])),
+             'outside': tree(node('0', 'AXButton', 2, actions=['AXPress']), role='AXWindow'),
+             'inside': None}
+        w.update(kw)
+        return w
+
+    def test_from_reader_checks_each_window_and_numbers_the_findings(self):
+        bad = self.window(outside=tree(node('0', 'AXButton', 2), role='AXWindow'))
+        r = self.run_cli(self.reader(self.window(), bad), '--from-reader')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('no-press 0 role=push button window=1', r.stdout)
+        self.assertIn('windows: 2', r.stdout)
+        clean = self.run_cli(self.reader(self.window()), '--from-reader')
+        self.assertEqual((clean.returncode, 'no findings' in clean.stdout), (0, True))
+
+    def test_from_reader_json_and_windows_without_a_linux_side(self):
+        r = self.run_cli(self.reader(self.window(), self.window(linux=None, partial=True)),
+                         '--from-reader', '--json')
+        self.assertEqual(r.returncode, 0)
+        out = json.loads(r.stdout)
+        self.assertEqual(out['extra']['windows'], 2)
+        self.assertEqual(out['extra']['without_linux'], 1)
+        self.assertEqual(out['extra']['log']['questions'], 4)
+
+    def test_from_reader_bad_input_and_no_content_leaks(self):
+        for bad in ('not json', '{}', json.dumps({'dump': {'windows': 3}}),
+                    self.reader(self.window(linux=tree(node('0', 'Alice', 2))))):
+            r = self.run_cli(bad, '--from-reader')
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertNotIn('Alice', r.stdout + r.stderr)
+        leak = self.run_cli(self.reader(self.window(), log={'log': [], 'stats': {'Alice': 1}}), '--from-reader')
+        self.assertEqual(leak.returncode, 2)
+        self.assertNotIn('Alice', leak.stdout + leak.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

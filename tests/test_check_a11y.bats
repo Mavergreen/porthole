@@ -1,0 +1,147 @@
+#!/usr/bin/env bats
+# platform: host-agnostic
+# `porthole check-a11y <app>`, observing: finds the app's spec and viewer, has the reader set observe,
+# dump, set observe again (the log then holds none of the dump's own questions), read the log and set
+# off, then has the app's container check what it read. Whatever ends it, check mode goes back off.
+
+load test_helper
+
+REPO="$BATS_TEST_DIRNAME/.."
+
+setup() {
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/check-a11y.XXXXXX")"
+  export STUB_DIR="$WORK/stub" STUB_LOG="$WORK/stub/log"
+  mkdir -p "$STUB_DIR" "$WORK/bin"; : > "$STUB_LOG"
+  APPS="$WORK/Applications"; BUNDLE="$APPS/Linux Demo.app"
+  mkdir -p "$BUNDLE/Contents/Resources" "$BUNDLE/Contents/MacOS"
+  cat > "$BUNDLE/Contents/Resources/demo.container" <<'SPEC'
+NAME='Linux Demo'
+SLUG='demo'
+CONTAINER='demo-gui'
+SPEC
+  cp "$BATS_TEST_DIRNAME/stubs/porthole-a11y-reader" "$BUNDLE/Contents/MacOS/porthole-a11y-reader"
+  SPEC="$BUNDLE/Contents/Resources/demo.container"
+  cat > "$WORK/bin/docker" <<'SH'
+#!/bin/sh
+printf 'docker %s\n' "$*" >> "$STUB_LOG"
+case "$*" in
+  "inspect -f {{.State.Running}} demo-gui") [ -f "$STUB_DIR/stopped" ] && echo false || echo true ;;
+  *"test -f /usr/local/lib/porthole_a11y_check.py") [ -f "$STUB_DIR/old-image" ] && exit 1; exit 0 ;;
+  "exec -i demo-gui python3 /usr/local/lib/porthole_a11y_check.py"*)
+    cat > "$STUB_DIR/merged"; echo "the report"; exit "$(cat "$STUB_DIR/report-exit" 2>/dev/null || echo 0)" ;;
+esac
+SH
+  cat > "$WORK/bin/pgrep" <<'SH'
+#!/bin/sh
+printf 'pgrep %s\n' "$*" >> "$STUB_LOG"
+[ -f "$STUB_DIR/no-viewer" ] && exit 1
+echo 4242
+SH
+  chmod 755 "$WORK/bin/docker" "$WORK/bin/pgrep"
+  export PATH="$WORK/bin:$PATH" DOCKER_HOST=tcp://192.0.2.1:2376 PORTHOLE_APPS_DIRS="$APPS" TMPDIR="$WORK"
+  PORTHOLE="$REPO/bin/porthole"
+}
+teardown() { rm -rf "$WORK"; }
+
+readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
+
+@test "an app that isn't running is said so and nothing is asked" {
+  : > "$STUB_DIR/stopped"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [ "$output" = "Linux Demo isn't running; open it first." ]
+  ! grep -q '^reader ' "$STUB_LOG" || false
+  ! grep -q '^pgrep ' "$STUB_LOG" || false
+}
+
+@test "an app nobody installed is said so" {
+  run "$PORTHOLE" check-a11y nonesuch
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no installed app or container spec for 'nonesuch'"* ]] || false
+}
+
+@test "a viewer not found is said so" {
+  : > "$STUB_DIR/no-viewer"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [ "$output" = "Linux Demo's viewer isn't running; open it first." ]
+  grep -F 'pgrep -f ^/' "$STUB_LOG" | grep -qF 'Linux Demo\.app/Contents/MacOS/Porthole ' || false
+  ! grep -q '^reader ' "$STUB_LOG" || false
+}
+
+@test "an old image is told to rebuild" {
+  : > "$STUB_DIR/old-image"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [ "$output" = "Linux Demo's container predates the accessibility check; rebuild with: porthole up --rebuild $SPEC" ]
+  ! grep -q '^reader ' "$STUB_LOG" || false
+}
+
+@test "the app may be named by its name, in any case, or by its spec" {
+  run "$PORTHOLE" check-a11y "linux DEMO"
+  [ "$status" -eq 0 ]
+  run "$PORTHOLE" check-a11y "$SPEC"
+  [ "$status" -eq 0 ]
+}
+
+@test "observe sets observe, dumps, sets observe, reads the log, sets off, and reports" {
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "the report" ]
+  [ "$(readerlog)" = "reader mode observe
+reader dump
+reader mode observe
+reader log
+reader mode off" ]
+  # the check ran after check mode went off
+  [ "$(grep -n ' off$' "$STUB_LOG" | cut -d: -f1)" -lt "$(grep -n 'python3' "$STUB_LOG" | cut -d: -f1)" ] || false
+  grep -q 'docker exec -i demo-gui python3 /usr/local/lib/porthole_a11y_check.py --from-reader$' "$STUB_LOG" || false
+  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}}}' ]
+}
+
+@test "--json is passed to the check" {
+  run "$PORTHOLE" check-a11y --json demo
+  [ "$status" -eq 0 ]
+  grep -q 'porthole_a11y_check.py --from-reader --json$' "$STUB_LOG" || false
+}
+
+@test "the report's exit status passes through" {
+  echo 1 > "$STUB_DIR/report-exit"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 1 ]
+  echo 2 > "$STUB_DIR/report-exit"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+}
+
+@test "a terminal not allowed to use accessibility exits 3 with what the reader said, nothing set" {
+  echo 3 > "$STUB_DIR/reader-exit.mode"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"allow Terminal in System Preferences"* ]] || false
+  [ "$(readerlog)" = "reader mode observe" ]
+}
+
+@test "a failed dump still sets off, and exits 2" {
+  echo 2 > "$STUB_DIR/reader-exit.dump"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  ! grep -q 'python3' "$STUB_LOG" || false
+}
+
+@test "Ctrl-C mid-dump still sets off" {
+  : > "$STUB_DIR/dump-hangs"
+  # A background job starts with INT ignored, which a shell can't trap; perl puts it back.
+  perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y demo >"$WORK/out" 2>&1 &
+  _pid=$!
+  for _i in $(seq 100); do [ -f "$STUB_DIR/dump-started" ] && break; sleep 0.1; done
+  [ -f "$STUB_DIR/dump-started" ]
+  kill -INT "$_pid"
+  _rc=0; wait "$_pid" || _rc=$?
+  [ "$_rc" -eq 130 ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  ! kill -0 "$(cat "$STUB_DIR/dump-started")" 2>/dev/null || false
+  ! grep -q 'python3' "$STUB_LOG" || false
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+}

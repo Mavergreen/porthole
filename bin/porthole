@@ -17,6 +17,10 @@
 #       Ensure the container is up, then run <command> inside it (docker exec). The generic
 #       primitive a companion CLI (e.g. bin/op) is built on. Flags before `--` pass straight
 #       through to docker exec (-i, -it, -u U, -e K=V, ...).
+#   check-a11y [--json] <app>
+#       How well VoiceOver can use a running Porthole app, reported without any names or text: the
+#       viewer's tree is read from outside (as VoiceOver reads it) and from inside, set beside the
+#       Linux app's own, and checked in the app's container. <app> is its name or slug, or its spec.
 #   prime-a11y <container-spec>
 #       For an app with accessibility on: run it once from its image in a throwaway container with
 #       an empty volume, to save its first-run layout for VoiceOver. Install's --prepare runs it.
@@ -35,6 +39,7 @@ usage:
   porthole up [--rebuild] [--image-only] <container-spec>
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
   porthole forget <slug> [--keep-data | --delete-data]
+  porthole check-a11y [--json] <app>
   porthole prime-a11y <container-spec>
   porthole describe-data <volume>
   porthole prepare-for-install [--root R] [--apps-dir DIR] [<conf>...]
@@ -544,6 +549,101 @@ cmd_forget() {
   fi
 }
 
+# --- check-a11y: read a running app's accessibility and check it in its container -------------
+# The spec for <app>: a spec file itself, else an installed app's whose slug or name (with or without
+# "Linux ", any case) is <app>, found where the launchers' companion tools look (PORTHOLE_APPS_DIRS).
+check_find_spec() {
+  [ -f "$1" ] && { printf '%s\n' "$1"; return 0; }
+  _cw=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed 's/^linux //')
+  _cifs=$IFS; IFS=:
+  for _cd in ${PORTHOLE_APPS_DIRS:-/Applications:$HOME/Applications}; do
+    IFS=$_cifs
+    for _cs in "$_cd"/*.app/Contents/Resources/*.container; do
+      [ -f "$_cs" ] || continue
+      _cn=$(NAME= SLUG=; . "$_cs"; printf '%s\n%s\n' "${SLUG:-$(basename "$_cs" .container)}" "$NAME")
+      printf '%s\n' "$_cn" | tr 'A-Z' 'a-z' | sed 's/^linux //' | grep -qxF "$_cw" \
+        && { printf '%s\n' "$_cs"; return 0; }
+    done
+    IFS=:
+  done
+  IFS=$_cifs
+  return 1
+}
+# Runs in the background and waited for, so a signal ends it at once rather than after it.
+check_reader() {  # OUTFILE ARG...
+  _co=$1; shift
+  "$_check_reader" "$@" > "$_co" & _check_pid=$!
+  _crc=0; wait "$_check_pid" || _crc=$?
+  _check_pid=
+  return $_crc
+}
+check_cleanup() {
+  [ -z "${_check_pid:-}" ] || kill "$_check_pid" 2>/dev/null || true
+  if [ -n "${_check_mode:-}" ]; then
+    _check_mode=
+    "$_check_reader" mode --pid "$_check_viewer" off >/dev/null 2>&1 || true
+  fi
+  bounded_abandon
+  [ -z "${_check_tmp:-}" ] || rm -rf "$_check_tmp"
+  _check_tmp=
+}
+cmd_check_a11y() {
+  _cjson=
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) _cjson=--json; shift ;;
+      -*) echo "porthole check-a11y: unknown option: $1" >&2; usage ;;
+      *) break ;;
+    esac
+  done
+  [ $# -eq 1 ] || usage
+  . "$ENGINE/bin/porthole-spec-lib.sh"
+  _cspec=$(check_find_spec "$1") || { echo "porthole check-a11y: no installed app or container spec for '$1'" >&2; exit 2; }
+  NAME= SLUG= CONTAINER=
+  # shellcheck disable=SC1090
+  . "$_cspec"
+  [ -n "$CONTAINER" ] || { echo "porthole check-a11y: spec missing CONTAINER: $_cspec" >&2; exit 2; }
+  _who="${NAME:-$CONTAINER}"
+  spec_docker_env
+  spec_up "$_who" "$CONTAINER" || exit 2
+  # The viewer: the materialized bundle's own Porthole, which its launcher exec's with the socket.
+  _cbundle=$(cd "$(dirname "$_cspec")/../.." && pwd)
+  _cre=$(printf '%s' "$_cbundle/Contents/MacOS/Porthole" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+  _check_viewer=$(pgrep -f "^$_cre " 2>/dev/null | head -1 || true)
+  [ -n "$_check_viewer" ] || { echo "$_who's viewer isn't running; open it first." >&2; exit 2; }
+  _check_reader="$_cbundle/Contents/MacOS/porthole-a11y-reader"
+  [ -x "$_check_reader" ] || { echo "$_who has no accessibility reader; reinstall Porthole and re-run porthole materialize." >&2; exit 2; }
+  bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$CONTAINER" test -f /usr/local/lib/porthole_a11y_check.py \
+    || { echo "$_who's container predates the accessibility check; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
+
+  _check_tmp=$(mktemp -d "${TMPDIR:-/tmp}/porthole-check.XXXXXX") || exit 2
+  _check_mode= _check_pid=
+  trap check_cleanup EXIT
+  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+  # Observe is set before the dump, so the check's own questions to the viewer press nothing, and again
+  # after it, which empties the question log of them. Any failure ends the run; 3 (not allowed to use
+  # accessibility) is passed on, the reader having said what to allow.
+  check_step() {  # OUTFILE ARG...
+    check_reader "$@" || { _crc=$?; [ "$_crc" -eq 3 ] || _crc=2; exit "$_crc"; }
+  }
+  check_step "$_check_tmp/out" mode --pid "$_check_viewer" observe
+  _check_mode=1
+  check_step "$_check_tmp/dump" dump --pid "$_check_viewer"
+  check_step "$_check_tmp/out" mode --pid "$_check_viewer" observe
+  check_step "$_check_tmp/log" log --pid "$_check_viewer"
+  check_step "$_check_tmp/out" mode --pid "$_check_viewer" off
+  _check_mode=
+  {
+    printf '{"meta":{},"dump":'; cat "$_check_tmp/dump"
+    printf ',"log":'; cat "$_check_tmp/log"
+    printf '}\n'
+  } > "$_check_tmp/merged"
+  _crc=0
+  docker exec -i "$CONTAINER" python3 /usr/local/lib/porthole_a11y_check.py --from-reader $_cjson \
+    < "$_check_tmp/merged" || _crc=$?
+  exit "$_crc"
+}
+
 # --- exec: run a command in the app's container (ensures up first) -----------
 cmd_exec() {
   _spec="${1:-}"; [ -n "$_spec" ] || usage; shift
@@ -614,6 +714,7 @@ case "$cmd" in
     exec python3 "$ENGINE/bin/porthole-preset-inspector.py" "$cmd" "$@"
     ;;
   up)   cmd_up "$@"; exit $? ;;
+  check-a11y) cmd_check_a11y "$@"; exit $? ;;
   exec) cmd_exec "$@" ;;      # cmd_exec's `exec` replaces this process
   forget) cmd_forget "$@"; exit $? ;;
   prime-a11y) cmd_prime_a11y "$@"; exit $? ;;

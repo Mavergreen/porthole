@@ -12,9 +12,12 @@ string in a node comes from porthole_a11y_vocabulary.json (AX and AT-SPI names),
 puts a label where a name-free field is expected is refused (assert_string_free), and nothing a
 report prints can be user content.
 
-Usage:  python3 porthole_a11y_check.py [--json] < snapshot.json
+Usage:  python3 porthole_a11y_check.py [--json] [--from-reader] < snapshot.json
 stdin is {"meta", "linux", "outside", "inside", "walk", "cost"}; exits 1 with any finding, 0 with
-none, 2 on bad input.
+none, 2 on bad input. With --from-reader, stdin is what `porthole check-a11y` assembles from the
+Mac's reader, {"meta", "dump": {"windows": [{"linux", "outside", "inside", ...}]}, "log": {"log",
+"stats"}}: each window is checked (one with no linux side is only counted) and its findings carry
+its index as `window`.
 """
 
 import json
@@ -42,7 +45,7 @@ WORDS = frozenset(w for v in VOCAB.values() for w in v)
 CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
                'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
                'inside-outside')
-DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only')
+DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only', 'window')
 FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
 
 NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'actions', 'frame', 'attrs',
@@ -257,18 +260,46 @@ def format_report(meta, findings, extra):
     return '\n'.join(out) + '\n'
 
 
+def _from_reader(snap):
+    """(meta, findings, extra) from the shape bin/porthole assembles around the reader's output."""
+    windows = snap['dump']['windows']
+    if not isinstance(windows, list) or not all(isinstance(w, dict) for w in windows):
+        raise ValueError('shape')
+    known, findings, without = _load('porthole_a11y_known.json'), [], 0
+    for i, w in enumerate(windows):
+        if w.get('linux') is None:
+            without += 1
+            continue
+        if not isinstance(w['linux'], dict):
+            raise ValueError('shape')
+        for f in run_checks(w['linux'], w.get('outside'), w.get('inside'), known):
+            f['detail']['window'] = i
+            findings.append(f)
+    logged = snap.get('log') or {}
+    counts = dict(logged.get('stats') or {})
+    counts['entries'] = len(logged.get('log') or ())
+    extra = {'windows': len(windows), 'without_linux': without, 'log': counts}
+    return snap.get('meta') or {}, findings, extra
+
+
 def main(argv, stdin, stdout, stderr):
     args = argv[1:]
-    if any(a != '--json' for a in args):
-        stderr.write('usage: porthole_a11y_check.py [--json]\n')
+    if any(a not in ('--json', '--from-reader') for a in args):
+        stderr.write('usage: porthole_a11y_check.py [--json] [--from-reader]\n')
         return 2
     try:
         snap = json.load(stdin)
-        if not isinstance(snap, dict) or not isinstance(snap.get('linux'), dict):
+        if not isinstance(snap, dict):
             raise ValueError('shape')
-        meta = snap.get('meta') or {}
-        extra = {k: snap[k] for k in ('walk', 'cost') if snap.get(k) is not None}
-        findings = run_checks(snap['linux'], snap.get('outside'), snap.get('inside'), _load('porthole_a11y_known.json'))
+        if '--from-reader' in args:
+            meta, findings, extra = _from_reader(snap)
+        else:
+            if not isinstance(snap.get('linux'), dict):
+                raise ValueError('shape')
+            meta = snap.get('meta') or {}
+            extra = {k: snap[k] for k in ('walk', 'cost') if snap.get(k) is not None}
+            findings = run_checks(snap['linux'], snap.get('outside'), snap.get('inside'),
+                                  _load('porthole_a11y_known.json'))
         text = format_report(meta, findings, extra)
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         where = e.args[0] if isinstance(e, ValueError) and e.args and re.fullmatch(r'[0-9/]*', str(e.args[0])) else None
