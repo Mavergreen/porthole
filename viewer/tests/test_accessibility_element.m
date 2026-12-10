@@ -1207,12 +1207,9 @@ static void test_popup_view_parents_to_owner_window(void) {
 
 // --- answering from the copy ---
 
-// Every question a reader asks of a held element, through 10.9's API. A check's own attributes
-// (Porthole*: the window's snapshots, which ask the service, and its mode) are a check's questions,
-// not a reader's: test_accessibility_snapshot asks them.
+// Every question a reader asks of a held element, through 10.9's API.
 static void sweep(id element, NSUInteger depth) {
     for (NSString *name in [element accessibilityAttributeNames]) {
-        if ([name hasPrefix:@"Porthole"]) continue;
         (void)[element accessibilityAttributeValue:name];
         (void)[element accessibilityIsAttributeSettable:name];
     }

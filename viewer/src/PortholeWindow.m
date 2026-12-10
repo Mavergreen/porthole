@@ -532,11 +532,12 @@
     return _a11yCheck;
 }
 - (BOOL)accessibilityIsIgnored { return NO; }
-// The group's own attributes, and those a check reads and sets (PortholeAccessibilitySnapshot.h).
+// The group's own attributes, and the check mode; a check's heavier attributes are answered by name
+// only (PortholeAccessibilitySnapshot.h).
 - (NSArray *)accessibilityAttributeNames {
     NSMutableArray *names = [[[super accessibilityAttributeNames] mutableCopy] autorelease];
     for (NSString *name in [@[NSAccessibilityRoleAttribute, NSAccessibilityRoleDescriptionAttribute,
-                              NSAccessibilityChildrenAttribute, NSAccessibilityEnabledAttribute] arrayByAddingObjectsFromArray:PortholeAccessibilityCheckAttributes()])
+                              NSAccessibilityChildrenAttribute, NSAccessibilityEnabledAttribute] arrayByAddingObjectsFromArray:PortholeAccessibilityCheckListedAttributes()])
         if (![names containsObject:name]) [names addObject:name];
     return names;
 }

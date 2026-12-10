@@ -202,7 +202,6 @@ static void buildForm(void) {
 static void test_the_inside_snapshot_of_a_mirrored_window_is_string_free_and_shaped(void) {
     buildForm();
     Fixture f = served();
-    assert([[f.view accessibilityAttributeNames] containsObject:@"PortholeInsideSnapshot"]);
     NSString *json = [f.view accessibilityAttributeValue:@"PortholeInsideSnapshot"];
     NSDictionary *root = jsonOf(json);
     assertStringFree(root, vocabulary());
@@ -397,6 +396,33 @@ static void test_check_mode_falls_back_to_off_after_10_minutes(void) {
     printf("  ok test_check_mode_falls_back_to_off_after_10_minutes\n");
 }
 
+// Ruling R7: a tool reading every listed attribute of the group (Accessibility Inspector) never walks
+// the tree or asks the service; the heavy attributes answer when asked by name.
+static void test_reading_every_listed_attribute_of_the_group_is_cheap(void) {
+    buildForm();
+    Fixture f = served();
+    NSArray *names = [f.view accessibilityAttributeNames];
+    assert([names containsObject:@"PortholeCheckMode"]);
+    for (NSString *heavy in @[@"PortholeInsideSnapshot", @"PortholeLinuxSnapshot", @"PortholeQuestionLog", @"PortholeCheckStats"])
+        assert(![names containsObject:heavy]);
+    NSUInteger from = f.client.sent.count, taken = PortholeAccessibilityInsideSnapshotsTaken();
+    for (int pass = 0; pass < 3; pass++) {
+        for (NSString *name in names) {
+            (void)[f.view accessibilityAttributeValue:name];
+            (void)[f.view accessibilityIsAttributeSettable:name];
+        }
+        fakeNow += 6;
+    }
+    assert(SentSince(f, @"snapshot", from) == 0);
+    assert(PortholeAccessibilityInsideSnapshotsTaken() == taken);
+    // Asked by name, they answer.
+    assert([jsonOf([f.view accessibilityAttributeValue:@"PortholeInsideSnapshot"]) isKindOfClass:[NSDictionary class]]);
+    assert(PortholeAccessibilityInsideSnapshotsTaken() == taken + 1);
+    assert([[f.view accessibilityAttributeValue:@"PortholeLinuxSnapshot"] isEqual:@"pending"]);
+    assert(SentSince(f, @"snapshot", from) == 1);
+    printf("  ok test_reading_every_listed_attribute_of_the_group_is_cheap\n");
+}
+
 int main(void) {
     [NSApplication sharedApplication];
     @autoreleasepool {
@@ -407,6 +433,7 @@ int main(void) {
         test_the_question_log_records_shape_never_content();
         test_the_linux_snapshot_is_asked_once_and_held_5_seconds();
         test_check_mode_falls_back_to_off_after_10_minutes();
+        test_reading_every_listed_attribute_of_the_group_is_cheap();
     }
     printf("test_accessibility_snapshot: OK\n");
     return 0;

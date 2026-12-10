@@ -47,6 +47,7 @@ cp "$ROOT/base/porthole_camera_endpoint.py" "$ROOT/base/porthole_camera_session.
    "$ROOT/base/porthole_camera_access.py" "$CTX/"
 cp -R "$ROOT/base/camera" "$CTX/camera"
 cp "$ROOT/base/porthole_a11y.py" "$ROOT/base/porthole_a11y_structure.py" "$CTX/"
+cp "$ROOT/base/porthole_a11y_check.py" "$ROOT/base/porthole_a11y_vocabulary.json" "$ROOT/base/porthole_a11y_known.json" "$CTX/"
 cp "$ROOT/base/porthole_device_endpoints.py" "$ROOT/base/porthole_device_session.py" "$CTX/"
 cp "$ROOT/base/porthole-cli-session.py" "$CTX/"
 cp "$ROOT/base/porthole-notification-replies.py" "$CTX/porthole-notification-replies.py"

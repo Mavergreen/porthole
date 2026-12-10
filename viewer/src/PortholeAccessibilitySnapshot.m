@@ -141,8 +141,12 @@ static NSMutableDictionary *PortholeFillNode(NSMutableDictionary *node, id eleme
     return node;
 }
 
+static NSUInteger PortholeSnapshotsTaken;
+NSUInteger PortholeAccessibilityInsideSnapshotsTaken(void) { return PortholeSnapshotsTaken; }
+
 NSDictionary *PortholeAccessibilityInsideSnapshot(id root) {
     if (!root) return nil;
+    PortholeSnapshotsTaken++;
     PortholeSnapshotting++;
     NSMutableDictionary *top = [NSMutableDictionary dictionaryWithObject:@"" forKey:@"path"];
     @try {
@@ -298,6 +302,8 @@ NSArray *PortholeAccessibilityCheckAttributes(void) {
     return @[PortholeInsideSnapshotAttribute, PortholeLinuxSnapshotAttribute, PortholeCheckModeAttribute,
              PortholeQuestionLogAttribute, PortholeCheckStatsAttribute];
 }
+
+NSArray *PortholeAccessibilityCheckListedAttributes(void) { return @[PortholeCheckModeAttribute]; }
 
 id PortholeAccessibilityCheckAttributeValue(NSView<PortholeAccessibilityHost> *view, NSString *attribute) {
     if ([attribute isEqualToString:PortholeInsideSnapshotAttribute])
