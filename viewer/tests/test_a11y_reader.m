@@ -12,21 +12,55 @@
 #import "PortholeAccessibilityWalk.h"
 #import <ApplicationServices/ApplicationServices.h>
 
-// The application element: its windows.
+// The application element: its windows and menu bar.
 @interface FakeApplication : NSObject
 @property(retain) NSArray *windows;
 @property(retain) id focused;
+@property(retain) id menuBar;
 @end
 @implementation FakeApplication
-- (void)dealloc { [_windows release]; [_focused release]; [super dealloc]; }
+- (void)dealloc { [_windows release]; [_focused release]; [_menuBar release]; [super dealloc]; }
 - (NSArray *)accessibilityAttributeNames {
-    return @[NSAccessibilityRoleAttribute, NSAccessibilityWindowsAttribute, NSAccessibilityFocusedUIElementAttribute];
+    return @[NSAccessibilityRoleAttribute, NSAccessibilityWindowsAttribute, NSAccessibilityFocusedUIElementAttribute,
+             NSAccessibilityMenuBarAttribute];
 }
 - (id)accessibilityAttributeValue:(NSString *)attribute {
     if ([attribute isEqual:NSAccessibilityRoleAttribute]) return NSAccessibilityApplicationRole;
     if ([attribute isEqual:NSAccessibilityWindowsAttribute]) return _windows ?: @[];
     if ([attribute isEqual:NSAccessibilityFocusedUIElementAttribute]) return _focused;
+    if ([attribute isEqual:NSAccessibilityMenuBarAttribute]) return _menuBar;
     return nil;
+}
+@end
+
+@interface FakeMenuBarElement : NSObject
+@property(copy) NSString *role, *title, *ref;
+@property(retain) NSArray *children, *actions;
+@property(assign) BOOL enabled;
+@property(assign) NSUInteger pressed;
+@end
+@implementation FakeMenuBarElement
+- (instancetype)init {
+    if ((self = [super init])) _enabled = YES;
+    return self;
+}
+- (void)dealloc { [_role release]; [_title release]; [_ref release]; [_children release]; [_actions release]; [super dealloc]; }
+- (NSArray *)accessibilityAttributeNames {
+    return @[NSAccessibilityRoleAttribute, NSAccessibilityTitleAttribute, NSAccessibilityEnabledAttribute,
+             NSAccessibilityChildrenAttribute, @"PortholeRef"];
+}
+- (id)accessibilityAttributeValue:(NSString *)attribute {
+    if ([attribute isEqual:NSAccessibilityRoleAttribute]) return _role;
+    if ([attribute isEqual:NSAccessibilityTitleAttribute]) return _title;
+    if ([attribute isEqual:NSAccessibilityEnabledAttribute]) return @(_enabled);
+    if ([attribute isEqual:NSAccessibilityChildrenAttribute]) return _children ?: @[];
+    if ([attribute isEqual:@"PortholeRef"]) return _ref;
+    return nil;
+}
+- (BOOL)accessibilityIsAttributeSettable:(NSString *)attribute { (void)attribute; return NO; }
+- (NSArray *)accessibilityActionNames { return _actions ?: @[]; }
+- (void)accessibilityPerformAction:(NSString *)action {
+    if ([action isEqual:NSAccessibilityPressAction]) _pressed++;
 }
 @end
 
@@ -71,6 +105,11 @@
 - (BOOL)setValue:(id)value attribute:(NSString *)attribute of:(id)element {
     if (![element accessibilityIsAttributeSettable:attribute]) return NO;
     [element accessibilitySetValue:value forAttribute:attribute];
+    return YES;
+}
+- (BOOL)performAction:(NSString *)action of:(id)element {
+    if (![element respondsToSelector:@selector(accessibilityPerformAction:)]) return NO;
+    [element accessibilityPerformAction:action];
     return YES;
 }
 - (NSUInteger)timeouts { return 0; }
@@ -317,11 +356,14 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
 @property(readonly) NSUInteger moves;
 @property(copy) void (^onMove)(NSUInteger n, id element);
 @property(copy) NSInteger (^lengthOf)(id element);
+@property(copy) NSInteger (^lengthForAct)(NSString *call, NSUInteger index);
 @property(copy) void (^onStart)(void);
 @property(assign) double cpu;
 @end
 @implementation FakeVoiceOver {
     NSMutableArray *_rows, *_at;   // the rows interacted into, and the index in each
+    NSString *_lastCall;
+    NSUInteger _actIndex;
 }
 - (instancetype)init {
     if ((self = [super init])) {
@@ -336,7 +378,7 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
 }
 - (void)dealloc {
     [_follows release]; [_front release]; [_tree release]; [_frames release]; [_calls release]; [_scripts release];
-    [_rows release]; [_at release]; [_onMove release]; [_lengthOf release]; [_onStart release];
+    [_rows release]; [_at release]; [_lastCall release]; [_onMove release]; [_lengthOf release]; [_lengthForAct release]; [_onStart release];
     [super dealloc];
 }
 - (BOOL)screenLocked { return _locked; }
@@ -371,22 +413,37 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
 - (NSAppleEventDescriptor *)run:(NSString *)source {
     [_scripts addObject:source];
     NSString *call = [source isEqual:PortholeWalkMoveScript] ? @"move" : [source isEqual:PortholeWalkIntoScript] ? @"into"
-                   : [source isEqual:PortholeWalkOutScript] ? @"out" : [source isEqual:PortholeWalkLookScript] ? @"look" : @"script";
+                   : [source isEqual:PortholeWalkOutScript] ? @"out" : [source isEqual:PortholeWalkLookScript] ? @"look"
+                   : [source rangeOfString:@"perform action"].location != NSNotFound ? @"perform"
+                   : [source rangeOfString:@"keystroke"].location != NSNotFound ? @"keystroke"
+                   : [source rangeOfString:@"key code 48"].location != NSNotFound ? @"tab"
+                   : [source rangeOfString:@"key code 53"].location != NSNotFound ? @"escape"
+                   : [source rangeOfString:@"key code"].location != NSNotFound ? @"keycode"
+                   : @"script";
     [_calls addObject:call];
     NSAppleEventDescriptor *answer = nil;
     if ([call isEqual:@"look"]) {
         NSDictionary *item = [self item];
-        if (item && !_mute) {
-            NSRect r = [_frames[[NSValue valueWithPointer:item[@"e"]]] rectValue];
-            answer = look((SInt32)(_lengthOf ? _lengthOf(item[@"e"]) : 9), r);
+        if (!_mute) {
+            NSRect r = item ? [_frames[[NSValue valueWithPointer:item[@"e"]]] rectValue] : NSZeroRect;
+            NSInteger len = item ? (_lengthOf ? _lengthOf(item[@"e"]) : 9) : 9;
+            if (_lengthForAct && _lastCall && ![@[@"move", @"into", @"out"] containsObject:_lastCall])
+                len = _lengthForAct(_lastCall, _actIndex);
+            answer = look((SInt32)len, r);
         }
     } else if (![call isEqual:@"script"]) {
         NSInteger i = [[_at lastObject] integerValue];
         if ([call isEqual:@"move"] && i + 1 < (NSInteger)[[_rows lastObject] count]) [_at replaceObjectAtIndex:_at.count - 1 withObject:@(i + 1)];
         if ([call isEqual:@"into"] && [[self item][@"kids"] count]) { [_rows addObject:[self item][@"kids"]]; [_at addObject:@0]; }
         if ([call isEqual:@"out"] && _rows.count > 1) { [_rows removeLastObject]; [_at removeLastObject]; }
-        _moves++;
-        if (_onMove) _onMove(_moves, [self item][@"e"]);
+        if ([@[@"move", @"into", @"out"] containsObject:call]) {
+            _moves++;
+            if (_onMove) _onMove(_moves, [self item][@"e"]);
+        } else {
+            _actIndex++;
+        }
+        [_lastCall release];
+        _lastCall = [call copy];
         answer = [NSAppleEventDescriptor nullDescriptor];
     }
     if (_slow) {   // as long as its own timeout allows
@@ -811,6 +868,118 @@ static void test_the_cursor_is_placed_by_its_bounds(void) {
     printf("  ok test_the_cursor_is_placed_by_its_bounds\n");
 }
 
+static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
+    NSMutableDictionary *send = node(@"send", @"AXButton", @"Send", @[]);
+    send[@"actions"] = @[@"click"];
+    send[@"extents"] = @[@10, @20, @100, @30];
+    NSMutableDictionary *closeBtn = node(@"close", @"AXButton", @"Close", @[]);
+    closeBtn[@"subrole"] = @"AXCloseButton";
+    closeBtn[@"actions"] = @[@"click"];
+    closeBtn[@"extents"] = @[@120, @20, @30, @30];
+    NSMutableDictionary *g = node(@"g", @"AXGroup", @"Tools", @[@"a", @"b"]);
+    g[@"extents"] = @[@10, @60, @300, @80];
+    NSMutableDictionary *a = node(@"a", @"AXButton", @"Attach", @[]);
+    a[@"actions"] = @[@"click"];
+    a[@"extents"] = @[@10, @60, @100, @30];
+    NSMutableDictionary *b = text(@"b", @"hello");
+    b[@"extents"] = @[@20, @100, @100, @30];
+    NSMutableDictionary *cancel = node(@"cancel", @"AXButton", @"Cancel", @[]);
+    cancel[@"actions"] = @[@"click"];
+    cancel[@"extents"] = @[@10, @160, @100, @30];
+    buildApp(@[@"send", @"close", @"g", @"cancel"], @[send, closeBtn, g, a, b, cancel]);
+    Fixture f = served();
+    InProcessAsker *asker = askerFor(f);
+
+    id eSend = child(f, 0), eClose = child(f, 1), eG = child(f, 2), eCancel = child(f, 3);
+    NSArray *gKids = [eG accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+    id eA = gKids[0], eB = gKids[1];
+    FakeVoiceOver *vo = voiceOverWith(@[voLeaf(eSend), voLeaf(eClose), voNode(eG, @[voLeaf(eA), voLeaf(eB)]), voLeaf(eCancel)],
+                                      @[eSend, eClose, eG, eA, eB, eCancel], asker);
+    // First keystroke is silent (no-echo), others speak.
+    __block NSUInteger keyIdx = 0;
+    vo.lengthForAct = ^NSInteger(NSString *call, NSUInteger index) {
+        (void)index;
+        if ([call isEqual:@"keystroke"] || [call isEqual:@"keycode"]) {
+            keyIdx++;
+            return keyIdx == 1 ? 0 : 4;
+        }
+        return 7;
+    };
+
+    FakeMenuBarElement *appleMenu = [[[FakeMenuBarElement alloc] init] autorelease];
+    appleMenu.role = @"AXMenuBarItem"; appleMenu.title = @"Apple"; appleMenu.actions = @[NSAccessibilityPressAction];
+    FakeMenuBarElement *fileMenu = [[[FakeMenuBarElement alloc] init] autorelease];
+    fileMenu.role = @"AXMenuBarItem"; fileMenu.title = @"File"; fileMenu.actions = @[NSAccessibilityPressAction];
+    FakeMenuBarElement *editMenu = [[[FakeMenuBarElement alloc] init] autorelease];
+    editMenu.role = @"AXMenuBarItem"; editMenu.title = @"Edit"; editMenu.actions = @[NSAccessibilityPressAction];
+    FakeMenuBarElement *menuBar = [[[FakeMenuBarElement alloc] init] autorelease];
+    menuBar.role = @"AXMenuBar";
+    menuBar.children = @[appleMenu, fileMenu, editMenu];
+
+    FakeApplication *application = applicationOf(f);
+    application.menuBar = menuBar;
+
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(application, 4242, asker, vo, @"act", 400, &refusal, &signalled);
+    assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
+
+    // Window entered act mode (nothing refused) and pressed 2 kinds: (AXButton, nil) and (AXButton, AXCloseButton).
+    NSDictionary *log = PortholeReaderLog(application, asker);
+    assert([log[@"stats"][@"refused"] isEqual:@0]);
+    assert([[f.view accessibilityAttributeValue:@"PortholeCheckMode"] isEqual:@"act"]);
+
+    NSArray *steps = walk[@"steps"];
+    NSMutableArray *kinds = [NSMutableArray array];
+    NSMutableArray *pressRefs = [NSMutableArray array];
+    NSMutableArray *keySteps = [NSMutableArray array];
+    NSMutableArray *tabSteps = [NSMutableArray array];
+    NSMutableArray *menuSteps = [NSMutableArray array];
+    for (NSDictionary *s in steps) {
+        assert(PortholeAccessibilityKnows(@"step_kinds", s[@"kind"]));
+        [kinds addObject:s[@"kind"]];
+        if ([s[@"kind"] isEqual:@"press"]) [pressRefs addObject:s[@"ref"]];
+        if ([s[@"kind"] isEqual:@"keystroke"]) [keySteps addObject:s];
+        if ([s[@"kind"] isEqual:@"tab"]) [tabSteps addObject:s];
+        if ([s[@"kind"] isEqual:@"menu"]) [menuSteps addObject:s];
+    }
+    // Pressed one element of each (role, subrole): Send and Close, NOT Attach or Cancel.
+    assert([pressRefs isEqual:(@[R(@"send"), R(@"close")])]);
+    // Keystrokes on text field `b`: "a", "b", Shift-Return, "c", Left x3, Right x3 = 10 steps.
+    assert(keySteps.count == 10);
+    assert([keySteps[0][@"empty"] isEqual:@YES] && [keySteps[0][@"phrase_length"] isEqual:@0]);
+    assert([keySteps[1][@"empty"] isEqual:@NO] && [keySteps[1][@"phrase_length"] isEqual:@4]);
+    assert([keySteps[0][@"ref"] isEqual:R(@"b")]);
+    // Focus was asked on field `b`.
+    BOOL focusedField = NO;
+    for (NSDictionary *req in f.client.sent)
+        if ([req[@"op"] isEqual:@"focus_element"] && [req[@"ref"] isEqual:R(@"b")]) focusedField = YES;
+    assert(focusedField);
+    // 5 Tab steps, 2 menu steps (Apple skipped, File + Edit pressed and closed with Escape).
+    assert(tabSteps.count == 5);
+    assert(menuSteps.count == 2);
+    assert(appleMenu.pressed == 0 && fileMenu.pressed == 1 && editMenu.pressed == 1);
+
+    // Verify exact keystroke/key code AppleScripts and timeout guards.
+    NSUInteger ksCount = 0, kcShiftReturn = 0, kcLeft = 0, kcRight = 0, kcTab = 0, kcEsc = 0;
+    for (NSString *sc in vo.scripts) {
+        assert([sc rangeOfString:@"with timeout of 20 seconds"].location != NSNotFound);
+        if ([sc rangeOfString:@"keystroke \""].location != NSNotFound) ksCount++;
+        if ([sc rangeOfString:@"key code 36 using shift down"].location != NSNotFound) kcShiftReturn++;
+        if ([sc rangeOfString:@"key code 123"].location != NSNotFound) kcLeft++;
+        if ([sc rangeOfString:@"key code 124"].location != NSNotFound) kcRight++;
+        if ([sc rangeOfString:@"key code 48"].location != NSNotFound) kcTab++;
+        if ([sc rangeOfString:@"key code 53"].location != NSNotFound) kcEsc++;
+    }
+    assert(ksCount == 3 && kcShiftReturn == 1 && kcLeft == 3 && kcRight == 3 && kcTab == 5 && kcEsc == 2);
+
+    // Output remains strictly string-free.
+    NSString *json = jsonText(walk);
+    for (NSString *content in @[@"Send", @"Close", @"Attach", @"Cancel", @"Tools", @"hello", @"Email", @"File", @"Edit", @"\"a\"", @"\"b\"", @"\"c\""])
+        assert([json rangeOfString:content].location == NSNotFound);
+    printf("  ok test_act_walk_presses_types_tabs_and_opens_menus\n");
+}
+
 // Through the real AX API, as VoiceOver reads this process's own window.
 static int live(void) {
     if (!AXIsProcessTrusted()) {
@@ -869,6 +1038,7 @@ int main(int argc, char *argv[]) {
         test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering();
         test_the_walk_handles_trailing_containers();
         test_the_walk_skips_entering_a_container_when_voiceover_refuses();
+        test_act_walk_presses_types_tabs_and_opens_menus();
     }
     printf("test_a11y_reader: OK\n");
     return 0;

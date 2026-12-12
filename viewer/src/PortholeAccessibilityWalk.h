@@ -43,6 +43,13 @@ extern NSString *const PortholeWalkMoveScript;
 extern NSString *const PortholeWalkIntoScript;
 extern NSString *const PortholeWalkOutScript;
 extern NSString *const PortholeWalkLookScript;
+extern NSString *const PortholeWalkPerformScript;
+extern NSString *const PortholeWalkShiftReturnScript;
+extern NSString *const PortholeWalkLeftScript;
+extern NSString *const PortholeWalkRightScript;
+extern NSString *const PortholeWalkTabScript;
+extern NSString *const PortholeWalkCloseMenuScript;
+NSString *PortholeWalkKeystrokeScript(NSString *character);
 
 // How long a walk told to stop (SIGINT, SIGTERM, SIGHUP) may take to end, VoiceOver put back, at
 // worst: the AppleScript under way (20 s), quitting VoiceOver (5 s to ask, 5 s to wait, 2 s more after

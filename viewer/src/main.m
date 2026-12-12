@@ -1132,8 +1132,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // app. Asking for the focus at once connects, so the app's events flow from the start.
 - (void)startAccessibilityIfOffered {
     if (_accessibility) return;
-    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                      [[self appSlug] stringByAppendingString:@"-a11y.sock"]];
+    NSString *path = PortholeAccessibilitySocketPath([self appSlug], [[NSProcessInfo processInfo] environment]);
     struct stat info;
     if (lstat(path.fileSystemRepresentation, &info) || !S_ISSOCK(info.st_mode)) return;
     _accessibility = [[PortholeAccessibilityClient alloc] initWithSocketPath:path];
@@ -1327,8 +1326,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     NSString *jsonPath = [[NSBundle mainBundle] pathForResource:@"menu" ofType:@"json"];
     _staticMenu = [[PortholeStaticMenuProducer alloc] initWithJSONPath:jsonPath invoker:self];
 
-    NSString *sock = [NSString stringWithFormat:@"%@/%@-menu.sock",
-        NSTemporaryDirectory(), [self appSlug]];
+    NSString *sock = PortholeMenuSocketPath([self appSlug], [[NSProcessInfo processInfo] environment]);
     _remoteMenu = [[PortholeRemoteMenuProducer alloc] initWithSocketPath:sock];
     _remoteMenu.allowsGuestMacKeymap = PortholeGuestMacKeymapRequested();
 

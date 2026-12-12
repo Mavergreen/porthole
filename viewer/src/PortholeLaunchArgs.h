@@ -17,3 +17,11 @@ BOOL PortholeLaunchedAsLoginItem(NSAppleEventDescriptor *launchEvent);
 // Wait for this viewer and its watcher, then reopen with a native navigation
 // intent. Target text is passed as a positional argument, never shell code.
 NSArray *PortholeNavigationRestartCommand(pid_t pid, NSString *bundle, NSString *request, NSString *target);
+
+// Host Unix socket path for the guest accessibility bridge (PORTHOLE_A11Y_SOCK when non-empty,
+// else $TMPDIR/<slug>-a11y.sock).
+NSString *PortholeAccessibilitySocketPath(NSString *slug, NSDictionary *env);
+
+// Host Unix socket path for the guest menu bridge (PORTHOLE_MENU_SOCK when non-empty,
+// else $TMPDIR/<slug>-menu.sock).
+NSString *PortholeMenuSocketPath(NSString *slug, NSDictionary *env);

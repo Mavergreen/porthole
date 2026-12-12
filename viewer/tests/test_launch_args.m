@@ -75,6 +75,18 @@ int main(void) {
         assert([[capturedArgs componentsSeparatedByString:separator] isEqual:(@[bundle, @"--args", @"--notification-navigation", request, shellTarget, @""])]);
         assert(![[NSFileManager defaultManager] fileExistsAtPath:markerPath]);
         [[NSFileManager defaultManager] removeItemAtPath:temporary error:NULL];
+
+        // PORTHOLE_A11Y_SOCK / PORTHOLE_MENU_SOCK overrides for throwaway check instances.
+        assert([PortholeAccessibilitySocketPath(@"demo", @{})
+            isEqualToString:[NSTemporaryDirectory() stringByAppendingPathComponent:@"demo-a11y.sock"]]);
+        assert([PortholeAccessibilitySocketPath(@"demo", @{@"PORTHOLE_A11Y_SOCK": @""})
+            isEqualToString:[NSTemporaryDirectory() stringByAppendingPathComponent:@"demo-a11y.sock"]]);
+        assert([PortholeAccessibilitySocketPath(@"demo", @{@"PORTHOLE_A11Y_SOCK": @"/tmp/demo-check-a11y.sock"})
+            isEqualToString:@"/tmp/demo-check-a11y.sock"]);
+        assert([PortholeMenuSocketPath(@"demo", @{})
+            isEqualToString:[NSTemporaryDirectory() stringByAppendingPathComponent:@"demo-menu.sock"]]);
+        assert([PortholeMenuSocketPath(@"demo", @{@"PORTHOLE_MENU_SOCK": @"/tmp/demo-check-menu.sock"})
+            isEqualToString:@"/tmp/demo-check-menu.sock"]);
         printf("test_launch_args: OK\n");
     }
     return 0;

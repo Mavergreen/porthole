@@ -58,7 +58,7 @@ WORDS = frozenset(w for v in VOCAB.values() for w in v)
 
 CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
                'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
-               'inside-outside', 'silent-step')
+               'inside-outside', 'silent-step', 'no-echo')
 DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only', 'window', 'step')
 FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
 
@@ -66,6 +66,8 @@ NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'act
                        'text', 'children'))
 TEXT_KEYS = frozenset(('length', 'selection', 'lines'))
 STEP_KEYS = frozenset(('n', 'phrase_length', 'empty', 'ref', 'questions', 'cpu_ms'))
+OPTIONAL_STEP_KEYS = frozenset(('kind',))
+STEP_KINDS = frozenset(VOCAB['step_kinds'])
 QUESTION_KEYS = frozenset(('t', 'ref', 'q', 'param', 'answer', 'length', 'empty'))
 # The service's refs: a unique bus name + a D-Bus object path. The path's elements may name the app
 # (GTK4: /org/gnome/TextEditor/a11y/<hex id>); that identifies the app, it is not user content.
@@ -147,8 +149,14 @@ def _question_ok(e):
 
 
 def _step_ok(s):
-    return (isinstance(s, dict) and set(s) == STEP_KEYS
-            and all(_int(s[k]) and s[k] >= 0 for k in ('n', 'phrase_length', 'cpu_ms'))
+    if not isinstance(s, dict):
+        return False
+    keys = set(s)
+    if not (STEP_KEYS <= keys <= (STEP_KEYS | OPTIONAL_STEP_KEYS)):
+        return False
+    if 'kind' in s and not (isinstance(s['kind'], str) and s['kind'] in STEP_KINDS):
+        return False
+    return (all(_int(s[k]) and s[k] >= 0 for k in ('n', 'phrase_length', 'cpu_ms'))
             and isinstance(s['empty'], bool) and _ref_ok(s['ref'])
             and isinstance(s['questions'], list) and all(_question_ok(e) for e in s['questions']))
 
@@ -162,17 +170,15 @@ def assert_walk_string_free(walk):
         raise ValueError('walk')
 
 
-def silent_steps(walk, windows, known):
-    """silent-step findings: each step where VoiceOver said nothing, at the element its cursor was on
-    as the first of `windows` ([(index or None, linux, mac)]) holding its ref has it, unless its role
-    there is a pass-over one; one on nothing they hold is reported at no path."""
+def _step_findings(check_name, walk, windows, wanted, passed=()):
+    """Collect walk step findings matching `wanted` across `windows` ([(index or None, linux, mac)]),
+    skipping elements whose role is in `passed`."""
     assert_walk_string_free(walk)
-    passed = set(known.get('pass_over_roles', ()))
     indexed = [(index, _index(mac) if mac is not None else {}, _index(linux) if linux is not None else {})
                for index, linux, mac in windows]
     found = []
     for s in walk['steps']:
-        if not s['empty']:
+        if not wanted(s):
             continue
         at = None
         for index, macs, linuxes in indexed:
@@ -181,16 +187,31 @@ def silent_steps(walk, windows, known):
                 at = (index, m, n)
                 break
         if at is None:
-            found.append({'check': 'silent-step', 'path': '', 'detail': {'step': s['n']}})
+            found.append({'check': check_name, 'path': '', 'detail': {'step': s['n']}})
             continue
         index, m, n = at
         if (m is not None and m['role'] in passed) or (n is not None and n['role'] in passed):
             continue
-        f = _finding('silent-step', m if m is not None else n, step=s['n'], role=(m or n)['role'])
+        f = _finding(check_name, m if m is not None else n, step=s['n'], role=(m or n)['role'])
         if index is not None:
             f['detail']['window'] = index
         found.append(f)
     return found
+
+
+def silent_steps(walk, windows, known):
+    """silent-step findings: each non-keystroke step where VoiceOver said nothing, at the element
+    its cursor was on as the first of `windows` ([(index or None, linux, mac)]) holding its ref has
+    it, unless its role there is a pass-over one; one on nothing they hold is reported at no path."""
+    return _step_findings('silent-step', walk, windows,
+                          lambda s: s['empty'] and s.get('kind') != 'keystroke',
+                          passed=set(known.get('pass_over_roles', ())))
+
+
+def no_echo_steps(walk, windows):
+    """no-echo findings: each keystroke step where VoiceOver's echo phrase was empty."""
+    return _step_findings('no-echo', walk, windows,
+                          lambda s: s['empty'] and s.get('kind') == 'keystroke')
 
 
 def walk_figures(walk):
@@ -332,6 +353,7 @@ def run_checks(linux, outside, inside, known, walk=None):
                                                            role=i['role'], only=only))
     if walk is not None:
         by_check['silent-step'] = silent_steps(walk, [(None, linux, mac)], known)
+        by_check['no-echo'] = no_echo_steps(walk, [(None, linux, mac)])
     return [f for name in CHECK_NAMES for f in by_check[name]]
 
 
@@ -397,6 +419,7 @@ def _from_reader(snap):
         for tree in (t for _, linux, mac in macs for t in (linux, mac) if t is not None):
             assert_string_free(tree)
         findings.extend(silent_steps(walk, macs, known))
+        findings.extend(no_echo_steps(walk, macs))
         before = ((snap.get('cost') or {}).get('before') or {}).get('stats') or {}
         extra['walk'] = walk_figures(walk)
         extra['cost'] = cost_figures(walk, before, logged.get('stats') or {})

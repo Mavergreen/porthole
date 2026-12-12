@@ -7,7 +7,7 @@
 #       installed Porthole viewer engine (build-time viewer generation's on-Mac,
 #       install-time counterpart). materialize also drops a resolved <slug>.container spec
 #       into the .app: the single source of truth `up`/`exec` read.
-#   up [--rebuild] <container-spec>
+#   up [--rebuild] [--image-only] [--network NET] <container-spec>
 #       Bring a viewer's container up (build the image when it is missing or was built from another
 #       recipe, recreate a container left on a superseded image, create volumes, run it
 #       with the spec's caps/volumes/mounts, else start it). Headless -- no viewer. This is
@@ -17,7 +17,7 @@
 #       Ensure the container is up, then run <command> inside it (docker exec). The generic
 #       primitive a companion CLI (e.g. bin/op) is built on. Flags before `--` pass straight
 #       through to docker exec (-i, -it, -u U, -e K=V, ...).
-#   check-a11y [--json] [--walk] [--record DIR] <app>
+#   check-a11y [--json] [--walk] [--record DIR] [--act=profile|offline|empty] <app>
 #       How well VoiceOver can use a running Porthole app, reported without any names or text: the
 #       viewer's tree is read from outside (as VoiceOver reads it) and from inside, set beside the
 #       Linux app's own, and checked in the app's container. <app> is its name or slug, or its spec.
@@ -26,6 +26,10 @@
 #       --walk also takes over the screen and real VoiceOver for a few minutes (said first) to move
 #       through the app as a person does, reporting where VoiceOver says nothing and what each move
 #       cost; VoiceOver is put back as it was however it ends.
+#       --act=profile|offline|empty acts on a throwaway instance (never the user's own container):
+#       `profile` keeps a <slug>-check-profile volume across runs (removed by forget --delete-data);
+#       `offline` refuses while the app is open, copies its data volume, and runs with no network;
+#       `empty` uses a fresh temporary volume. Throwaway viewer, container and temp copy always go.
 #   prime-a11y <container-spec>
 #       For an app with accessibility on: run it once from its image in a throwaway container with
 #       an empty volume, to save its first-run layout for VoiceOver. Install's --prepare runs it.
@@ -41,10 +45,10 @@ usage:
   porthole draft-preset <report> --out DIR [--help]
   porthole probe <report> --scenario ID [--help]
   porthole materialize <conf-path> [--apps-dir DIR] [--keep-existing-if-base-unavailable]
-  porthole up [--rebuild] [--image-only] <container-spec>
+  porthole up [--rebuild] [--image-only] [--network NET] <container-spec>
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
   porthole forget <slug> [--keep-data | --delete-data]
-  porthole check-a11y [--json] [--walk] [--record DIR] <app>
+  porthole check-a11y [--json] [--walk] [--record DIR] [--act=profile|offline|empty] <app>
   porthole prime-a11y <container-spec>
   porthole describe-data <volume>
   porthole prepare-for-install [--root R] [--apps-dir DIR] [<conf>...]
@@ -64,14 +68,40 @@ recipe_fingerprint() {
   done) | shasum -a 256 | cut -d' ' -f1
 }
 
+# Remove stale throwaway check containers (stopped) and temporary volumes labelled porthole.check=1
+# (never <slug>-check-profile, and never a container/volume passed as $1/$2 or still attached).
+cleanup_check_leftovers() {  # [KEEP_CONTAINER] [KEEP_VOLUME]
+  _keep_c=${1:-} _keep_v=${2:-}
+  _ccs=$(bounded 10 docker ps -aq --filter "label=porthole.check=1" --filter status=exited --filter status=created --filter status=dead 2>/dev/null) || _ccs=
+  for _cc in $_ccs; do
+    [ "$_cc" = "$_keep_c" ] && continue
+    _cr=$(bounded 5 docker container inspect -f '{{.State.Running}}' "$_cc" 2>/dev/null) || _cr=
+    [ "$_cr" = true ] && continue
+    bounded 30 docker rm -f "$_cc" >/dev/null 2>&1 || true
+  done
+  _running_c=$(bounded 10 docker ps -q --filter "label=porthole.check=1" 2>/dev/null) || _running_c=
+  _cvs=$(bounded 10 docker volume ls -q --filter "label=porthole.check=1" 2>/dev/null) || _cvs=
+  for _cv in $_cvs; do
+    [ "$_cv" = "$_keep_v" ] && continue
+    case "$_cv" in *-check-profile) continue ;; esac
+    _in_use=
+    if [ -n "$_running_c" ]; then
+      _attached=$(bounded 10 docker ps -q --filter "label=porthole.check=1" --filter "volume=$_cv" 2>/dev/null) || _attached=
+      [ -z "$_attached" ] || _in_use=1
+    fi
+    [ -n "$_in_use" ] || bounded 30 docker volume rm "$_cv" >/dev/null 2>&1 || true
+  done
+}
+
 # Remove Porthole's own disposables: stopped containers that aren't an app's current one (<slug>-gui),
-# and dangling images. Found by label only; volumes are never touched here.
+# stale check leftovers, and dangling images. Found by label only; data volumes are never touched here.
 porthole_cleanup() {
   docker ps -a --filter "label=$SLUG_LABEL" --filter status=exited --filter status=created \
       --format "{{.Names}} {{.Label \"$SLUG_LABEL\"}}" 2>/dev/null |
     while read -r _cn _cs; do
       [ "$_cn" = "$_cs-gui" ] || docker rm "$_cn" >/dev/null 2>&1 || true
     done
+  cleanup_check_leftovers "${1:-}" "${2:-}"
   docker image prune -f --filter "label=$SLUG_LABEL" >/dev/null 2>&1 || true
   return 0
 }
@@ -238,11 +268,14 @@ host_tz() {  # [LOCALTIME]
 }
 
 cmd_up() {
-  _rebuild=0 _image_only=0
+  _rebuild=0 _image_only=0 _network= _up_labels=
   while :; do
     case "${1:-}" in
       --rebuild) _rebuild=1; shift ;;
       --image-only) _image_only=1; shift ;;
+      --network) [ $# -ge 2 ] || usage; _network=$2; shift 2 ;;
+      --network=*) _network=${1#--network=}; shift ;;
+      --label) [ $# -ge 2 ] || usage; _up_labels="${_up_labels:+$_up_labels }$2"; shift 2 ;;
       *) break ;;
     esac
   done
@@ -253,6 +286,14 @@ cmd_up() {
   # shellcheck disable=SC1090
   . "$_spec"
   : "${SLUG:=$(basename "$_spec" .container)}"
+  [ -z "${PORTHOLE_CONTAINER:-}" ] || CONTAINER=$PORTHOLE_CONTAINER
+  [ -z "${PORTHOLE_VOLUME:-}" ] || VOLUME=$PORTHOLE_VOLUME
+  [ -z "${PORTHOLE_IMAGE:-}" ] || IMAGE=$PORTHOLE_IMAGE
+  _is_check=0 _check_label=${PORTHOLE_CHECK_LABEL:-}
+  [ -z "$_check_label" ] || _is_check=1
+  case "$CONTAINER" in *-check) _is_check=1 ;; esac
+  case " $_up_labels " in *" porthole.check=1 "*) _is_check=1 ;; esac
+  [ "$_is_check" = 0 ] || : "${_check_label:=porthole.check=1}"
   [ -n "$CONTAINER" ] && [ -n "$IMAGE" ] \
     || { echo "porthole up: spec missing CONTAINER/IMAGE: $_spec" >&2; exit 1; }
   _cache="${PORTHOLE_CACHE_DIR:-$HOME/Library/Caches/Porthole}"
@@ -347,6 +388,7 @@ cmd_up() {
   elif [ -z "$_prime_state" ] && docker volume inspect "$CONTAINER-prime-data" >/dev/null 2>&1; then
     docker volume rm "$CONTAINER-prime-data" >/dev/null 2>&1 || true
   fi
+  cleanup_check_leftovers "$CONTAINER" "$VOLUME"
 
   _mac_source=$("${PORTHOLE_MAC_FILES_HELPER:-$ENGINE/bin/porthole-mac-files}" ensure) || {
     echo 'porthole up: Mac filesystem is unavailable' >&2; exit 1;
@@ -362,8 +404,10 @@ cmd_up() {
       sed -n 's/^PORTHOLE_MAC_FILES=//p')
     _ctz=$(docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null |
       sed -n 's/^PORTHOLE_TZ=//p')
+    _cnet=$(docker container inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER" 2>/dev/null |
+      sed -n 's/^PORTHOLE_NETWORK=//p')
     if [ "$(docker container inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null)" = "$_image_id" ] \
-       && [ "$_ctz" = "$_tz" ] && [ "$_cmac" = 1 ]; then
+       && [ "$_ctz" = "$_tz" ] && [ "$_cmac" = 1 ] && [ "${_cnet:-}" = "${_network:-}" ]; then
       docker container inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null | grep -q true \
         || docker start "$CONTAINER" >/dev/null || { echo "porthole up: cannot start $CONTAINER" >&2; exit 1; }
       # A VM restart can leave Docker's old bind pointing at the directory
@@ -378,7 +422,11 @@ cmd_up() {
     docker rm -f "$CONTAINER" >/dev/null || { echo "porthole up: cannot remove $CONTAINER" >&2; exit 1; }
   fi
 
-  docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" "$VOLUME" >/dev/null || { echo "porthole up: cannot create volume $VOLUME" >&2; exit 1; }
+  if [ "$_is_check" = 1 ] && [ "$VOLUME" != "$SLUG-check-profile" ]; then
+    docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" --label "$_check_label" "$VOLUME" >/dev/null || { echo "porthole up: cannot create volume $VOLUME" >&2; exit 1; }
+  else
+    docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" "$VOLUME" >/dev/null || { echo "porthole up: cannot create volume $VOLUME" >&2; exit 1; }
+  fi
   # Extra named volumes (spec EXTRA_VOLUMES: VOLNAME:CTRPATH) -- e.g. a companion CLI's config dir.
   _vol_args=""
   for _v in $EXTRA_VOLUMES; do
@@ -402,11 +450,20 @@ cmd_up() {
     _source="${_dir%/}/$(basename "$_mac")"
     set -- "$@" -v "$_mac_source$_source:${_mc:-$_source}$_ro"
   done
+  _run_opts=""
+  if [ "$_is_check" = 1 ]; then
+    _run_opts="$_run_opts --label $_check_label"
+  else
+    _run_opts="$_run_opts --restart unless-stopped"
+  fi
+  if [ -n "$_network" ]; then
+    _run_opts="$_run_opts --network $_network -e PORTHOLE_NETWORK=$_network"
+  fi
   # 512m is a tmpfs upper bound on /dev/shm, not preallocated RAM; reducing it (a 256-MiB
   # experiment was tried) provided no measurable benefit and lowers headroom for GUI apps.
   # shellcheck disable=SC2086  # word-splitting is intentional (one arg per token)
   docker run -d --name "$CONTAINER" --label "$SLUG_LABEL=$SLUG" --hostname "${HOSTNAME:-$IMAGE}" \
-    --restart unless-stopped --init --shm-size 512m \
+    $_run_opts --init --shm-size 512m \
     --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
     -e "PORTHOLE_TZ=$_tz" -e PORTHOLE_MAC_FILES=1 -e PORTHOLE_NATIVE_UI_PRINT -e PORTHOLE_NATIVE_UI_FONT -e PORTHOLE_NATIVE_UI_FONT_DIR \
     $_cap_args \
@@ -414,7 +471,7 @@ cmd_up() {
     "$IMAGE" >/dev/null || { echo "porthole up: cannot create container $CONTAINER" >&2; exit 1; }
   say_mark "up: container running"
   [ "$_image_id" != "$_old_id" ] && drop_superseded "$_old_id" "$_ctx"
-  porthole_cleanup
+  porthole_cleanup "$CONTAINER" "$VOLUME"
   say_mark "up: cleaned up"
   return 0
 }
@@ -608,13 +665,42 @@ check_cleanup() {
     check_reader 10 /dev/null mode --pid "$_check_viewer" off 2>/dev/null || true
   fi
   bounded_abandon
+  if [ -n "${_check_act_viewer:-}" ]; then
+    if kill -0 "$_check_act_viewer" 2>/dev/null; then
+      kill -TERM "$_check_act_viewer" 2>/dev/null || true
+      _ci=0
+      while kill -0 "$_check_act_viewer" 2>/dev/null && [ "$_ci" -lt 25 ]; do sleep 0.2; _ci=$((_ci + 1)); done
+      ! kill -0 "$_check_act_viewer" 2>/dev/null || kill -KILL "$_check_act_viewer" 2>/dev/null || true
+    fi
+    wait "$_check_act_viewer" 2>/dev/null || true
+    _check_act_viewer=
+  fi
+  if [ -n "${_check_act_sock_tag:-}" ]; then
+    _ctd=${TMPDIR:-/tmp}; _ctd=${_ctd%/}
+    for _pf in "$_ctd/porthole-$_check_act_sock_tag"/*.pid "$_ctd/$_check_act_sock_tag"-*.pid; do
+      [ -f "$_pf" ] || continue
+      _bp=$(cat "$_pf" 2>/dev/null || true)
+      [ -z "$_bp" ] || kill "$_bp" 2>/dev/null || true
+      rm -f "$_pf"
+    done
+    rm -rf "$_ctd/porthole-$_check_act_sock_tag" "$_ctd/$_check_act_sock_tag"-*.sock "$_ctd/$_check_act_sock_tag-viewer-lost" "${_check_act_a11y_sock:-}"
+    _check_act_sock_tag=
+  fi
+  if [ -n "${_check_act_ctr:-}" ]; then
+    bounded 30 docker rm -f "$_check_act_ctr" >/dev/null 2>&1 || true
+    _check_act_ctr=
+  fi
+  if [ -n "${_check_act_temp_vol:-}" ]; then
+    bounded 30 docker volume rm "$_check_act_temp_vol" >/dev/null 2>&1 || true
+    _check_act_temp_vol=
+  fi
   [ -z "${_check_tmp:-}" ] || rm -rf "$_check_tmp"
   _check_tmp=
 }
 # --record: the reader's records scrambled in the container, a fixture a line, each to its own file.
 check_record() {
   _crc=0
-  docker exec -i "$CONTAINER" python3 /usr/local/lib/porthole_a11y_check.py --scramble \
+  docker exec -i "$_check_ctr" python3 /usr/local/lib/porthole_a11y_check.py --scramble \
     < "$_check_tmp/record" > "$_check_tmp/fixtures" || _crc=$?
   rm -f "$_check_tmp/record"
   [ "$_crc" -eq 0 ] || { echo "$_who's container can't scramble a recording; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
@@ -627,12 +713,15 @@ check_record() {
   [ "$_cn" -gt 0 ] || echo "$_who's viewer holds nothing to record yet" >&2
 }
 cmd_check_a11y() {
-  _cjson= _crecord= _cwalk=
+  _cjson= _crecord= _cwalk= _cact=
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) _cjson=--json; shift ;;
       --walk) _cwalk=1; shift ;;
       --record) [ $# -ge 2 ] || usage; _crecord=$2; shift 2 ;;
+      --act=profile|--act=offline|--act=empty) _cact=${1#--act=}; shift ;;
+      --act=*) echo "porthole check-a11y: unknown --act mode: ${1#--act=} (expected profile, offline, or empty)" >&2; exit 2 ;;
+      --act) echo "porthole check-a11y: --act requires =profile, =offline, or =empty" >&2; exit 2 ;;
       -*) echo "porthole check-a11y: unknown option: $1" >&2; usage ;;
       *) break ;;
     esac
@@ -641,31 +730,20 @@ cmd_check_a11y() {
   [ -z "$_crecord" ] || [ -d "$_crecord" ] || { echo "porthole check-a11y: no such directory: $_crecord" >&2; exit 2; }
   . "$ENGINE/bin/porthole-spec-lib.sh"
   _cspec=$(check_find_spec "$1") || { echo "porthole check-a11y: no installed app or container spec for '$1'" >&2; exit 2; }
-  NAME= SLUG= CONTAINER=
+  NAME= SLUG= CONTAINER= IMAGE= VOLUME=
   # shellcheck disable=SC1090
   . "$_cspec"
   [ -n "$CONTAINER" ] || { echo "porthole check-a11y: spec missing CONTAINER: $_cspec" >&2; exit 2; }
+  : "${SLUG:=$(basename "$_cspec" .container)}"
   _who="${NAME:-$CONTAINER}"
   spec_docker_env
-  spec_up "$_who" "$CONTAINER" || exit 2
-  # The viewer: the bundle's own Porthole, as `Porthole --launch <launcher>` (the viewer first, the launcher
-  # its child) or, from a launcher run directly, `Porthole <socket>`; the launcher itself is `sh`, not it.
   _cbundle=$(cd "$(dirname "$_cspec")/../.." && pwd)
   _cre=$(printf '%s' "$_cbundle/Contents/MacOS/Porthole" | sed 's/[][\.*^$+?(){}|]/\\&/g')
-  _check_viewer=$(pgrep -f "^$_cre( |\$)" 2>/dev/null | head -1 || true)
-  [ -n "$_check_viewer" ] || { echo "$_who's viewer isn't running; open it first." >&2; exit 2; }
   _check_reader="$_cbundle/Contents/MacOS/porthole-a11y-reader"
   [ -x "$_check_reader" ] || { echo "$_who has no accessibility reader; reinstall Porthole and re-run porthole materialize." >&2; exit 2; }
-  bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$CONTAINER" test -f /usr/local/lib/porthole_a11y_check.py \
-    || { echo "$_who's container predates the accessibility check; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
 
-  _check_tmp=$(mktemp -d "${TMPDIR:-/tmp}/porthole-check.XXXXXX") || exit 2
-  _check_mode= _check_pid=
-  trap check_cleanup EXIT
-  trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
-  # Observe is set before the dump, so the check's own questions to the viewer press nothing, and again
-  # after it, which empties the question log of them. Any failure ends the run; 3 (not allowed to use
-  # accessibility) and 4 (the walk won't take the screen) are passed on, the reader having said why.
+  # Any failure ends the run; 3 (not allowed to use accessibility) and 4 (the walk won't take the
+  # screen) are passed on, the reader having said why.
   check_step() {  # SECONDS OUTFILE ARG...
     check_reader "$@" || {
       _crc=$?
@@ -679,13 +757,145 @@ cmd_check_a11y() {
     }
   }
   _ct=${PORTHOLE_CHECK_TIMEOUT:-30} _cdt=${PORTHOLE_CHECK_DUMP_TIMEOUT:-180}
-  # Off is owed from the moment observe is asked: a call that times out or is interrupted may have
-  # been heard. Only the reader saying it isn't trusted (3) means nothing was set.
-  _check_mode=1 _check_first=1
-  check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" observe
-  _check_first=
+  _check_mode= _check_pid= _check_act_viewer= _check_act_ctr= _check_act_temp_vol= _check_act_sock_tag= _check_act_a11y_sock=
+
+  if [ -z "$_cact" ]; then
+    spec_up "$_who" "$CONTAINER" || exit 2
+    # The viewer: the bundle's own Porthole, as `Porthole --launch <launcher>` (the viewer first, the launcher
+    # its child) or, from a launcher run directly, `Porthole <socket>`; the launcher itself is `sh`, not it.
+    _check_viewer=$(pgrep -f "^$_cre( |\$)" 2>/dev/null | head -1 || true)
+    [ -n "$_check_viewer" ] || { echo "$_who's viewer isn't running; open it first." >&2; exit 2; }
+    bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$CONTAINER" test -f /usr/local/lib/porthole_a11y_check.py \
+      || { echo "$_who's container predates the accessibility check; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
+    _check_ctr=$CONTAINER
+    _cmode=observe
+    _cmeta='{}'
+    _check_tmp=$(mktemp -d "${TMPDIR:-/tmp}/porthole-check.XXXXXX") || exit 2
+    trap check_cleanup EXIT
+    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+    # Off is owed from the moment observe is asked: a call that times out or is interrupted may have
+    # been heard. Only the reader saying it isn't trusted (3) means nothing was set.
+    _check_mode=1 _check_first=1
+    check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" "$_cmode"
+    _check_first=
+  else
+    _clauncher="$_cbundle/Contents/Resources/bin/$SLUG"
+    [ -x "$_clauncher" ] || { echo "$_who has no launcher at $_clauncher; re-run porthole materialize." >&2; exit 2; }
+    [ -n "$IMAGE" ] || { echo "porthole check-a11y: spec missing IMAGE: $_cspec" >&2; exit 2; }
+    if [ "$_cact" = offline ]; then
+      _ur=$(bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>&1) || true
+      if printf '%s\n' "$_ur" | spec_docker_unreachable; then
+        echo "$_who can't be reached: the Docker VM isn't answering (check Container Tools)." >&2
+        exit 2
+      fi
+      if [ "$_ur" = true ]; then
+        echo "$_who is running; quit it before checking offline." >&2
+        exit 2
+      fi
+      _uv=$(pgrep -f "^$_cre( |\$)" 2>/dev/null | head -1 || true)
+      if [ -n "$_uv" ]; then
+        echo "$_who's viewer is open; close it before checking offline." >&2
+        exit 2
+      fi
+      [ -n "$VOLUME" ] || { echo "porthole check-a11y: spec missing VOLUME: $_cspec" >&2; exit 2; }
+      bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker volume inspect "$VOLUME" >/dev/null 2>&1 \
+        || { echo "$_who has no data volume ($VOLUME) to copy." >&2; exit 2; }
+    fi
+    _cctr="$CONTAINER-check"
+    _cnet=
+    _ctd=${TMPDIR:-/tmp}; _ctd=${_ctd%/}
+    _ca11y_sock="$_ctd/$SLUG-check-a11y.sock"
+    _cenvprefix=$(printf '%s' "$SLUG" | tr '[:lower:]-' '[:upper:]_')
+    case "$_cenvprefix" in [0-9]*) _cenvprefix="_$_cenvprefix" ;; esac
+    bounded 30 docker rm -f "$_cctr" >/dev/null 2>&1 || true
+    cleanup_check_leftovers
+    _check_tmp=$(mktemp -d "$_ctd/porthole-check.XXXXXX") || exit 2
+    trap check_cleanup EXIT
+    trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+    case "$_cact" in
+      profile)
+        _cvol="$SLUG-check-profile"
+        bounded 30 docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" "$_cvol" >/dev/null \
+          || { echo "porthole check-a11y: couldn't create profile volume $_cvol" >&2; exit 2; }
+        ;;
+      empty)
+        _cvol="$SLUG-check-empty-$$"
+        _check_act_temp_vol=$_cvol
+        bounded 30 docker volume create --label "$SLUG_LABEL=$SLUG" --label "porthole.check=1" "$_cvol" >/dev/null \
+          || { echo "porthole check-a11y: couldn't create temporary volume $_cvol" >&2; exit 2; }
+        ;;
+      offline)
+        _cvol="$SLUG-check-offline-$$"
+        _check_act_temp_vol=$_cvol
+        _cnet=none
+        bounded 30 docker volume create --label "$SLUG_LABEL=$SLUG" --label "porthole.check=1" "$_cvol" >/dev/null \
+          || { echo "porthole check-a11y: couldn't create temporary volume $_cvol" >&2; exit 2; }
+        bounded "${PORTHOLE_CHECK_COPY_TIMEOUT:-120}" docker run --rm \
+          -v "$VOLUME:/from:ro" -v "$_cvol:/to" --entrypoint cp "$IMAGE" -a /from/. /to/ >/dev/null \
+          || { echo "porthole check-a11y: couldn't copy $_who's data volume" >&2; exit 2; }
+        ;;
+    esac
+    _check_ctr=$_cctr
+    _check_act_ctr=$_cctr
+    _check_act_sock_tag=$_cctr
+    _check_act_a11y_sock=$_ca11y_sock
+    env \
+      "PORTHOLE_BIN=${PORTHOLE_BIN:-$ENGINE/bin/porthole}" \
+      "${_cenvprefix}_CONTAINER=$_cctr" \
+      "${_cenvprefix}_VOLUME=$_cvol" \
+      "${_cenvprefix}_NETWORK=$_cnet" \
+      "${_cenvprefix}_NO_RECOVER=1" \
+      "PORTHOLE_A11Y_SOCK=$_ca11y_sock" \
+      "PORTHOLE_CHECK_LABEL=porthole.check=1" \
+      "$_clauncher" </dev/null >"$_check_tmp/launch.out" 2>"$_check_tmp/launch.err" &
+    _check_act_viewer=$!
+    _cmode=act
+    _cmeta='{"mode":"act"}'
+    _launch_end=$(( $(date +%s) + ${PORTHOLE_CHECK_LAUNCH_TIMEOUT:-120} ))
+    _ctr_probed=
+    _check_viewer=
+    while :; do
+      if ! kill -0 "$_check_act_viewer" 2>/dev/null; then
+        cat "$_check_tmp/launch.err" >&2
+        echo "$_who's throwaway viewer stopped before opening." >&2
+        exit 2
+      fi
+      if [ -z "$_ctr_probed" ]; then
+        _cr=$(bounded 5 docker inspect -f '{{.State.Running}}' "$_cctr" 2>/dev/null || true)
+        if [ "$_cr" = true ]; then
+          bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$_cctr" test -f /usr/local/lib/porthole_a11y_check.py \
+            || { echo "$_who's container predates the accessibility check; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
+          _ctr_probed=1
+        fi
+      fi
+      if [ -n "$_ctr_probed" ]; then
+        _check_viewer=$_check_act_viewer
+        _check_mode=1 _check_first=1
+        if check_reader "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" "$_cmode"; then
+          _check_first=
+          break
+        else
+          _mrc=$?
+          _check_first=
+          if [ "$_mrc" -eq 3 ]; then _check_mode=; exit 3; fi
+          if [ "$_mrc" -eq 124 ]; then echo "$_who's viewer didn't answer" >&2; exit 2; fi
+          _check_mode=
+          _check_viewer=
+        fi
+      fi
+      [ "$(date +%s)" -lt "$_launch_end" ] || {
+        cat "$_check_tmp/launch.err" >&2
+        echo "$_who's throwaway viewer didn't open in time." >&2
+        exit 2
+      }
+      sleep 0.2
+    done
+  fi
+
+  # Observe/act is set before the dump, so the check's own questions to the viewer press nothing
+  # when observing, and again after it, which empties the question log of them.
   check_step "$_cdt" "$_check_tmp/dump" dump --pid "$_check_viewer"
-  check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" observe
+  check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" "$_cmode"
   # --walk: the viewer's stats just before (for what the walk cost), then the walk, which starts the
   # log afresh itself; the log read after it holds the walk's questions.
   if [ -n "$_cwalk" ]; then
@@ -694,7 +904,7 @@ cmd_check_a11y() {
     echo "This takes over the screen and VoiceOver for a few minutes. Ctrl-C stops it and puts everything back." >&2
     sleep "${PORTHOLE_CHECK_WALK_DELAY:-5}"
     _cgrace=300
-    check_step "${PORTHOLE_CHECK_WALK_TIMEOUT:-900}" "$_check_tmp/walk" walk --pid "$_check_viewer" --mode observe
+    check_step "${PORTHOLE_CHECK_WALK_TIMEOUT:-900}" "$_check_tmp/walk" walk --pid "$_check_viewer" --mode "$_cmode"
     _cgrace=
   fi
   check_step "$_ct" "$_check_tmp/log" log --pid "$_check_viewer"
@@ -705,7 +915,7 @@ cmd_check_a11y() {
   _check_mode=
   [ -z "$_crecord" ] || check_record
   {
-    printf '{"meta":{},"dump":'; cat "$_check_tmp/dump"
+    printf '{"meta":%s,"dump":' "$_cmeta"; cat "$_check_tmp/dump"
     printf ',"log":'; cat "$_check_tmp/log"
     if [ -n "$_cwalk" ]; then
       printf ',"walk":'; cat "$_check_tmp/walk"
@@ -714,7 +924,7 @@ cmd_check_a11y() {
     printf '}\n'
   } > "$_check_tmp/merged"
   _crc=0
-  docker exec -i "$CONTAINER" python3 /usr/local/lib/porthole_a11y_check.py --from-reader $_cjson \
+  docker exec -i "$_check_ctr" python3 /usr/local/lib/porthole_a11y_check.py --from-reader $_cjson \
     < "$_check_tmp/merged" || _crc=$?
   exit "$_crc"
 }

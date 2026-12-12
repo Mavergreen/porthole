@@ -17,6 +17,7 @@
 - (BOOL)isSettable:(NSString *)attribute of:(id)element;
 - (NSArray *)actionNamesOf:(id)element;
 - (BOOL)setValue:(id)value attribute:(NSString *)attribute of:(id)element;
+- (BOOL)performAction:(NSString *)action of:(id)element;
 // Questions that went unanswered in time so far.
 - (NSUInteger)timeouts;
 - (NSTimeInterval)now;

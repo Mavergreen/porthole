@@ -378,6 +378,16 @@ class Cli(unittest.TestCase):
         self.assertEqual(leak.returncode, 2)
         self.assertNotIn('Alice', leak.stdout + leak.stderr)
 
+    def test_from_reader_reports_no_echo_in_act_mode(self):
+        w = walk(step(1, 2, length=0, kind='keystroke'))
+        snap = json.loads(self.reader(self.window(), meta={'mode': 'act'}))
+        snap['walk'] = w
+        r = self.run_cli(json.dumps(snap), '--from-reader')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('no-echo 0 role=AXButton step=1 window=0', r.stdout)
+        self.assertNotIn('silent-step', r.stdout)
+        self.assertIn('mode: act', r.stdout)
+
 
 def question(n, q='AXRole', answer='string', **kw):
     """A question log entry, as the viewer keeps it (PortholeAccessibilityCheck questionLog)."""
@@ -387,10 +397,13 @@ def question(n, q='AXRole', answer='string', **kw):
     return e
 
 
-def step(n, at, length=12, questions=(), cpu_ms=3):
+def step(n, at, length=12, questions=(), cpu_ms=3, kind=None):
     """One step of the reader's walk: VoiceOver's cursor moved once, onto the element whose ref is `at`."""
-    return {'n': n, 'phrase_length': length, 'empty': length == 0, 'ref': ref(at) if at is not None else None,
-            'questions': list(questions), 'cpu_ms': cpu_ms}
+    d = {'n': n, 'phrase_length': length, 'empty': length == 0, 'ref': ref(at) if at is not None else None,
+         'questions': list(questions), 'cpu_ms': cpu_ms}
+    if kind is not None:
+        d['kind'] = kind
+    return d
 
 
 def walk(*steps, restored=True):
@@ -466,6 +479,25 @@ class Walk(unittest.TestCase):
             'service_questions': 30, 'requests': 6, 'requests_per_step': 3, 'cpu_ms': 40,
             'cpu_ms_per_step': 20, 'most_cpu_ms_in_a_step': 30, 'slowest_request_ms': 75, 'stalls': 1})
         self.assertEqual(check.cost_figures(walk(), before, before)['steps'], 0)
+
+    def test_a_silent_keystroke_is_no_echo_not_silent_step(self):
+        linux = tree(node('0', 'entry', 2, actions=[]))
+        outside = tree(node('0', 'AXTextField', 2, actions=[]), role='AXWindow')
+        w = walk(step(1, 2, length=0, kind='keystroke'),
+                 step(2, 2, length=1, kind='keystroke'),
+                 step(3, 2, length=0, kind='press'))
+        found = check.run_checks(linux, outside, None, KNOWN, walk=w)
+        self.assertEqual([(f['check'], f['path'], f['detail']) for f in found],
+                         [('silent-step', '0', {'step': 3, 'role': 'AXTextField'}),
+                          ('no-echo', '0', {'step': 1, 'role': 'AXTextField'})])
+        self.assertIn('no-echo', check.CHECK_NAMES)
+
+    def test_every_act_step_kind_is_allowed_and_unknown_kinds_are_refused(self):
+        linux, outside = self.trees()
+        for kind in ('move', 'press', 'keystroke', 'tab', 'menu'):
+            check.assert_walk_string_free(walk(step(1, 2, kind=kind)))
+        with self.assertRaises(ValueError):
+            check.assert_walk_string_free(walk(step(1, 2, kind='Alice')))
 
 
 def record(n, role, atspi_role, children=(), parent=None, **kw):

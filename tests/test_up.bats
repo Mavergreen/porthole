@@ -622,3 +622,52 @@ EOF
   run "$REPO/bin/porthole" up --image-only "$SPEC"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "up passes --network to docker run and honours container/volume/check overrides" {
+  fake_docker; make_spec
+  run env PORTHOLE_CONTAINER=demo-gui-check PORTHOLE_VOLUME=demo-check-offline \
+      PORTHOLE_CHECK_LABEL=porthole.check=1 \
+      "$REPO/bin/porthole" up --network none "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _r=$(grep '^docker run -d ' "$STUB_LOG")
+  [[ "$_r" == *"--name demo-gui-check"* ]] || { echo "$_r"; return 1; }
+  [[ "$_r" == *"--network none"* ]] || { echo "$_r"; return 1; }
+  [[ "$_r" == *"--label porthole.check=1"* ]] || { echo "$_r"; return 1; }
+  [[ "$_r" == *"-v demo-check-offline:/data"* ]] || { echo "$_r"; return 1; }
+  [[ "$_r" != *"--restart unless-stopped"* ]] || { echo "$_r"; return 1; }
+  [ -f "$FAKE/container.demo-gui-check" ]
+}
+
+@test "up removes stale porthole.check=1 leftovers without removing check-profile" {
+  fake_docker; make_spec
+  mv "$WORK/bin/docker" "$WORK/bin/docker.base"
+  cat > "$WORK/bin/docker" <<'SH'
+#!/bin/sh
+case "$1 $2" in
+  "ps -aq"|"ps -q")
+    printf 'docker %s\n' "$*" >> "$STUB_LOG"
+    case "$*" in *porthole.check=1*) [ "$1 $2" = "ps -aq" ] && [ -f "$FAKE/check-ctr" ] && cat "$FAKE/check-ctr" ;; esac
+    exit 0 ;;
+  "volume ls")
+    printf 'docker %s\n' "$*" >> "$STUB_LOG"
+    case "$*" in *porthole.check=1*) [ -f "$FAKE/check-vol" ] && cat "$FAKE/check-vol" ;; esac
+    exit 0 ;;
+  "volume rm")
+    printf 'docker %s\n' "$*" >> "$STUB_LOG"
+    rm -f "$FAKE/volume.$3"
+    exit 0 ;;
+esac
+exec "$(dirname "$0")/docker.base" "$@"
+SH
+  chmod +x "$WORK/bin/docker"
+  echo "demo-gui-check" > "$FAKE/check-ctr"
+  echo "demo-check-offline-99" > "$FAKE/check-vol"
+  touch "$FAKE/container.demo-gui-check" "$FAKE/volume.demo-check-offline-99" "$FAKE/volume.demo-check-profile"
+  echo false > "$FAKE/running.demo-gui-check"
+  run "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qx 'docker rm -f demo-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qx 'docker volume rm demo-check-offline-99' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  ! grep -q 'demo-check-profile' "$STUB_LOG" || false
+  [ -f "$FAKE/volume.demo-check-profile" ]
+}

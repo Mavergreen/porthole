@@ -52,3 +52,17 @@ NSArray *PortholeNavigationRestartCommand(pid_t pid, NSString *bundle, NSString 
         @"exec open \"$3\" --args --notification-navigation \"$4\" \"$5\"";
     return @[@"/bin/sh", @"-c", script, @"sh", [NSString stringWithFormat:@"%d", (int)pid], watcher, bundle, request, target];
 }
+
+static NSString *PortholeSocketPath(NSString *slug, NSDictionary *env, NSString *overrideKey, NSString *suffix) {
+    NSString *override = env[overrideKey];
+    if ([override isKindOfClass:[NSString class]] && override.length) return override;
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:[slug stringByAppendingString:suffix]];
+}
+
+NSString *PortholeAccessibilitySocketPath(NSString *slug, NSDictionary *env) {
+    return PortholeSocketPath(slug, env, @"PORTHOLE_A11Y_SOCK", @"-a11y.sock");
+}
+
+NSString *PortholeMenuSocketPath(NSString *slug, NSDictionary *env) {
+    return PortholeSocketPath(slug, env, @"PORTHOLE_MENU_SOCK", @"-menu.sock");
+}

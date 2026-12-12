@@ -504,5 +504,12 @@
   "size",
   "string",
   "value"
+ ],
+ "step_kinds": [
+  "keystroke",
+  "menu",
+  "move",
+  "press",
+  "tab"
  ]
 }

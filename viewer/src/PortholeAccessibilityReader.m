@@ -120,6 +120,11 @@ id PortholeReaderFoundationValue(CFTypeRef value) {
     [self note:error];
     return error == kAXErrorSuccess;
 }
+- (BOOL)performAction:(NSString *)action of:(id)element {
+    AXError error = AXUIElementPerformAction((AXUIElementRef)element, (CFStringRef)action);
+    [self note:error];
+    return error == kAXErrorSuccess;
+}
 - (NSTimeInterval)now { return [[NSProcessInfo processInfo] systemUptime]; }
 - (void)pause:(NSTimeInterval)seconds { [NSThread sleepForTimeInterval:seconds]; }
 @end

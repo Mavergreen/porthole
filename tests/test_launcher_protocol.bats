@@ -175,3 +175,27 @@ a11y_app() {  # a materialized-style root around a generated launcher for an acc
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *'{"t":"step","text":"Starting the Docker VM"}'* ]] || { echo "$output"; return 1; }
 }
+
+@test "the network and socket overrides reach up and the viewer" {
+  a11y_app
+  cat > "$WORK/viewer" <<'SH'
+#!/bin/sh
+printf 'VIEWER args=%s a11y=%s menu=%s\n' "$*" "${PORTHOLE_A11Y_SOCK:-}" "${PORTHOLE_MENU_SOCK:-}" >> "$STUB_LOG"
+SH
+  cat > "$WORK/porthole-follow" <<'SH'
+#!/bin/sh
+printf 'FOLLOW %s\n' "$*" >> "$STUB_LOG"
+SH
+  cp "$PORTHOLE_BIN" "$WORK/porthole"; cp "$(command -v s6-ipcserver)" "$WORK/s6-ipcserver"
+  chmod +x "$WORK/viewer" "$WORK/porthole-follow" "$WORK/porthole" "$WORK/s6-ipcserver"
+  run env S6_STUB_SLEEP=1 DOCKER_HOST=tcp://192.0.2.1:2376 TMPDIR="$WORK" \
+      DEMO_NO_RECOVER=1 PORTHOLE_READY_TRIES=1 PORTHOLE_BIN="$WORK/porthole" \
+      DEMO_VIEWER_BIN="$WORK/viewer" DEMO_NETWORK=none DEMO_CONTAINER=demo-gui-check \
+      DEMO_VOLUME=demo-check-profile PORTHOLE_A11Y_SOCK="$WORK/custom-a11y.sock" \
+      "$R/bin/demo" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qx "porthole up --network none $R/demo.container" "$PORTHOLE_LOG" || { cat "$PORTHOLE_LOG"; return 1; }
+  grep -qF "s6-ipcserver -a 0600 $WORK/custom-a11y.sock docker exec -i demo-gui-check s6-ipcclient /run/user/1000/porthole-a11y.sock s6-ioconnect" "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qF "VIEWER args=$WORK/porthole-demo-gui-check/demo-xpra.sock a11y=$WORK/custom-a11y.sock menu=$WORK/porthole-demo-gui-check/demo-menu.sock" "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  ! grep -q '^FOLLOW ' "$STUB_LOG" || false
+}

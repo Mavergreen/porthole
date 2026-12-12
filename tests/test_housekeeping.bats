@@ -105,6 +105,43 @@ state_demo() {
   ! grep -q '^demo-a11y ' "$FAKE/volumes" || return 1; grep -q '^other-gui-data ' "$FAKE/volumes"
 }
 
+@test "forget --delete-data removes the check-profile volume" {
+  hk_docker; state_demo
+  printf 'demo-check-profile demo\n' >> "$FAKE/volumes"
+  run "$REPO/bin/porthole" forget demo --delete-data
+  [ "$status" -eq 0 ]
+  ! grep -q '^demo-check-profile ' "$FAKE/volumes" || return 1; grep -q '^other-gui-data ' "$FAKE/volumes"
+}
+
+@test "cleanup removes stopped porthole.check=1 leftovers without removing check-profile" {
+  hk_docker
+  cat > "$WORK/bin/docker.wrap" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *"label=porthole.check=1"*)
+    printf 'docker %s\n' "$*" >> "$STUB_LOG"
+    case "$1 $2" in
+      "ps -aq") [ -f "$FAKE/check-ctr" ] && cat "$FAKE/check-ctr" ;;
+      "ps -q")  [ -f "$FAKE/check-running" ] && cat "$FAKE/check-running" ;;
+      "volume ls") [ -f "$FAKE/check-vol" ] && cat "$FAKE/check-vol" ;;
+    esac
+    exit 0 ;;
+esac
+exec "$(dirname "$0")/docker.orig" "$@"
+EOF
+  mv "$WORK/bin/docker" "$WORK/bin/docker.orig"
+  mv "$WORK/bin/docker.wrap" "$WORK/bin/docker"
+  chmod +x "$WORK/bin/docker"
+  echo "demo-gui-check" > "$FAKE/check-ctr"
+  echo "demo-check-empty-123" > "$FAKE/check-vol"
+  printf 'demo-check-empty-123 demo\ndemo-check-profile demo\n' > "$FAKE/volumes"
+  run sh -c 'PORTHOLE_LIB=1 PORTHOLE_SELF="$1"; . "$1"; porthole_cleanup' _ "$REPO/bin/porthole"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -q 'docker rm -f demo-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  ! grep -q '^demo-check-empty-123 ' "$FAKE/volumes" || false
+  grep -q '^demo-check-profile ' "$FAKE/volumes" || false
+}
+
 @test "forget with no flag and no terminal keeps the data" {
   hk_docker; state_demo
   run "$REPO/bin/porthole" forget demo </dev/null

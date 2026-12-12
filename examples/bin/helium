@@ -11,11 +11,20 @@ PATH="$PATH:${PORTHOLE_TOOLS_DIR:-/usr/local/mavergreen/bin}"; export PATH
 IMAGE="${HELIUM_IMAGE:-mavericks-helium}"
 CONTAINER="${HELIUM_CONTAINER:-helium-gui}"
 VOLUME="${HELIUM_VOLUME:-helium-gui-data}"
+NETWORK="${HELIUM_NETWORK:-}"
 PORT="${HELIUM_XPRA_PORT:-10003}"
 MACHINE="${HELIUM_MACHINE:-default}"
-TUNNEL_PID="${TMPDIR:-/tmp}/helium-xpra-tunnel.$PORT.pid"
+_tmpdir="${TMPDIR:-/tmp}"
+_tmpdir="${_tmpdir%/}"
+if [ "$CONTAINER" != "helium-gui" ]; then
+  _sockdir="$_tmpdir/porthole-$CONTAINER"
+  mkdir -p "$_sockdir" 2>/dev/null || true
+else
+  _sockdir="$_tmpdir"
+fi
+TUNNEL_PID="$_sockdir/helium-xpra-tunnel.$PORT.pid"
 # Mac-side end of the xpra Unix-socket bridge (the client connects here).
-XPRA_SOCK="${TMPDIR:-/tmp}/helium-xpra.sock"
+XPRA_SOCK="$_sockdir/helium-xpra.sock"
 CONFIG_DIR="${HELIUM_CONFIG_DIR:-$HOME/.config/porthole/helium}"
 REBUILD=0 PREPARE=0
 [ "${1:-}" = --rebuild ] && REBUILD=1
@@ -196,14 +205,20 @@ fi
 # Guard: both IPCSERVER (invoked) and ENGINE_BIN_DIR (prepended to PATH) are non-empty past here.
 { [ -n "$IPCSERVER" ] && [ -x "$IPCSERVER" ]; } \
   || die "the Porthole transport (s6-ipcserver) is missing -- reinstall Porthole"
-_up_flag=""; [ "$REBUILD" = 1 ] && _up_flag="--rebuild"; [ "$PREPARE" = 1 ] && _up_flag="--image-only"
+set --
+[ "$REBUILD" = 1 ] && set -- "$@" --rebuild
+[ "$PREPARE" = 1 ] && set -- "$@" --image-only
+[ -n "$NETWORK" ] && set -- "$@" --network "$NETWORK"
 # up's progress and errors reach the window directly (its stdout is ours); its stderr is kept for
 # the error's details. POSIX: file capture, not process substitution.
-_uperr=$(mktemp "${TMPDIR:-/tmp}/helium-up.XXXXXX")
+_uperr=$(mktemp "$_tmpdir/helium-up.XXXXXX")
 _uprc=0
 say_mark "up: start"
-# shellcheck disable=SC2086  # $_up_flag is intentionally unquoted (empty -> no arg)
-PORTHOLE_EXTRA_MOUNTS="${HELIUM_MOUNTS:-}" "$PORTHOLE" up $_up_flag "$SPEC" 2>"$_uperr" || _uprc=$?
+PORTHOLE_EXTRA_MOUNTS="${HELIUM_MOUNTS:-}" \
+  PORTHOLE_CONTAINER="${HELIUM_CONTAINER:-}" \
+  PORTHOLE_VOLUME="${HELIUM_VOLUME:-}" \
+  PORTHOLE_IMAGE="${HELIUM_IMAGE:-}" \
+  "$PORTHOLE" up "$@" "$SPEC" 2>"$_uperr" || _uprc=$?
 say_mark "up: done ($_uprc)"
 cat "$_uperr" >&2
 _tail=$(tail -n 6 "$_uperr" 2>/dev/null) || true; rm -f "$_uperr"
@@ -272,8 +287,8 @@ fi
 # sub-project) listens on /run/user/1000/porthole-menu.sock; here we only stand up the bridge. The
 # Mac end MUST match what the viewer dials: $TMPDIR/helium-menu.sock (== appDisplayName
 # lowercased). Its own pidfile so it tears down independently of the xpra tunnel.
-MENU_SOCK="${TMPDIR:-/tmp}/helium-menu.sock"
-MENU_TUNNEL_PID="${TMPDIR:-/tmp}/helium-menu-sock.$PORT.pid"
+MENU_SOCK="$_sockdir/helium-menu.sock"
+MENU_TUNNEL_PID="$_sockdir/helium-menu-sock.$PORT.pid"
 if ! bridge_current "$MENU_TUNNEL_PID"; then
   rm -f "$MENU_SOCK"
   PATH="$ENGINE_BIN_DIR:$PATH" "$IPCSERVER" "$MENU_SOCK" \
@@ -284,8 +299,8 @@ AUDIO_TUNNEL_PID=
 # The matching base starts this private app-user device broker as an Xpra child.
 # Older images keep playing their normal Xpra audio.
 if docker exec "$CONTAINER" test -f /usr/local/lib/porthole_device_session.py; then
-  AUDIO_SOCK="${TMPDIR:-/tmp}/helium-audio.sock"
-  AUDIO_TUNNEL_PID="${TMPDIR:-/tmp}/helium-audio-sock.$PORT.pid"
+  AUDIO_SOCK="$_sockdir/helium-audio.sock"
+  AUDIO_TUNNEL_PID="$_sockdir/helium-audio-sock.$PORT.pid"
   if ! bridge_current "$AUDIO_TUNNEL_PID"; then
     rm -f "$AUDIO_SOCK"
     (umask 077; exec env PATH="$ENGINE_BIN_DIR:$PATH" "$IPCSERVER" -a 0600 "$AUDIO_SOCK" \
@@ -300,7 +315,7 @@ say_mark "bridges: up"
 # app's own icon beats ICON_URL's at any size; hand the viewer the icon to wear when the bundle
 # isn't already wearing it, and the next materialize bakes it into the bundle for Finder.
 # Icons are best-effort: without the library (an older bundle, or examples/), skip them entirely.
-if [ -f "$_root/bin/porthole-icon-lib.sh" ]; then
+if [ "$CONTAINER" = "helium-gui" ] && [ -f "$_root/bin/porthole-icon-lib.sh" ]; then
   . "$_root/bin/porthole-icon-lib.sh"
   _sysicon="${PORTHOLE_ICON_CACHE:-/usr/local/mavergreen/var/porthole/icons}/helium.icns"
   _usericon="${PORTHOLE_USER_ICON_CACHE:-$HOME/Library/Caches/dev.mavergreen.porthole}/helium.icns"
@@ -347,14 +362,14 @@ _appbundle="$(cd "$_root/../.." && pwd)"
 # Quit. It relaunches via `open` on THIS .app, so the recovered viewer keeps this bundle's identity.
 # Spawned BEFORE the exec below (exec replaces this process). Guarded so recovery doesn't stack watchers.
 MARKER="${XPRA_SOCK%-xpra.sock}-viewer-lost"
-WATCH_PID="${TMPDIR:-/tmp}/helium-watch.$PORT.pid"
+WATCH_PID="$_sockdir/helium-watch.$PORT.pid"
 RW_ONDEMAND=""
 RW_ONDEMAND=1
 if [ -x "$_root/bin/porthole-recover-watch" ] && [ -z "${HELIUM_NO_RECOVER:-}" ] \
    && ! { [ -f "$WATCH_PID" ] && ps -p "$(cat "$WATCH_PID")" >/dev/null 2>&1; }; then
   RW_BIN="$_bin" RW_MARKER="$MARKER" RW_RELAUNCH="open \"$_appbundle\"" RW_PIDFILE="$WATCH_PID" \
   RW_ONDEMAND="$RW_ONDEMAND" RW_CONTAINER="$CONTAINER" \
-  RW_STOP_PIDS="$TUNNEL_PID $MENU_TUNNEL_PID ${AUDIO_TUNNEL_PID:-} ${CAMERA_TUNNEL_PID:-}" \
+  RW_STOP_PIDS="$TUNNEL_PID $MENU_TUNNEL_PID ${AUDIO_TUNNEL_PID:-} ${CAMERA_TUNNEL_PID:-} ${A11Y_TUNNEL_PID:-}" \
   nohup "$_root/bin/porthole-recover-watch" </dev/null >/dev/null 2>&1 3>&- 7>&- &
 fi
 
@@ -362,10 +377,12 @@ fi
 # (bin/porthole-follow). The viewer is this process after the exec below, or, under the Porthole
 # protocol, the Porthole that ran us. The follower keeps one per app itself.
 _viewer_pid=$$; [ "${PORTHOLE_PROTOCOL:-}" = 1 ] && _viewer_pid=$PPID
-if [ -x "$ENGINE_BIN_DIR/porthole-follow" ]; then
+if [ "$CONTAINER" = "helium-gui" ] && [ -x "$ENGINE_BIN_DIR/porthole-follow" ]; then
   nohup "$ENGINE_BIN_DIR/porthole-follow" "$SPEC" "$_viewer_pid" </dev/null >/dev/null 2>&1 3>&- 7>&- &
 fi
 
+[ -z "${PORTHOLE_A11Y_SOCK:-}" ] || export PORTHOLE_A11Y_SOCK
+[ "$CONTAINER" = "helium-gui" ] || { PORTHOLE_MENU_SOCK="$MENU_SOCK"; export PORTHOLE_MENU_SOCK; }
 if [ "${PORTHOLE_PROTOCOL:-}" = 1 ]; then
   say_ready "$XPRA_SOCK" "${PORTHOLE_APP_ICON:-}" "$(docker image inspect --format '{{.Id}}' "$IMAGE" 2>/dev/null || true)"
   exit 0

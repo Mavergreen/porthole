@@ -12,30 +12,94 @@ load test_helper
 REPO="$BATS_TEST_DIRNAME/.."
 
 setup() {
-  WORK="$(mktemp -d "${TMPDIR:-/tmp}/check-a11y.XXXXXX")"
+  _td=${TMPDIR:-/tmp}
+  WORK="$(mktemp -d "${_td%/}/check-a11y.XXXXXX")"
   export STUB_DIR="$WORK/stub" STUB_LOG="$WORK/stub/log"
   mkdir -p "$STUB_DIR" "$WORK/bin"; : > "$STUB_LOG"
   APPS="$WORK/Applications"; export BUNDLE; BUNDLE="$APPS/Linux Demo.app"
-  mkdir -p "$BUNDLE/Contents/Resources" "$BUNDLE/Contents/MacOS"
+  mkdir -p "$BUNDLE/Contents/Resources/bin" "$BUNDLE/Contents/MacOS"
   cat > "$BUNDLE/Contents/Resources/demo.container" <<'SPEC'
 NAME='Linux Demo'
 SLUG='demo'
 CONTAINER='demo-gui'
+IMAGE='mavericks-demo'
+VOLUME='demo-gui-data'
 SPEC
   cp "$BATS_TEST_DIRNAME/stubs/porthole-a11y-reader" "$BUNDLE/Contents/MacOS/porthole-a11y-reader"
+  cat > "$BUNDLE/Contents/Resources/bin/demo" <<'LAUNCHER'
+#!/bin/sh
+printf 'launcher DEMO_CONTAINER=%s DEMO_VOLUME=%s DEMO_NETWORK=%s PORTHOLE_A11Y_SOCK=%s PORTHOLE_CHECK_LABEL=%s\n' \
+  "${DEMO_CONTAINER:-}" "${DEMO_VOLUME:-}" "${DEMO_NETWORK:-}" "${PORTHOLE_A11Y_SOCK:-}" "${PORTHOLE_CHECK_LABEL:-}" >> "$STUB_LOG"
+[ -f "$STUB_DIR/launcher-fails" ] && { echo "launch failed" >&2; exit 1; }
+[ -n "${DEMO_CONTAINER:-}" ] && : > "$STUB_DIR/running.${DEMO_CONTAINER}"
+if [ -n "${DEMO_VOLUME:-}" ]; then
+  printf '%s\n' "${DEMO_VOLUME}" > "$STUB_DIR/seen-volume"
+  : > "$STUB_DIR/vol.${DEMO_VOLUME}"
+fi
+_td=${TMPDIR:-/tmp}
+exec "$BUNDLE/Contents/MacOS/Porthole" "${_td%/}/${DEMO_CONTAINER:-demo-gui}-xpra.sock"
+LAUNCHER
+  cat > "$BUNDLE/Contents/MacOS/Porthole" <<'VIEWER'
+#!/bin/sh
+printf 'viewer %s\n' "$*" >> "$STUB_LOG"
+echo $$ > "$STUB_DIR/throwaway-viewer.pid"
+trap ': > "$STUB_DIR/throwaway-viewer-quit"; exit 0' TERM
+while :; do /bin/sleep 0.1; done
+VIEWER
+  chmod 755 "$BUNDLE/Contents/Resources/bin/demo" "$BUNDLE/Contents/MacOS/Porthole"
   SPEC="$BUNDLE/Contents/Resources/demo.container"
   cat > "$WORK/bin/docker" <<'SH'
 #!/bin/sh
 printf 'docker %s\n' "$*" >> "$STUB_LOG"
 case "$*" in
-  "inspect -f {{.State.Running}} demo-gui") [ -f "$STUB_DIR/stopped" ] && echo false || echo true ;;
+  "info") exit 0 ;;
+  "inspect -f {{.State.Running}} demo-gui"|"container inspect -f {{.State.Running}} demo-gui")
+    [ -f "$STUB_DIR/stopped" ] && echo false || echo true ;;
+  "inspect -f {{.State.Running}} demo-gui-check"|"container inspect -f {{.State.Running}} demo-gui-check")
+    [ -f "$STUB_DIR/running.demo-gui-check" ] && echo true || echo false ;;
+  "volume inspect demo-gui-data")
+    [ -f "$STUB_DIR/no-data-vol" ] && exit 1; exit 0 ;;
+  "volume create "*)
+    eval "_v=\${$#}"
+    : > "$STUB_DIR/vol.$_v"
+    _lbl=""
+    while [ $# -gt 1 ]; do
+      case "$1" in --label) _lbl="$_lbl $2"; shift 2 ;; *) shift ;; esac
+    done
+    printf '%s%s\n' "$_v" "$_lbl" >> "$STUB_DIR/volumes" ;;
+  "volume rm "*)
+    eval "_v=\${$#}"
+    rm -f "$STUB_DIR/vol.$_v"
+    if [ -f "$STUB_DIR/volumes" ]; then
+      grep -v "^$_v " "$STUB_DIR/volumes" > "$STUB_DIR/volumes.t" 2>/dev/null || true
+      mv "$STUB_DIR/volumes.t" "$STUB_DIR/volumes"
+    fi ;;
+  "volume ls "*)
+    if [ -f "$STUB_DIR/volumes" ]; then
+      case "$*" in
+        *porthole.check=1*) grep 'porthole\.check=1' "$STUB_DIR/volumes" | awk '{print $1}' ;;
+        *porthole.slug=*)
+          _args="$*"
+          _s=${_args##*porthole.slug=}
+          _s=${_s%% *}
+          grep "porthole\\.slug=$_s" "$STUB_DIR/volumes" | awk '{print $1}' ;;
+      esac
+    fi ;;
+  "ps "*) : ;;
+  "rm -f "*)
+    eval "_c=\${$#}"
+    rm -f "$STUB_DIR/running.$_c" ;;
+  "run --rm "*--entrypoint\ cp*)
+    [ -f "$STUB_DIR/copy-hangs" ] && { echo $$ > "$STUB_DIR/copy-pid"; exec /bin/sleep 600; }
+    [ -f "$STUB_DIR/copy-fails" ] && exit 1
+    exit 0 ;;
   *"test -f /usr/local/lib/porthole_a11y_check.py") [ -f "$STUB_DIR/old-image" ] && exit 1; exit 0 ;;
   *"porthole_a11y_check.py --scramble")
     cat > "$STUB_DIR/raw"
     [ -f "$STUB_DIR/old-scramble" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
     echo '{"records":[{"label":"xxx","ref":":1.1/node/0"}],"window":{"size":[800,600]}}'
     echo '{"records":[{"label":"xx","ref":":1.1/node/0"}],"window":{"size":[10,10]}}' ;;
-  "exec -i demo-gui python3 /usr/local/lib/porthole_a11y_check.py"*)
+  "exec -i "*" python3 /usr/local/lib/porthole_a11y_check.py"*)
     cat > "$STUB_DIR/merged"; echo "the report"; exit "$(cat "$STUB_DIR/report-exit" 2>/dev/null || echo 0)" ;;
 esac
 SH
@@ -320,4 +384,102 @@ reader mode off" ]
   [ "$_rc" -eq 130 ]
   [ -f "$STUB_DIR/walk-restored" ]
   [ "$(readerlog | tail -1)" = "reader mode off" ]
+}
+
+@test "unknown --act mode is refused" {
+  run "$PORTHOLE" check-a11y --act=bogus demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown --act mode"* ]] || false
+}
+
+@test "offline refuses while the app is open" {
+  # Container running (even with no viewer) -> refused.
+  : > "$STUB_DIR/no-viewer"
+  run "$PORTHOLE" check-a11y --act=offline demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"checking offline"* ]] || false
+  ! grep -q '^launcher ' "$STUB_LOG" || false
+  ! grep -q -- '--entrypoint cp' "$STUB_LOG" || false
+  # Container stopped, viewer still open -> refused.
+  : > "$STUB_DIR/stopped"
+  rm -f "$STUB_DIR/no-viewer"
+  run "$PORTHOLE" check-a11y --act=offline demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"checking offline"* ]] || false
+  ! grep -q '^launcher ' "$STUB_LOG" || false
+  ! grep -q -- '--entrypoint cp' "$STUB_LOG" || false
+}
+
+@test "offline copies, runs with no network, and removes the copy" {
+  : > "$STUB_DIR/stopped"
+  : > "$STUB_DIR/no-viewer"
+  run "$PORTHOLE" check-a11y --act=offline demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "the report" ]
+  _copyvol=$(cat "$STUB_DIR/seen-volume")
+  [ -n "$_copyvol" ]
+  grep -qE "^docker run --rm -v demo-gui-data:/from:ro -v $_copyvol:/to --entrypoint cp mavericks-demo -a /from/\\. /to/\$" "$STUB_LOG" || false
+  grep -qF "launcher DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=$_copyvol DEMO_NETWORK=none PORTHOLE_A11Y_SOCK=$WORK/demo-check-a11y.sock PORTHOLE_CHECK_LABEL=porthole.check=1" "$STUB_LOG" || false
+  _vpid=$(cat "$STUB_DIR/throwaway-viewer.pid")
+  [ "$(grep '^reader ' "$STUB_LOG" | sed "s/ --pid $_vpid//")" = "reader mode act
+reader dump
+reader mode act
+reader log
+reader mode off" ]
+  grep -q "^docker exec -i demo-gui-check python3 /usr/local/lib/porthole_a11y_check.py --from-reader\$" "$STUB_LOG" || false
+  [ -f "$STUB_DIR/throwaway-viewer-quit" ]
+  ! kill -0 "$_vpid" 2>/dev/null || false
+  grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
+  grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
+  ! grep -q 'demo-gui ' "$STUB_LOG" || false
+  ! grep -q 'volume rm demo-gui-data' "$STUB_LOG" || false
+}
+
+@test "Ctrl-C during act removes container, volume and viewer" {
+  : > "$STUB_DIR/stopped"
+  : > "$STUB_DIR/no-viewer"
+  : > "$STUB_DIR/walk-hangs"
+  PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --act=empty --walk demo >"$WORK/out" 2>&1 &
+  _pid=$!
+  for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; /bin/sleep 0.1; done
+  [ -f "$STUB_DIR/walk-started" ]
+  kill -INT "$_pid"
+  _rc=0; wait "$_pid" || _rc=$?
+  [ "$_rc" -eq 130 ]
+  [ -f "$STUB_DIR/walk-restored" ]
+  _copyvol=$(cat "$STUB_DIR/seen-volume")
+  _vpid=$(cat "$STUB_DIR/throwaway-viewer.pid")
+  [ -f "$STUB_DIR/throwaway-viewer-quit" ]
+  ! kill -0 "$_vpid" 2>/dev/null || false
+  grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
+  grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+}
+
+@test "profile keeps its volume; forget --delete-data removes it" {
+  run "$PORTHOLE" check-a11y --act=profile demo
+  [ "$status" -eq 0 ]
+  [ "$(cat "$STUB_DIR/seen-volume")" = "demo-check-profile" ]
+  grep -qF "launcher DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=demo-check-profile DEMO_NETWORK= PORTHOLE_A11Y_SOCK=$WORK/demo-check-a11y.sock PORTHOLE_CHECK_LABEL=porthole.check=1" "$STUB_LOG" || false
+  grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
+  ! grep -q "docker volume rm demo-check-profile" "$STUB_LOG" || false
+  [ -f "$STUB_DIR/vol.demo-check-profile" ]
+  run "$PORTHOLE" forget demo --delete-data
+  [ "$status" -eq 0 ]
+  grep -q "docker volume rm demo-check-profile" "$STUB_LOG" || false
+  [ ! -f "$STUB_DIR/vol.demo-check-profile" ]
+}
+
+@test "empty runs with a fresh temporary volume and removes it" {
+  run "$PORTHOLE" check-a11y --act=empty demo
+  [ "$status" -eq 0 ]
+  [ "$output" = "the report" ]
+  _copyvol=$(cat "$STUB_DIR/seen-volume")
+  [[ "$_copyvol" == demo-check-empty-* ]] || false
+  grep -qF "launcher DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=$_copyvol DEMO_NETWORK= PORTHOLE_A11Y_SOCK=$WORK/demo-check-a11y.sock PORTHOLE_CHECK_LABEL=porthole.check=1" "$STUB_LOG" || false
+  grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
+  grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
 }
