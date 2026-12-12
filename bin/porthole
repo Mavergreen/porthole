@@ -768,6 +768,18 @@ check_settle() {
     sleep "${PORTHOLE_CHECK_SETTLE_EVERY:-3}"
   done
 }
+# The protocol check-a11y speaks to the check module in the app's image (porthole_a11y_check.py's
+# CHECK_PROTOCOL): bump it with that one whenever what the reader sends in or the module prints changes shape.
+CHECK_PROTOCOL=1
+# An image whose module is missing, doesn't know --protocol or speaks another is told to rebuild, before any dump.
+check_protocol() {
+  _cpv=
+  if bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$1" python3 /usr/local/lib/porthole_a11y_check.py --protocol >/dev/null; then
+    _cpv=$_bout
+  fi
+  [ "$_cpv" = "$CHECK_PROTOCOL" ] \
+    || { echo "$_who's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $_cspec" >&2; exit 2; }
+}
 # --record: the reader's records scrambled in the container, a fixture a line, each to its own file.
 check_record() {
   _crc=0
@@ -837,8 +849,7 @@ cmd_check_a11y() {
     # its child) or, from a launcher run directly, `Porthole <socket>`; the launcher itself is `sh`, not it.
     _check_viewer=$(pgrep -f "^$_cre( |\$)" 2>/dev/null | head -1 || true)
     [ -n "$_check_viewer" ] || { echo "$_who's viewer isn't running; open it first." >&2; exit 2; }
-    bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$CONTAINER" test -f /usr/local/lib/porthole_a11y_check.py \
-      || { echo "$_who's container predates the accessibility check; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
+    check_protocol "$CONTAINER"
     _check_ctr=$CONTAINER
     _cmode=observe
     _cmeta='{}'
@@ -948,8 +959,7 @@ cmd_check_a11y() {
       if [ -z "$_ctr_probed" ]; then
         _cr=$(bounded 5 docker inspect -f '{{.State.Running}}' "$_cctr" 2>/dev/null || true)
         if [ "$_cr" = true ]; then
-          bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$_cctr" test -f /usr/local/lib/porthole_a11y_check.py \
-            || { echo "$_who's container predates the accessibility check; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
+          check_protocol "$_cctr"
           _ctr_probed=1
         fi
       fi

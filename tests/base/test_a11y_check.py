@@ -305,6 +305,21 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 2, bad)
             self.assertNotIn('Alice', r.stdout + r.stderr)
 
+    def test_protocol_flag_prints_the_protocol_number_alone(self):
+        r = self.run_cli('', '--protocol')
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '%d\n' % check.CHECK_PROTOCOL, ''))
+        self.assertIsInstance(check.CHECK_PROTOCOL, int)
+
+    def test_bad_snapshot_names_the_exception_class_and_message_but_no_input(self):
+        r = self.run_cli(json.dumps({'linux': tree(node('0', 'Alice', 2))}))
+        self.assertEqual(r.returncode, 2)
+        self.assertRegex(r.stderr, r'^bad snapshot( at path [0-9/(window)]*)?: [A-Za-z]+(: .*)?\n$')
+        self.assertNotIn('Alice', r.stdout + r.stderr)
+        r = self.run_cli('[]')
+        self.assertRegex(r.stderr, r'^bad snapshot: ValueError: shape\n$')
+        r = self.run_cli('not json')
+        self.assertRegex(r.stderr, r'^bad snapshot: (JSONDecodeError|ValueError): ')
+
     def test_cli_json_output(self):
         r = self.run_cli(self.snapshot(outside=tree(node('0', 'AXButton', 2), role='AXWindow')), '--json')
         self.assertEqual(r.returncode, 1)

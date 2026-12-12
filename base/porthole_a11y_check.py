@@ -13,6 +13,7 @@ puts a label where a name-free field is expected is refused (assert_string_free)
 report prints can be user content.
 
 Usage:  python3 porthole_a11y_check.py [--json] [--from-reader] < snapshot.json
+        python3 porthole_a11y_check.py --protocol
         python3 porthole_a11y_check.py --scramble < records.json
 stdin is {"meta", "linux", "outside", "inside", "walk", "cost"}; exits 1 with any finding, 0 with
 none, 2 on bad input. With --from-reader, stdin is what `porthole check-a11y` assembles from the
@@ -58,6 +59,12 @@ ATTRS = frozenset(VOCAB['ax_attributes'])
 QUESTIONS = frozenset(VOCAB['ax_attributes'] + VOCAB['ax_actions'] + ['other'])
 LOG_WORDS = frozenset(VOCAB['log_words'])
 WORDS = frozenset(w for v in VOCAB.values() for w in v)
+
+# The stamp `porthole check-a11y` compares before it dumps or walks anything: bin/porthole carries the
+# number it speaks (CHECK_PROTOCOL there) and the app's image carries this one, printed by --protocol.
+# Bump both whenever what the reader sends in (--from-reader's input) or what this module prints
+# changes shape, so an image that predates the change is told to rebuild, not walked for minutes.
+CHECK_PROTOCOL = 1
 
 CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
                'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
@@ -753,6 +760,9 @@ def _scramble_reader(snap, seed=None):
 
 def main(argv, stdin, stdout, stderr):
     args = argv[1:]
+    if args == ['--protocol']:
+        stdout.write('%d\n' % CHECK_PROTOCOL)
+        return 0
     if args == ['--scramble']:
         try:
             fixtures = _scramble_reader(json.load(stdin))
@@ -763,7 +773,7 @@ def main(argv, stdin, stdout, stderr):
             stdout.write(json.dumps(f, ensure_ascii=False, sort_keys=True) + '\n')
         return 0
     if any(a not in ('--json', '--from-reader') for a in args):
-        stderr.write('usage: porthole_a11y_check.py [--json] [--from-reader] | --scramble\n')
+        stderr.write('usage: porthole_a11y_check.py [--json] [--from-reader] | --scramble | --protocol\n')
         return 2
     try:
         snap = json.load(stdin)
@@ -784,7 +794,10 @@ def main(argv, stdin, stdout, stderr):
         text = format_report(meta, findings, extra)
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         where = e.args[0] if isinstance(e, ValueError) and e.args and re.fullmatch(r'[0-9/]*', str(e.args[0])) else None
-        stderr.write('bad snapshot%s\n' % (' at path ' + (where or '(window)') if where is not None else ''))
+        # The class and message of a shape error name fields and types, never a value from the input.
+        said = '' if where is not None else (': %s' % e if str(e) else '')
+        stderr.write('bad snapshot%s: %s%s\n' % (' at path ' + (where or '(window)') if where is not None else '',
+                                                 type(e).__name__, said))
         return 2
     if '--json' in args:
         stdout.write(json.dumps({'meta': meta, 'findings': findings, 'extra': extra}, sort_keys=True) + '\n')

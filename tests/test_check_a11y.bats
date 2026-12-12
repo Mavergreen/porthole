@@ -110,7 +110,11 @@ case "$*" in
     fi
     [ -f "$STUB_DIR/copy-fails" ] && exit 1
     exit 0 ;;
-  *"test -f /usr/local/lib/porthole_a11y_check.py") [ -f "$STUB_DIR/old-image" ] && exit 1; exit 0 ;;
+  *"python3 /usr/local/lib/porthole_a11y_check.py --protocol")
+    [ -f "$STUB_DIR/old-image" ] && exit 1   # no module in the image
+    [ -f "$STUB_DIR/no-protocol" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
+    [ -f "$STUB_DIR/other-protocol" ] && { echo 99; exit 0; }
+    echo 1 ;;
   *"test -S /run/user/1000/porthole-a11y.sock") [ -f "$STUB_DIR/no-a11y-service" ] && exit 1; exit 0 ;;
   *"porthole_a11y_check.py --scramble")
     cat > "$STUB_DIR/raw"
@@ -191,12 +195,43 @@ readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
   grep -q '^reader mode --pid 4242 observe$' "$STUB_LOG" || false
 }
 
-@test "an old image is told to rebuild" {
+@test "an old image is told to rebuild, before any dump" {
   : > "$STUB_DIR/old-image"
   run "$PORTHOLE" check-a11y demo
   [ "$status" -eq 2 ]
-  [ "$output" = "Linux Demo's container predates the accessibility check; rebuild with: porthole up --rebuild $SPEC" ]
+  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ]
   ! grep -q '^reader ' "$STUB_LOG" || false
+}
+
+@test "an image whose check module doesn't know --protocol is told to rebuild, before any dump" {
+  : > "$STUB_DIR/no-protocol"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ]
+  ! grep -q '^reader ' "$STUB_LOG" || false
+}
+
+@test "an image speaking another protocol is told to rebuild, before any dump" {
+  : > "$STUB_DIR/other-protocol"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ]
+  ! grep -q '^reader ' "$STUB_LOG" || false
+}
+
+@test "an image speaking the same protocol is checked" {
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ]
+  grep -q '^docker exec demo-gui python3 /usr/local/lib/porthole_a11y_check.py --protocol$' "$STUB_LOG" || false
+}
+
+@test "--act with an image speaking another protocol is told to rebuild and leaves nothing" {
+  : > "$STUB_DIR/other-protocol"
+  run "$PORTHOLE" check-a11y --act=empty demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC"* ]] || false
+  ! grep -q '^reader dump' "$STUB_LOG" || false
+  grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
 }
 
 @test "the app may be named by its name, in any case, or by its spec" {
