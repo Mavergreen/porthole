@@ -28,6 +28,7 @@ SPEC
   cp "$BATS_TEST_DIRNAME/stubs/porthole-a11y-reader" "$BUNDLE/Contents/MacOS/porthole-a11y-reader"
   cat > "$BUNDLE/Contents/Resources/bin/demo" <<'LAUNCHER'
 #!/bin/sh
+# The real launcher passes PORTHOLE_CONTAINER=... and PORTHOLE_VOLUME=... on to `porthole up`.
 printf 'launcher DEMO_CONTAINER=%s DEMO_VOLUME=%s DEMO_NETWORK=%s PORTHOLE_A11Y_SOCK=%s PORTHOLE_CHECK_LABEL=%s\n' \
   "${DEMO_CONTAINER:-}" "${DEMO_VOLUME:-}" "${DEMO_NETWORK:-}" "${PORTHOLE_A11Y_SOCK:-}" "${PORTHOLE_CHECK_LABEL:-}" >> "$STUB_LOG"
 [ -f "$STUB_DIR/launcher-fails" ] && { echo "launch failed" >&2; exit 1; }
@@ -426,6 +427,17 @@ reader mode off" ]
   [[ "$output" == *"checking offline"* ]] || false
   ! grep -q '^launcher ' "$STUB_LOG" || false
   ! grep -q -- '--entrypoint cp' "$STUB_LOG" || false
+}
+
+@test "--act refuses a launcher that predates the container/volume pass-through, touching nothing" {
+  : > "$STUB_DIR/stopped"
+  : > "$STUB_DIR/no-viewer"
+  printf '#!/bin/sh\nPORTHOLE_EXTRA_MOUNTS=x "$PORTHOLE" up "$SPEC"\n' > "$BUNDLE/Contents/Resources/bin/demo"
+  run "$PORTHOLE" check-a11y --act=offline demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"launcher predates throwaway checks; re-run porthole materialize."* ]] || false
+  ! grep -qE '^docker (volume create|run|start)' "$STUB_LOG" || false
+  ! grep -q '^launcher ' "$STUB_LOG" || false
 }
 
 @test "offline copies, runs with no network, and removes the copy" {

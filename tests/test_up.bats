@@ -638,6 +638,29 @@ EOF
   [ -f "$FAKE/container.demo-gui-check" ]
 }
 
+@test "a check that doesn't name its own container and volume is refused before any docker call" {
+  fake_docker; make_spec
+  run env PORTHOLE_CHECK_LABEL=porthole.check=1 PORTHOLE_VOLUME=demo-check-offline \
+      "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"demo-gui"* && "$output" == *"predates throwaway checks"* && "$output" == *"porthole materialize"* ]] || { echo "$output"; return 1; }
+  ! grep -q '^docker ' "$STUB_LOG" || false
+  run env PORTHOLE_CHECK_LABEL=porthole.check=1 PORTHOLE_CONTAINER=demo-gui-check \
+      "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"predates throwaway checks"* ]] || { echo "$output"; return 1; }
+  ! grep -q '^docker ' "$STUB_LOG" || false
+}
+
+@test "a check whose container doesn't end in -check is refused before any docker call" {
+  fake_docker; make_spec
+  run env PORTHOLE_CHECK_LABEL=porthole.check=1 PORTHOLE_CONTAINER=demo-gui \
+      PORTHOLE_VOLUME=demo-check-offline "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"demo-gui"* && "$output" == *"porthole materialize"* ]] || { echo "$output"; return 1; }
+  ! grep -q '^docker ' "$STUB_LOG" || false
+}
+
 @test "up removes stale porthole.check=1 leftovers without removing check-profile" {
   fake_docker; make_spec
   mv "$WORK/bin/docker" "$WORK/bin/docker.base"

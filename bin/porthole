@@ -305,6 +305,15 @@ cmd_up() {
   [ "$_is_check" = 0 ] || : "${_check_label:=porthole.check=1}"
   [ -n "$CONTAINER" ] && [ -n "$IMAGE" ] \
     || { echo "porthole up: spec missing CONTAINER/IMAGE: $_spec" >&2; exit 1; }
+  # A throwaway check names its own container and volume. One that doesn't (a launcher that
+  # predates the pass-through) would act on the user's real ones: refuse before touching docker.
+  if [ -n "$_check_label" ]; then
+    case "$CONTAINER" in *-check) _own=1 ;; *) _own=0 ;; esac
+    if [ -z "${PORTHOLE_CONTAINER:-}" ] || [ -z "${PORTHOLE_VOLUME:-}" ] || [ "$_own" = 0 ]; then
+      echo "porthole up: refusing to touch $CONTAINER for a throwaway check: the app's launcher predates throwaway checks; re-run porthole materialize." >&2
+      exit 1
+    fi
+  fi
   _cache="${PORTHOLE_CACHE_DIR:-$HOME/Library/Caches/Porthole}"
   : "${PORTHOLE_LOG_NAME:=$SLUG}"
   up_lock "$_cache/$SLUG.lock"
@@ -799,6 +808,8 @@ cmd_check_a11y() {
   else
     _clauncher="$_cbundle/Contents/Resources/bin/$SLUG"
     [ -x "$_clauncher" ] || { echo "$_who has no launcher at $_clauncher; re-run porthole materialize." >&2; exit 2; }
+    grep -q 'PORTHOLE_CONTAINER=' "$_clauncher" && grep -q 'PORTHOLE_VOLUME=' "$_clauncher" \
+      || { echo "$_who's launcher predates throwaway checks; re-run porthole materialize." >&2; exit 2; }
     [ -n "$IMAGE" ] || { echo "porthole check-a11y: spec missing IMAGE: $_cspec" >&2; exit 2; }
     if [ "$_cact" = offline ]; then
       _ur=$(bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>&1) || true
