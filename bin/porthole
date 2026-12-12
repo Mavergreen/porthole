@@ -664,7 +664,7 @@ check_find_spec() {
 }
 # One reader call, at most $1 seconds, its stdout in $2 and its stderr left on the terminal (what to
 # allow for exit 3 is said there). Runs in the background so a signal ends it at once; one still
-# running at the limit is told to end, killed 2 seconds on ($_cgrace ticks of 0.2 s: a walk has 60 s,
+# running at the limit is told to end, killed 2 seconds on ($_cgrace ticks of 0.2 s: a walk has 90 s,
 # its PortholeWalkStopWithin, to end the AppleScript under way and put VoiceOver back), and counts as 124.
 check_reader() {  # SECONDS OUTFILE ARG...
   _clim=$(( $1 * 5 )) _co=$2; shift 2
@@ -770,7 +770,7 @@ check_settle() {
 }
 # The protocol check-a11y speaks to the check module in the app's image (porthole_a11y_check.py's
 # CHECK_PROTOCOL): bump it with that one whenever what the reader sends in or the module prints changes shape.
-CHECK_PROTOCOL=1
+CHECK_PROTOCOL=2
 # An image whose module is missing, doesn't know --protocol or speaks another is told to rebuild, before any dump.
 check_protocol() {
   _cpv=
@@ -1011,7 +1011,7 @@ cmd_check_a11y() {
     check_step "$_ct" "$_check_tmp/before" log --pid "$_check_viewer"
     echo "This takes over the screen and VoiceOver for a few minutes. Ctrl-C stops it and puts everything back." >&2
     sleep "${PORTHOLE_CHECK_WALK_DELAY:-5}"
-    _cgrace=300
+    _cgrace=450
     check_step "${PORTHOLE_CHECK_WALK_TIMEOUT:-900}" "$_check_tmp/walk" walk --pid "$_check_viewer" --mode "$_cmode"
     _cgrace=
   fi

@@ -114,7 +114,7 @@ case "$*" in
     [ -f "$STUB_DIR/old-image" ] && exit 1   # no module in the image
     [ -f "$STUB_DIR/no-protocol" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
     [ -f "$STUB_DIR/other-protocol" ] && { echo 99; exit 0; }
-    echo 1 ;;
+    echo 2 ;;
   *"test -S /run/user/1000/porthole-a11y.sock") [ -f "$STUB_DIR/no-a11y-service" ] && exit 1; exit 0 ;;
   *"porthole_a11y_check.py --scramble")
     cat > "$STUB_DIR/raw"

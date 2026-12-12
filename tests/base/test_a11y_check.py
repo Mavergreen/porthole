@@ -310,6 +310,12 @@ class Cli(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '%d\n' % check.CHECK_PROTOCOL, ''))
         self.assertIsInstance(check.CHECK_PROTOCOL, int)
 
+    def test_the_protocol_is_the_one_bin_porthole_speaks_and_counts_the_walks_new_phrase_and_slow(self):
+        # 2: each walk step carries new_phrase and slow.
+        self.assertEqual(check.CHECK_PROTOCOL, 2)
+        porthole = (Path(__file__).resolve().parents[2] / 'bin' / 'porthole').read_text()
+        self.assertIn('\nCHECK_PROTOCOL=%d\n' % check.CHECK_PROTOCOL, porthole)
+
     def test_bad_snapshot_names_the_exception_class_and_message_but_no_input(self):
         r = self.run_cli(json.dumps({'linux': tree(node('0', 'Alice', 2))}))
         self.assertEqual(r.returncode, 2)
@@ -381,8 +387,8 @@ class Cli(unittest.TestCase):
         snap.update(walk=w, cost=cost)
         r = self.run_cli(json.dumps(snap), '--from-reader')
         self.assertEqual(r.returncode, 1)
-        self.assertIn('silent-step 0 role=AXButton step=1 window=0', r.stdout)
-        self.assertEqual(r.stdout.count('silent-step'), 1)   # found in the first window it is in
+        self.assertIn('no-new-phrase 0 role=AXButton step=1 window=0', r.stdout)
+        self.assertEqual(r.stdout.count('no-new-phrase'), 1)   # found in the first window it is in
         self.assertIn('requests_per_step: 2', r.stdout)
         self.assertIn('restored: true', r.stdout)
         out = json.loads(self.run_cli(json.dumps(snap), '--from-reader', '--json').stdout)
@@ -399,8 +405,8 @@ class Cli(unittest.TestCase):
         snap['walk'] = w
         r = self.run_cli(json.dumps(snap), '--from-reader')
         self.assertEqual(r.returncode, 1)
-        self.assertIn('no-echo 0 role=AXButton step=1 window=0', r.stdout)
-        self.assertNotIn('silent-step', r.stdout)
+        self.assertIn('no-new-echo 0 role=AXButton step=1 window=0', r.stdout)
+        self.assertNotIn('no-new-phrase', r.stdout)
         self.assertIn('mode: act', r.stdout)
 
 
@@ -430,10 +436,12 @@ def question(n, q='AXRole', answer='string', **kw):
     return e
 
 
-def step(n, at, length=12, questions=(), cpu_ms=3, kind=None):
-    """One step of the reader's walk: VoiceOver's cursor moved once, onto the element whose ref is `at`."""
-    d = {'n': n, 'phrase_length': length, 'empty': length == 0, 'ref': ref(at) if at is not None else None,
-         'questions': list(questions), 'cpu_ms': cpu_ms}
+def step(n, at, length=12, questions=(), cpu_ms=3, kind=None, new_phrase=True, slow=False):
+    """One step of the reader's walk: VoiceOver's cursor moved once, onto the element whose ref is `at`.
+    With no new phrase (VoiceOver's last phrase what the look before saw), its length is 0."""
+    length = length if new_phrase else 0
+    d = {'n': n, 'phrase_length': length, 'empty': length == 0, 'new_phrase': new_phrase, 'slow': slow,
+         'ref': ref(at) if at is not None else None, 'questions': list(questions), 'cpu_ms': cpu_ms}
     if kind is not None:
         d['kind'] = kind
     return d
@@ -450,11 +458,11 @@ class Walk(unittest.TestCase):
                        role='AXWindow')
         return linux, outside
 
-    def test_an_empty_phrase_at_a_control_is_silent_step(self):
+    def test_an_empty_phrase_at_a_control_is_no_new_phrase(self):
         linux, outside = self.trees()
         found = check.run_checks(linux, outside, None, KNOWN, walk=walk(step(1, 2, length=0), step(2, 2)))
         self.assertEqual([(f['check'], f['path'], f['detail']) for f in found],
-                         [('silent-step', '0', {'step': 1, 'role': 'AXButton'})])
+                         [('no-new-phrase', '0', {'step': 1, 'role': 'AXButton'})])
 
     def test_a_spoken_step_and_a_silent_pass_over_role_are_no_finding(self):
         linux, outside = self.trees()
@@ -466,12 +474,12 @@ class Walk(unittest.TestCase):
         found = check.run_checks(linux, outside, None, KNOWN, walk=walk(step(1, None, length=0),
                                                                          step(2, 99, length=0)))
         self.assertEqual([(f['check'], f['path'], f['detail']) for f in found],
-                         [('silent-step', '', {'step': 1}), ('silent-step', '', {'step': 2})])
+                         [('no-new-phrase', '', {'step': 1}), ('no-new-phrase', '', {'step': 2})])
 
     def test_with_no_walk_there_is_no_silent_step(self):
         linux, outside = self.trees()
         self.assertEqual(check.run_checks(linux, outside, None, KNOWN), [])
-        self.assertIn('silent-step', check.CHECK_NAMES)
+        self.assertIn('no-new-phrase', check.CHECK_NAMES)
 
     def test_a_walk_holding_anything_but_counts_words_and_refs_is_refused(self):
         linux, outside = self.trees()
@@ -502,6 +510,45 @@ class Walk(unittest.TestCase):
         self.assertEqual(check.run_checks(linux, outside, None, KNOWN,
                                           walk=walk(step(1, 2, questions=questions))), [])
 
+    def test_no_new_phrase_at_a_control_is_reported_like_an_empty_one(self):
+        # VoiceOver's last phrase unchanged: it said nothing, or exactly the same again; either way
+        # nothing new, and the finding says only that.
+        linux, outside = self.trees()
+        found = check.run_checks(linux, outside, None, KNOWN, walk=walk(step(1, 2, new_phrase=False), step(2, 2)))
+        self.assertEqual([(f['check'], f['path'], f['detail']) for f in found],
+                         [('no-new-phrase', '0', {'step': 1, 'role': 'AXButton'})])
+        w = walk(step(1, 2, new_phrase=False), step(2, 2), step(3, 2, length=0))
+        self.assertEqual(check.walk_figures(w)['silent'], 2)
+        self.assertNotIn('silent-step', check.CHECK_NAMES)
+        self.assertNotIn('no-echo', check.CHECK_NAMES)
+
+    def test_a_step_says_whether_it_spoke_anew_and_was_slow_as_json_booleans(self):
+        good = walk(step(1, 2, new_phrase=False, slow=True))
+        check.assert_walk_string_free(good)
+        for key in ('new_phrase', 'slow'):
+            for bad in (0, 1, None, 'yes'):
+                w = walk(step(1, 2))
+                w['steps'][0][key] = bad
+                with self.assertRaises(ValueError):
+                    check.assert_walk_string_free(w)
+            w = walk(step(1, 2))
+            del w['steps'][0][key]
+            with self.assertRaises(ValueError):
+                check.assert_walk_string_free(w)
+        # No new phrase has no length of its own; empty is a length of 0.
+        w = walk(step(1, 2, new_phrase=False))
+        w['steps'][0].update(phrase_length=7, empty=False)
+        with self.assertRaises(ValueError):
+            check.assert_walk_string_free(w)
+        w = walk(step(1, 2))
+        w['steps'][0]['empty'] = True
+        with self.assertRaises(ValueError):
+            check.assert_walk_string_free(w)
+
+    def test_cost_counts_the_slow_steps(self):
+        w = walk(step(1, 2, slow=True), step(2, 2), step(3, 2, slow=True))
+        self.assertEqual(check.cost_figures(w, {}, {})['slow_steps'], 2)
+
     def test_cost_is_per_step_information(self):
         w = walk(step(1, 2, questions=[question(2)] * 4, cpu_ms=10),
                  step(2, 2, questions=[question(2)] * 2, cpu_ms=30))
@@ -510,10 +557,11 @@ class Walk(unittest.TestCase):
         self.assertEqual(check.cost_figures(w, before, after), {
             'steps': 2, 'questions': 6, 'questions_per_step': 3, 'most_questions_in_a_step': 4,
             'service_questions': 30, 'requests': 6, 'requests_per_step': 3, 'cpu_ms': 40,
-            'cpu_ms_per_step': 20, 'most_cpu_ms_in_a_step': 30, 'slowest_request_ms': 75, 'stalls': 1})
+            'cpu_ms_per_step': 20, 'most_cpu_ms_in_a_step': 30, 'slowest_request_ms': 75, 'stalls': 1,
+            'slow_steps': 0})
         self.assertEqual(check.cost_figures(walk(), before, before)['steps'], 0)
 
-    def test_a_silent_keystroke_is_no_echo_not_silent_step(self):
+    def test_a_silent_keystroke_is_no_new_echo_not_no_new_phrase(self):
         linux = tree(node('0', 'entry', 2, actions=[]))
         outside = tree(node('0', 'AXTextField', 2, actions=[]), role='AXWindow')
         w = walk(step(1, 2, length=0, kind='keystroke'),
@@ -521,9 +569,9 @@ class Walk(unittest.TestCase):
                  step(3, 2, length=0, kind='press'))
         found = check.run_checks(linux, outside, None, KNOWN, walk=w)
         self.assertEqual([(f['check'], f['path'], f['detail']) for f in found],
-                         [('silent-step', '0', {'step': 3, 'role': 'AXTextField'}),
-                          ('no-echo', '0', {'step': 1, 'role': 'AXTextField'})])
-        self.assertIn('no-echo', check.CHECK_NAMES)
+                         [('no-new-phrase', '0', {'step': 3, 'role': 'AXTextField'}),
+                          ('no-new-echo', '0', {'step': 1, 'role': 'AXTextField'})])
+        self.assertIn('no-new-echo', check.CHECK_NAMES)
 
     def test_every_act_step_kind_is_allowed_and_unknown_kinds_are_refused(self):
         linux, outside = self.trees()
@@ -1008,7 +1056,7 @@ class ReaderWalkContract(unittest.TestCase):
 
     def test_flags_are_json_booleans_not_0_and_1(self):
         text = (FIXTURES.parent / 'a11y-reader' / 'reader-walk-sample.json').read_text()
-        self.assertNotRegex(text, r'"(empty|restored)":\s*[01][,}]')
+        self.assertNotRegex(text, r'"(empty|new_phrase|slow|restored)":\s*[01][,}]')
         self.assertIn('"empty":true', text.replace(' ', ''))
 
     def test_a_zero_or_one_flag_is_refused(self):

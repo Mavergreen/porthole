@@ -20,10 +20,17 @@ none, 2 on bad input. With --from-reader, stdin is what `porthole check-a11y` as
 Mac's reader, {"meta", "dump": {"windows": [{"linux", "outside", "inside", ...}]}, "log": {"log",
 "stats"}}: each window is checked (one with no linux side is only counted) and its findings carry
 its index as `window`. With `--walk` it also holds "walk" (the reader's VoiceOver walk, {"steps",
-"restored"}) and "cost" ({"before": the log as read just before the walk}): a step where VoiceOver
-said nothing is a finding (silent-step), and so is a walk that measured nothing (walk-measured-nothing:
-VoiceOver didn't start, stopped answering, or the walk took no step); what the walk cost
-(cost_figures) is information. A meta "settled": false (the window was still changing when the
+"restored"}) and "cost" ({"before": the log as read just before the walk}). The findings it adds:
+  no-new-phrase          a step (a move, press, Tab or menu) after which VoiceOver had no new phrase:
+                         its last phrase was what the look before saw, or empty. It said nothing, or
+                         exactly what it said before (two blank lines, each "new line"); the walk
+                         can't tell which, and the finding claims no more than that.
+  no-new-echo            the same for a keystroke: no new echo of what was typed.
+  walk-measured-nothing  VoiceOver didn't start, stopped answering (a look past its time twice,
+                         another AppleScript failing other than by its time, or VoiceOver gone), or
+                         the walk took no step.
+What the walk cost (cost_figures, slow steps among it: an AppleScript that ran past its 20 s and was
+waited for) is information. A meta "settled": false (the window was still changing when the
 check stopped waiting for it) is said in the report.
 
 With --scramble, stdin is the reader's `record` output, {"windows": [{"records": [service records],
@@ -64,11 +71,12 @@ WORDS = frozenset(w for v in VOCAB.values() for w in v)
 # number it speaks (CHECK_PROTOCOL there) and the app's image carries this one, printed by --protocol.
 # Bump both whenever what the reader sends in (--from-reader's input) or what this module prints
 # changes shape, so an image that predates the change is told to rebuild, not walked for minutes.
-CHECK_PROTOCOL = 1
+# 2: each walk step says whether VoiceOver had a new phrase (new_phrase) and whether it was slow.
+CHECK_PROTOCOL = 2
 
 CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
                'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
-               'inside-outside', 'silent-step', 'no-echo', 'walk-measured-nothing')
+               'inside-outside', 'no-new-phrase', 'no-new-echo', 'walk-measured-nothing')
 DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only', 'window', 'step',
                'reason')
 FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
@@ -76,7 +84,10 @@ FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
 NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'actions', 'frame', 'attrs',
                        'text', 'children'))
 TEXT_KEYS = frozenset(('length', 'selection', 'lines'))
-STEP_KEYS = frozenset(('n', 'phrase_length', 'empty', 'ref', 'questions', 'cpu_ms'))
+# new_phrase: VoiceOver's last phrase differs from the one the look before saw; phrase_length is that
+# new phrase's length, 0 with none, and empty says it is 0. slow: an AppleScript of the step ran past
+# its timeout and was waited for.
+STEP_KEYS = frozenset(('n', 'phrase_length', 'empty', 'new_phrase', 'slow', 'ref', 'questions', 'cpu_ms'))
 OPTIONAL_STEP_KEYS = frozenset(('kind',))
 STEP_KINDS = frozenset(VOCAB['step_kinds'])
 # Why a walk measured nothing (walk-measured-nothing): the reader's own "ended" (VoiceOver didn't
@@ -172,7 +183,9 @@ def _step_ok(s):
     if 'kind' in s and not (isinstance(s['kind'], str) and s['kind'] in STEP_KINDS):
         return False
     return (all(_int(s[k]) and s[k] >= 0 for k in ('n', 'phrase_length', 'cpu_ms'))
-            and isinstance(s['empty'], bool) and _ref_ok(s['ref'])
+            and all(isinstance(s[k], bool) for k in ('empty', 'new_phrase', 'slow'))
+            and s['empty'] == (s['phrase_length'] == 0) and (s['new_phrase'] or s['phrase_length'] == 0)
+            and _ref_ok(s['ref'])
             and isinstance(s['questions'], list) and all(_question_ok(e) for e in s['questions']))
 
 
@@ -216,18 +229,19 @@ def _step_findings(check_name, walk, windows, wanted, passed=()):
     return found
 
 
-def silent_steps(walk, windows, known):
-    """silent-step findings: each non-keystroke step where VoiceOver said nothing, at the element
-    its cursor was on as the first of `windows` ([(index or None, linux, mac)]) holding its ref has
-    it, unless its role there is a pass-over one; one on nothing they hold is reported at no path."""
-    return _step_findings('silent-step', walk, windows,
+def no_new_phrase_steps(walk, windows, known):
+    """no-new-phrase findings: each non-keystroke step after which VoiceOver had no new phrase (empty:
+    none, or an empty one), at the element its cursor was on as the first of `windows` ([(index or
+    None, linux, mac)]) holding its ref has it, unless its role there is a pass-over one; one on
+    nothing they hold is reported at no path."""
+    return _step_findings('no-new-phrase', walk, windows,
                           lambda s: s['empty'] and s.get('kind') != 'keystroke',
                           passed=set(known.get('pass_over_roles', ())))
 
 
-def no_echo_steps(walk, windows):
-    """no-echo findings: each keystroke step where VoiceOver's echo phrase was empty."""
-    return _step_findings('no-echo', walk, windows,
+def no_new_echo_steps(walk, windows):
+    """no-new-echo findings: each keystroke step after which VoiceOver had no new phrase (no echo)."""
+    return _step_findings('no-new-echo', walk, windows,
                           lambda s: s['empty'] and s.get('kind') == 'keystroke')
 
 
@@ -241,7 +255,8 @@ def walk_measured_nothing(walk):
 
 
 def walk_figures(walk):
-    """The walk, told as counts: steps, silent ones, and whether VoiceOver was put back."""
+    """The walk, told as counts: steps, silent ones (no new phrase, or an empty one), and whether
+    VoiceOver was put back."""
     assert_walk_string_free(walk)
     return {'steps': len(walk['steps']), 'silent': sum(1 for s in walk['steps'] if s['empty']),
             'restored': walk['restored']}
@@ -270,7 +285,8 @@ def cost_figures(walk, before, after):
             'most_questions_in_a_step': max(asked or [0]), 'service_questions': delta('count'),
             'requests': requests, 'requests_per_step': per(requests), 'cpu_ms': sum(cpu),
             'cpu_ms_per_step': per(sum(cpu)), 'most_cpu_ms_in_a_step': max(cpu or [0]),
-            'slowest_request_ms': int(round(worst)) if _number(worst) else 0, 'stalls': delta('stalls')}
+            'slowest_request_ms': int(round(worst)) if _number(worst) else 0, 'stalls': delta('stalls'),
+            'slow_steps': sum(1 for s in steps if s['slow'])}
 
 
 def _walk(node):
@@ -329,7 +345,7 @@ def _known_pairs(known):
 def run_checks(linux, outside, inside, known, walk=None):
     """The findings, grouped by check in CHECK_NAMES order, each group in tree order. The Mac view is
     outside when there is one, else inside; checks that need the outside itself are skipped without it.
-    With the reader's walk, silent-step too (silent_steps), in step order."""
+    With the reader's walk, no-new-phrase, no-new-echo and walk-measured-nothing too, in step order."""
     for tree in (linux, outside, inside):
         if tree is not None:
             assert_string_free(tree)
@@ -378,8 +394,8 @@ def run_checks(linux, outside, inside, known, walk=None):
                 by_check['inside-outside'].append(_finding('inside-outside', i, attr=attr,
                                                            role=i['role'], only=only))
     if walk is not None:
-        by_check['silent-step'] = silent_steps(walk, [(None, linux, mac)], known)
-        by_check['no-echo'] = no_echo_steps(walk, [(None, linux, mac)])
+        by_check['no-new-phrase'] = no_new_phrase_steps(walk, [(None, linux, mac)], known)
+        by_check['no-new-echo'] = no_new_echo_steps(walk, [(None, linux, mac)])
         by_check['walk-measured-nothing'] = walk_measured_nothing(walk)
     return [f for name in CHECK_NAMES for f in by_check[name]]
 
@@ -447,8 +463,8 @@ def _from_reader(snap):
                 for i, w in enumerate(windows)]
         for tree in (t for _, linux, mac in macs for t in (linux, mac) if t is not None):
             assert_string_free(tree)
-        findings.extend(silent_steps(walk, macs, known))
-        findings.extend(no_echo_steps(walk, macs))
+        findings.extend(no_new_phrase_steps(walk, macs, known))
+        findings.extend(no_new_echo_steps(walk, macs))
         findings.extend(walk_measured_nothing(walk))
         before = ((snap.get('cost') or {}).get('before') or {}).get('stats') or {}
         extra['walk'] = walk_figures(walk)

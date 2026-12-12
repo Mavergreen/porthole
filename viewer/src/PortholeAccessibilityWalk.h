@@ -4,7 +4,8 @@
 // The reader's VoiceOver walk (porthole-a11y-reader walk, `porthole check-a11y --walk`): real
 // VoiceOver moved through a Porthole window a step at a time, as a person moves it, and what it asked
 // the window at each step, from the window's question log (PortholeAccessibilitySnapshot.h).
-// VoiceOver's spoken phrase is only ever measured: its length, and whether it was empty.
+// VoiceOver's spoken phrase is only ever measured, inside AppleScript: its length, and whether it is
+// a new one.
 
 // What the walk drives VoiceOver and the Mac through. PortholeWalkerSystem() is the real one; a test
 // fakes it.
@@ -27,8 +28,14 @@
 // The frontmost app's pid, and bringing an app (by pid) to the front.
 - (NSNumber *)frontmost;
 - (void)activate:(NSNumber *)pid;
-// Runs an AppleScript: its result, or nil when it failed or ran past its own timeout.
-- (NSAppleEventDescriptor *)run:(NSString *)source;
+// Runs an AppleScript: its result, or nil when it failed, and then *error (when given) is its error
+// number: PortholeWalkTimedOut when an AppleEvent ran past its timeout.
+- (NSAppleEventDescriptor *)run:(NSString *)source error:(NSInteger *)error;
+// Calls `handler` (lower case) with `arguments` (numbers and strings) in the AppleScript `source`,
+// compiled once and kept, so that its properties last from one call to the next: its result, or nil
+// and *error as run:error:. forget: lets it go, and its properties with it.
+- (NSAppleEventDescriptor *)call:(NSString *)handler of:(NSString *)source with:(NSArray *)arguments error:(NSInteger *)error;
+- (void)forget:(NSString *)source;
 // Milliseconds of CPU `pid` has used.
 - (double)cpuMillisecondsOf:(pid_t)pid;
 @end
@@ -36,10 +43,13 @@
 id<PortholeVoiceOverDriving> PortholeWalkerSystem(void);
 
 // The AppleScripts the walk runs, each guarded by `with timeout of 20 seconds`: VoiceOver's cursor
-// moved right, into the item it is on (interacting with it) and out of it again, and a look at where
-// the cursor is ({length of the last phrase, bounds of the cursor}). Interacting moves only VoiceOver's
-// cursor: with keyboard focus not following it, the app's focus and state are untouched (ruling for
-// Task 7). Observing never performs an action, clicks, selects or types.
+// moved right, into the item it is on (interacting with it) and out of it again; and the look, a
+// handler look(secs) guarded by `with timeout of secs seconds` and kept compiled for the walk
+// (call:of:with:error:): {length of VoiceOver's last phrase, whether it differs from the one the
+// look before saw, bounds of the cursor}. The phrase itself never leaves the AppleScript: the one
+// before is kept in a property there. Interacting moves only VoiceOver's cursor: with keyboard focus
+// not following it, the app's focus and state are untouched (ruling for Task 7). Observing never
+// performs an action, clicks, selects or types.
 extern NSString *const PortholeWalkMoveScript;
 extern NSString *const PortholeWalkIntoScript;
 extern NSString *const PortholeWalkOutScript;
@@ -55,8 +65,13 @@ extern NSString *const PortholeWalkCloseMenuScript;
 extern NSString *const PortholeWalkProbeScript;
 NSString *PortholeWalkKeystrokeScript(NSString *character);
 
+// An AppleEvent's "timed out" error number (errAETimeout); how long the walk's AppleScripts give
+// VoiceOver, and how long a look that timed out is given when asked again, after a pause.
+extern const NSInteger PortholeWalkTimedOut;
+extern const NSTimeInterval PortholeWalkAnswerWithin, PortholeWalkSlowAnswerWithin, PortholeWalkSlowPause;
+
 // How long a walk told to stop (SIGINT, SIGTERM, SIGHUP) may take to end, VoiceOver put back, at
-// worst: the AppleScript under way (20 s), quitting VoiceOver (5 s to ask, 5 s to wait, 2 s more after
+// worst: the AppleScript under way (a slow look asked again: 2 s, then 60 s), quitting VoiceOver (5 s to ask, 5 s to wait, 2 s more after
 // SIGTERM), starting the user's own again (5 s to start, 5 s for it to answer, an answer taking 5 s),
 // with a margin. `porthole check-a11y` waits this long before killing the reader.
 extern const NSTimeInterval PortholeWalkStopWithin;
@@ -78,10 +93,22 @@ NSString *PortholeWalkRefusal(id<PortholeVoiceOverDriving> system);
 // (within a point), else the smallest whose frame holds the bounds' centre; else nil.
 NSDictionary *PortholeWalkPlaceAt(NSArray *placed, NSRect bounds, NSDictionary *within);
 
-// Walks `app` (process `pid`) with VoiceOver: {"steps": [{"n", "phrase_length", "empty", "ref",
-// "questions": [question log entries], "cpu_ms"}], "restored": bool}, and "ended" when VoiceOver cut
-// it short: "voiceover-didnt-start" (it never answered once started) or "voiceover-stopped-answering"
-// (a move, look, press, keystroke or Tab it didn't answer); the vocabulary's walk_endings.
+// Walks `app` (process `pid`) with VoiceOver: {"steps": [{"n", "phrase_length", "empty", "new_phrase",
+// "slow", "ref", "questions": [question log entries], "cpu_ms"}], "restored": bool}, and "ended" when
+// VoiceOver cut it short: "voiceover-didnt-start" (it never answered once started) or
+// "voiceover-stopped-answering" (a look it didn't answer twice, or any other AppleScript it didn't
+// answer but by timing out, or its process gone); the vocabulary's walk_endings.
+//
+// new_phrase: VoiceOver's last phrase differs from the one the look before saw (the walk also looks,
+// for no step, after what VoiceOver says between steps: on coming to the app, so that the first step is
+// compared too; out of an item; at a field focused; at the app brought back for Tab; before each menu
+// is opened). It can't tell a step that said nothing from
+// one that said, again, exactly what the one before said (two blank lines, each "new line"): both are
+// no new phrase. phrase_length is the new phrase's length, 0 with none; empty is phrase_length 0.
+// slow: an AppleScript of the step ran past its 20 s. A look that did is asked again after
+// PortholeWalkSlowPause, given PortholeWalkSlowAnswerWithin; a move, press, keystroke or Tab that did
+// is not sent again (it was delivered, only its answer was late: again would move or type twice), and
+// the look after it waits for it.
 //
 // Refuses, changing nothing, as PortholeWalkRefusal does: nil, and *refusal says why. nil with no
 // refusal: `app` has no Porthole window. Otherwise: reads where each element is (the outside

@@ -364,7 +364,7 @@ static void test_a_walk_cut_short_keeps_every_path(void) {
 
 #pragma mark The VoiceOver walk
 
-static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
+static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r);
 
 // VoiceOver and the Mac as the walk drives them: records each call, and moves a cursor through
 // `tree` ({"e": element, "kids": [...]}) as VoiceOver would: right along a row (nowhere at its end),
@@ -390,17 +390,28 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
 @property(assign) double cpu;
 @property(copy) NSString *dieAt;          // from the first call of this kind on, nothing answers
 @property(retain) NSNumber *frontOnPress; // a press brings this app to the front
+// Calls ("look#3": the third look) answered only after their timeout (-1712), done all the same; and
+// one after which VoiceOver's process is gone.
+@property(retain) NSArray *timeOuts;
+@property(copy) NSString *goneAt;
+// VoiceOver's last phrase after a call, as an opaque token; by default one for each element and act.
+@property(copy) id (^phraseOf)(NSString *lastCall, id element, NSUInteger actIndex);
+@property(readonly) NSMutableArray *lookTimeouts;   // each look's timeout, in seconds
 @end
 @implementation FakeVoiceOver {
     NSMutableArray *_rows, *_at;   // the rows interacted into, and the index in each
     NSString *_lastCall;
     NSUInteger _actIndex;
     BOOL _dead;
+    NSMutableDictionary *_counts;
+    id _prev;
 }
 - (instancetype)init {
     if ((self = [super init])) {
         _calls = [[NSMutableArray alloc] init];
         _scripts = [[NSMutableArray alloc] init];
+        _lookTimeouts = [[NSMutableArray alloc] init];
+        _counts = [[NSMutableDictionary alloc] init];
         _rows = [[NSMutableArray alloc] init];
         _at = [[NSMutableArray alloc] init];
         _allowed = YES;
@@ -413,6 +424,7 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
     [_follows release]; [_front release]; [_tree release]; [_frames release]; [_calls release]; [_scripts release];
     [_rows release]; [_at release]; [_lastCall release]; [_onMove release]; [_lengthOf release]; [_lengthForAct release]; [_onStart release];
     [_dieAt release]; [_frontOnPress release];
+    [_timeOuts release]; [_goneAt release]; [_phraseOf release]; [_lookTimeouts release]; [_counts release]; [_prev release];
     [super dealloc];
 }
 - (BOOL)screenLocked { return _locked; }
@@ -448,39 +460,71 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
     NSInteger i = [[_at lastObject] integerValue];
     return i < 0 ? nil : [_rows lastObject][(NSUInteger)i];
 }
-- (NSAppleEventDescriptor *)run:(NSString *)source {
+- (NSAppleEventDescriptor *)run:(NSString *)source error:(NSInteger *)error {
     [_scripts addObject:source];
     NSString *call = [source isEqual:PortholeWalkProbeScript] ? @"probe"
                    : [source isEqual:PortholeWalkMoveScript] ? @"move" : [source isEqual:PortholeWalkIntoScript] ? @"into"
-                   : [source isEqual:PortholeWalkOutScript] ? @"out" : [source isEqual:PortholeWalkLookScript] ? @"look"
+                   : [source isEqual:PortholeWalkOutScript] ? @"out"
                    : [source rangeOfString:@"perform action"].location != NSNotFound ? @"perform"
                    : [source rangeOfString:@"keystroke"].location != NSNotFound ? @"keystroke"
                    : [source rangeOfString:@"key code 48"].location != NSNotFound ? @"tab"
                    : [source rangeOfString:@"key code 53"].location != NSNotFound ? @"escape"
                    : [source rangeOfString:@"key code"].location != NSNotFound ? @"keycode"
                    : @"script";
+    NSScanner *scan = [NSScanner scannerWithString:source];
+    NSInteger timeout = 0;
+    if (!([scan scanString:@"with timeout of" intoString:NULL] && [scan scanInteger:&timeout])) timeout = 0;
+    return [self answer:call within:timeout error:error];
+}
+- (NSAppleEventDescriptor *)call:(NSString *)handler of:(NSString *)source with:(NSArray *)arguments error:(NSInteger *)error {
+    assert([handler isEqual:@"look"] && [source isEqual:PortholeWalkLookScript] && arguments.count == 1);
+    [_lookTimeouts addObject:arguments[0]];
+    return [self answer:@"look" within:[arguments[0] integerValue] error:error];
+}
+- (void)forget:(NSString *)source {
+    assert([source isEqual:PortholeWalkLookScript]);
+    [_calls addObject:@"forget"];
+    [_prev release];
+    _prev = nil;
+}
+- (NSAppleEventDescriptor *)answer:(NSString *)call within:(NSInteger)timeout error:(NSInteger *)error {
+    if (error) *error = 0;
     [_calls addObject:call];
+    NSUInteger nth = [_counts[call] unsignedIntegerValue] + 1;
+    _counts[call] = @(nth);
+    NSString *which = [NSString stringWithFormat:@"%@#%lu", call, (unsigned long)nth];
     if ([call isEqual:@"probe"] && _firstProbeAt < 0) _firstProbeAt = fakeNow;
     if (_dieAt && [call isEqual:_dieAt]) _dead = YES;
-    if (_dead) return nil;
+    if (_dead) { if (error) *error = -609; return nil; }
     if (_running && fakeNow < _startedAt + _answersAfter) {   // not settled yet: it times out
-        NSScanner *scan = [NSScanner scannerWithString:source];
-        NSInteger timeout = 0;
-        if ([scan scanString:@"with timeout of" intoString:NULL] && [scan scanInteger:&timeout]) fakeNow += timeout;
+        fakeNow += timeout;
+        if (error) *error = -1712;
         return nil;
     }
+    if ([_goneAt isEqual:which]) _running = NO;   // its process gone, the AppleEvent unanswered
+    BOOL late = [_timeOuts containsObject:which] || [_goneAt isEqual:which];
     if ([call isEqual:@"probe"]) return [NSAppleEventDescriptor nullDescriptor];
     if ([call isEqual:@"perform"] && _frontOnPress) self.front = _frontOnPress;
     NSAppleEventDescriptor *answer = nil;
     if ([call isEqual:@"look"]) {
-        NSDictionary *item = [self item];
-        if (!_mute) {
-            NSRect r = item ? [_frames[[NSValue valueWithPointer:item[@"e"]]] rectValue] : NSZeroRect;
-            NSInteger len = item ? (_lengthOf ? _lengthOf(item[@"e"]) : 9) : 9;
-            if (_lengthForAct && _lastCall && ![@[@"move", @"into", @"out"] containsObject:_lastCall])
-                len = _lengthForAct(_lastCall, _actIndex);
-            answer = look((SInt32)len, r);
+        if (late) {   // the phrase is never compared: the look's AppleScript stopped before it
+            fakeNow += timeout;
+            if (error) *error = -1712;
+            return nil;
         }
+        NSDictionary *item = [self item];
+        if (_mute) { if (error) *error = -10000; return nil; }
+        NSRect r = item ? [_frames[[NSValue valueWithPointer:item[@"e"]]] rectValue] : NSZeroRect;
+        NSInteger len = item ? (_lengthOf ? _lengthOf(item[@"e"]) : 9) : 9;
+        BOOL acted = _lastCall && ![@[@"move", @"into", @"out"] containsObject:_lastCall];
+        if (_lengthForAct && acted) len = _lengthForAct(_lastCall, _actIndex);
+        // VoiceOver's last phrase, as the look's AppleScript compares it with the one before.
+        id phrase = _phraseOf ? _phraseOf(_lastCall, item[@"e"], _actIndex)
+                              : [NSString stringWithFormat:@"%p/%@/%lu", item[@"e"], _lastCall, (unsigned long)(acted ? _actIndex : 0)];
+        BOOL changed = !_prev || ![phrase isEqual:_prev];
+        [_prev release];
+        _prev = [phrase retain];
+        answer = look((SInt32)len, changed, r);
     } else if (![call isEqual:@"script"]) {
         NSInteger i = [[_at lastObject] integerValue];
         if ([call isEqual:@"move"] && i + 1 < (NSInteger)[[_rows lastObject] count]) [_at replaceObjectAtIndex:_at.count - 1 withObject:@(i + 1)];
@@ -495,25 +539,27 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
         [_lastCall release];
         _lastCall = [call copy];
         answer = [NSAppleEventDescriptor nullDescriptor];
+        if (late) {   // done, but answered too late
+            fakeNow += timeout;
+            if (error) *error = -1712;
+            return nil;
+        }
     }
-    if (_slow) {   // as long as its own timeout allows
-        NSScanner *scan = [NSScanner scannerWithString:source];
-        NSInteger timeout = 0;
-        if ([scan scanString:@"with timeout of" intoString:NULL] && [scan scanInteger:&timeout]) fakeNow += timeout;
-    }
+    if (_slow) fakeNow += timeout;   // as long as its own timeout allows
     return answer;
 }
 - (double)cpuMillisecondsOf:(pid_t)pid { (void)pid; return _cpu; }
 @end
 
-// What a look answers: {length of the last phrase, {x1, y1, x2, y2}}.
-static NSAppleEventDescriptor *look(SInt32 length, NSRect r) {
+// What a look answers: {length of the last phrase, whether it changed since the look before, {x1, y1, x2, y2}}.
+static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r) {
     NSAppleEventDescriptor *bounds = [NSAppleEventDescriptor listDescriptor];
     double edges[4] = {NSMinX(r), NSMinY(r), NSMaxX(r), NSMaxY(r)};
     for (int i = 0; i < 4; i++) [bounds insertDescriptor:[NSAppleEventDescriptor descriptorWithInt32:(SInt32)edges[i]] atIndex:i + 1];
     NSAppleEventDescriptor *list = [NSAppleEventDescriptor listDescriptor];
     [list insertDescriptor:[NSAppleEventDescriptor descriptorWithInt32:length] atIndex:1];
-    [list insertDescriptor:bounds atIndex:2];
+    [list insertDescriptor:[NSAppleEventDescriptor descriptorWithBoolean:changed] atIndex:2];
+    [list insertDescriptor:bounds atIndex:3];
     return list;
 }
 
@@ -641,9 +687,11 @@ static void test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_e
     assert(steps.count == refs.count);
     for (NSUInteger i = 0; i < refs.count; i++) {
         NSDictionary *s = steps[i];
-        assert([[NSSet setWithArray:[s allKeys]] isEqual:([NSSet setWithArray:@[@"n", @"phrase_length", @"empty", @"ref", @"questions", @"cpu_ms"]])]);
+        assert([[NSSet setWithArray:[s allKeys]] isEqual:([NSSet setWithArray:@[@"n", @"phrase_length", @"empty", @"new_phrase", @"slow",
+                                                                                 @"ref", @"questions", @"cpu_ms"]])]);
         assert([s[@"n"] isEqual:@(i + 1)] && [s[@"ref"] isEqual:refs[i]]);
         assert([s[@"phrase_length"] isEqual:@(i == 3 ? 0 : 9)] && [s[@"empty"] isEqual:@(i == 3)]);
+        assert([s[@"new_phrase"] isEqual:@YES] && [s[@"slow"] isEqual:@NO]);
         assert([s[@"cpu_ms"] isEqual:@4]);
         NSArray *qs = s[@"questions"];
         assert(qs.count == 2);   // its own move's questions only
@@ -659,9 +707,9 @@ static void test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_e
     assert([PortholeReaderLog(app, asker)[@"log"] count] == 1 + 2 * 8);
     // Following focus off before VoiceOver starts, the app in front; then all put back, the
     // preference first.
-    NSArray *expected = @[@"follows 0", @"vo on", @"probe", @"activate 4242", @"move", @"look", @"move", @"look", @"into", @"look",
-                          @"move", @"look", @"move", @"look", @"out", @"move", @"look", @"move", @"look",
-                          @"follows 1", @"vo off", @"follows 1", @"activate 77"];
+    NSArray *expected = @[@"follows 0", @"vo on", @"probe", @"activate 4242", @"forget", @"look", @"move", @"look", @"move", @"look", @"into", @"look",
+                          @"move", @"look", @"move", @"look", @"out", @"look", @"move", @"look", @"move", @"look",
+                          @"follows 1", @"vo off", @"follows 1", @"activate 77", @"forget"];
     assert([vo.calls isEqual:expected]);
     assert(!vo.running && [vo.follows isEqual:@YES]);
     // Observing only moves VoiceOver's cursor: nothing performed, clicked, selected or typed; each
@@ -685,7 +733,10 @@ static void test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_e
     assert([json rangeOfString:@"\"empty\":0"].location == NSNotFound && [json rangeOfString:@"\"empty\":1"].location == NSNotFound);
     for (NSDictionary *s in walk[@"steps"])
         for (NSDictionary *q in s[@"questions"]) assert(CFGetTypeID(q[@"empty"]) == CFBooleanGetTypeID());
-    for (NSDictionary *s in walk[@"steps"]) assert(CFGetTypeID(s[@"empty"]) == CFBooleanGetTypeID());
+    for (NSDictionary *s in walk[@"steps"])
+        for (NSString *flag in @[@"empty", @"new_phrase", @"slow"]) assert(CFGetTypeID(s[flag]) == CFBooleanGetTypeID());
+    // Each look within the usual 20 seconds: none was slow.
+    for (NSNumber *t in vo.lookTimeouts) assert([t isEqual:@20]);
     walkSample = [json copy];
     printf("  ok test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_each_step\n");
 }
@@ -738,8 +789,8 @@ static void test_a_step_that_throws_still_puts_voiceover_back(void) {
         thrown = [e.name isEqual:@"VoiceOverWentAway"];
     }
     assert(thrown);
-    NSArray *expected = @[@"vo off", @"follows 0", @"vo on", @"probe", @"activate 4242", @"move", @"look", @"move",
-                          @"follows unset", @"vo off", @"follows unset", @"vo on", @"activate 77"];
+    NSArray *expected = @[@"vo off", @"follows 0", @"vo on", @"probe", @"activate 4242", @"forget", @"look", @"move", @"look", @"move",
+                          @"follows unset", @"vo off", @"follows unset", @"vo on", @"activate 77", @"forget"];
     assert([vo.calls isEqual:expected]);
     assert(vo.running && vo.follows == nil);
     sigaction(SIGINT, NULL, &after);
@@ -762,8 +813,8 @@ static void test_sigint_stops_the_walk_within_its_move_and_puts_voiceover_back(v
     NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
     assert(signalled == SIGINT);
     assert([walk[@"steps"] count] == 1 && [walk[@"restored"] isEqual:@YES]);   // no look after the move
-    assert([[vo.calls subarrayWithRange:NSMakeRange(vo.calls.count - 5, 5)]
-               isEqual:(@[@"move", @"follows unset", @"vo off", @"follows unset", @"activate 77"])]);
+    assert([[vo.calls subarrayWithRange:NSMakeRange(vo.calls.count - 6, 6)]
+               isEqual:(@[@"move", @"follows unset", @"vo off", @"follows unset", @"activate 77", @"forget"])]);
     assert(!vo.running && vo.moves == 2);
     struct sigaction now;
     sigaction(SIGINT, NULL, &now);
@@ -792,7 +843,7 @@ static void test_a_slow_voiceover_is_put_back_within_the_time_allowed(void) {
     NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
     assert(signalled == SIGINT && [walk[@"restored"] isEqual:@YES] && vo.running);
     assert(told > 0 && fakeNow - told <= PortholeWalkStopWithin);
-    assert(PortholeWalkStopWithin <= 60);   // bin/porthole's _cgrace=300 ticks of 0.2 s
+    assert(PortholeWalkStopWithin <= 90);   // bin/porthole's _cgrace=450 ticks of 0.2 s
     printf("  ok test_a_slow_voiceover_is_put_back_within_the_time_allowed\n");
 }
 
@@ -807,7 +858,7 @@ static void test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answer
     vo = voiceOverOver(f, asker);
     vo.mute = YES;   // no answer
     walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
-    assert([walk[@"steps"] count] == 0 && vo.moves == 1 && [walk[@"restored"] isEqual:@YES] && !vo.running);
+    assert([walk[@"steps"] count] == 0 && vo.moves == 0 && [walk[@"restored"] isEqual:@YES] && !vo.running);   // not even its first look
     printf("  ok test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering\n");
 }
 
@@ -861,6 +912,7 @@ static void test_a_voiceover_that_never_answers_ends_the_walk_saying_so(void) {
     printf("  ok test_a_voiceover_that_never_answers_ends_the_walk_saying_so\n");
 }
 
+
 static void test_the_walk_handles_trailing_containers(void) {
     // Top-level trailing container whose last child has different bounds: send, g{a, b}.
     NSMutableDictionary *send = node(@"send", @"AXButton", @"Send", @[]);
@@ -885,9 +937,9 @@ static void test_the_walk_handles_trailing_containers(void) {
     assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
     assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g"), R(@"a"), R(@"b")])]);
     assert(vo.moves == 7);
-    assert([vo.calls isEqual:(@[@"follows 0", @"vo on", @"probe", @"activate 4242", @"move", @"look", @"move", @"look",
-                                @"into", @"look", @"move", @"look", @"move", @"look", @"out", @"move", @"look",
-                                @"follows unset", @"vo off", @"follows unset", @"activate 77"])]);
+    assert([vo.calls isEqual:(@[@"follows 0", @"vo on", @"probe", @"activate 4242", @"forget", @"look", @"move", @"look", @"move", @"look",
+                                @"into", @"look", @"move", @"look", @"move", @"look", @"out", @"look", @"move", @"look",
+                                @"follows unset", @"vo off", @"follows unset", @"activate 77", @"forget"])]);
 
     // Nested trailing container whose last child has different bounds, followed by a sibling:
     // send, outer{a, inner{c}}, cancel.
@@ -957,9 +1009,9 @@ static void test_the_walk_skips_entering_a_container_when_voiceover_refuses(void
     assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
     assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g"), R(@"cancel")])]);
     assert(vo.moves == 5);
-    assert([vo.calls isEqual:(@[@"follows 0", @"vo on", @"probe", @"activate 4242", @"move", @"look", @"move", @"look",
+    assert([vo.calls isEqual:(@[@"follows 0", @"vo on", @"probe", @"activate 4242", @"forget", @"look", @"move", @"look", @"move", @"look",
                                 @"into", @"look", @"move", @"look", @"move", @"look",
-                                @"follows unset", @"vo off", @"follows unset", @"activate 77"])]);
+                                @"follows unset", @"vo off", @"follows unset", @"activate 77", @"forget"])]);
 
     // Refusal where a descendant covers the container's center (with different bounds), inside an
     // outer container: send, outer{g{a}, b}, cancel. `inside` keeps `outer`, moves on to `b`, then `cancel`.
@@ -1086,6 +1138,133 @@ static NSArray *callsAfter(FakeVoiceOver *vo, NSString *call) {
     return i == NSNotFound ? @[] : [vo.calls subarrayWithRange:NSMakeRange(i + 1, vo.calls.count - i - 1)];
 }
 
+// VoiceOver's last phrase stays what it last said when it says nothing: the look compares it, inside
+// its AppleScript, with the one the look before saw, and only whether it changed comes out. Where it
+// didn't, the step said nothing new: phrase length 0, empty. Forgotten when the walk starts (and
+// first seen there, so the first step is compared too) and when it ends.
+static void test_a_step_where_voiceover_said_nothing_new_is_told_apart(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    FakeVoiceOver *vo = voiceOverOver(f, asker);
+    id send = child(f, 0), g = child(f, 1);
+    id a = [g accessibilityAttributeValue:NSAccessibilityChildrenAttribute][0];
+    // On the button it says again what it said on coming to the app; on the group's button, the
+    // same as on the group.
+    vo.phraseOf = ^id(NSString *lastCall, id element, NSUInteger actIndex) {
+        (void)lastCall; (void)actIndex;
+        if (!element || element == send) return @"app";
+        if (element == a) return [NSValue valueWithPointer:g];
+        return [NSValue valueWithPointer:element];
+    };
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert(walk && !walk[@"ended"]);
+    NSArray *steps = walk[@"steps"];
+    assert(steps.count == 5);
+    BOOL fresh[] = {NO, YES, NO, YES, YES};
+    for (NSUInteger i = 0; i < steps.count; i++) {
+        assert([steps[i][@"new_phrase"] isEqual:@(fresh[i])]);
+        if (!fresh[i]) assert([steps[i][@"phrase_length"] isEqual:@0] && [steps[i][@"empty"] isEqual:@YES]);
+    }
+    assert([steps[1][@"phrase_length"] isEqual:@9] && [steps[1][@"empty"] isEqual:@NO]);
+    NSUInteger forget = [vo.calls indexOfObject:@"forget"];
+    assert(forget != NSNotFound && [vo.calls[forget + 1] isEqual:@"look"] && [vo.calls[forget + 2] isEqual:@"move"]);
+    assert([[vo.calls lastObject] isEqual:@"forget"]);
+    // The phrase never leaves the look's AppleScript: it keeps the one before in a property, compares
+    // them (case and all), and answers only a length, a flag and the cursor's bounds.
+    for (NSString *part in @[@"property prev : missing value", @"on look(secs)", @"with timeout of secs seconds",
+                             @"content of last phrase", @"considering case", @"set prev to p",
+                             @"return {length of p, changed, b}"])
+        assert([PortholeWalkLookScript rangeOfString:part].location != NSNotFound);
+    assert([PortholeWalkLookScript rangeOfString:@"return p\n"].location == NSNotFound);
+    assert([PortholeWalkLookScript rangeOfString:@"return prev"].location == NSNotFound);
+    // A look that times out is not swallowed as an empty phrase: its error goes on up, prev unchanged.
+    assert([PortholeWalkLookScript rangeOfString:@"if n is -1712 then error number n"].location != NSNotFound);
+
+    // What VoiceOver says between steps (coming out of the group) is caught up with, not taken for
+    // the next step's: the last button, saying nothing new after it, is no new phrase.
+    vo = voiceOverOver(f, asker);
+    id cancel = child(f, 2);
+    vo.phraseOf = ^id(NSString *lastCall, id element, NSUInteger actIndex) {
+        (void)actIndex;
+        if ([lastCall isEqual:@"out"] || element == cancel) return @"group";
+        return [NSValue valueWithPointer:element];
+    };
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g"), R(@"a"), R(@"b"), R(@"cancel")])]);
+    assert([walk[@"steps"][4][@"new_phrase"] isEqual:@NO]);
+    printf("  ok test_a_step_where_voiceover_said_nothing_new_is_told_apart\n");
+}
+
+// One answer slower than 20 s doesn't end the walk: a look is asked again, after a pause, given 60 s;
+// a move, keystroke or Tab is not sent again (it was delivered; again would move or type twice), the
+// look after it waits. Either way the step says it was slow. Only a second look past its time, or
+// VoiceOver gone, ends the walk.
+static void test_one_slow_answer_is_waited_for_and_only_a_second_ends_the_walk(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    FakeVoiceOver *vo = voiceOverOver(f, asker);
+    vo.timeOuts = @[@"look#3"];   // the first look (look#1) is the walk's own, before any move: the second step's
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert(walk && !walk[@"ended"] && [walk[@"restored"] isEqual:@YES]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g"), R(@"a"), R(@"b"), R(@"cancel")])]);
+    for (NSUInteger i = 0; i < 5; i++) assert([walk[@"steps"][i][@"slow"] isEqual:@(i == 1)]);
+    assert([walk[@"steps"][1][@"new_phrase"] isEqual:@YES] && [walk[@"steps"][1][@"phrase_length"] isEqual:@9]);
+    NSUInteger asked60 = 0;
+    for (NSNumber *t in vo.lookTimeouts) asked60 += [t isEqual:@60];
+    assert(asked60 == 1 && [vo.lookTimeouts[2] isEqual:@20] && [vo.lookTimeouts[3] isEqual:@60]);
+    assert(PortholeWalkSlowAnswerWithin == 60);
+
+    // A move answered late: not sent again; the step is slow, and the walk goes on as before.
+    vo = voiceOverOver(f, asker);
+    vo.timeOuts = @[@"move#2"];
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert(walk && !walk[@"ended"]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g"), R(@"a"), R(@"b"), R(@"cancel")])]);
+    assert(vo.moves == 8);
+    for (NSUInteger i = 0; i < 5; i++) assert([walk[@"steps"][i][@"slow"] isEqual:@(i == 1)]);
+    NSArray *expected = @[@"follows 0", @"vo on", @"probe", @"activate 4242", @"forget", @"look", @"move", @"look", @"move", @"look",
+                          @"into", @"look", @"move", @"look", @"move", @"look", @"out", @"look", @"move", @"look", @"move", @"look",
+                          @"follows unset", @"vo off", @"follows unset", @"activate 77", @"forget"];
+    assert([vo.calls isEqual:expected]);
+
+    // A keystroke answered late, acting: not typed again.
+    ActFixture x = actFixture();
+    x.vo.timeOuts = @[@"keystroke#1"];
+    walk = PortholeReaderWalk(x.application, 4242, x.asker, x.vo, @"act", 400, &refusal, &signalled);
+    assert(walk && !walk[@"ended"]);
+    NSUInteger typed = 0;
+    for (NSString *c in x.vo.calls) typed += [c isEqual:@"keystroke"];
+    assert(typed == 3);
+    NSDictionary *first = nil;
+    for (NSDictionary *s in walk[@"steps"]) if ([s[@"kind"] isEqual:@"keystroke"]) { first = s; break; }
+    assert([first[@"slow"] isEqual:@YES]);
+
+    // Two looks past their time: VoiceOver stopped answering.
+    vo = voiceOverOver(f, asker);
+    vo.timeOuts = @[@"look#3", @"look#4"];
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert([walk[@"ended"] isEqual:@"voiceover-stopped-answering"] && [walk[@"steps"] count] == 1);
+    assert([walk[@"restored"] isEqual:@YES] && !vo.running);
+
+    // VoiceOver gone with the look under way: not asked again.
+    vo = voiceOverOver(f, asker);
+    vo.goneAt = @"look#3";
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert([walk[@"ended"] isEqual:@"voiceover-stopped-answering"] && [walk[@"steps"] count] == 1);
+    assert(vo.lookTimeouts.count == 3);
+
+    // A look that fails other than by its timeout is not asked again either.
+    vo = voiceOverOver(f, asker);
+    vo.mute = YES;
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
+    assert([walk[@"ended"] isEqual:@"voiceover-stopped-answering"] && vo.lookTimeouts.count == 1);
+    printf("  ok test_one_slow_answer_is_waited_for_and_only_a_second_ends_the_walk\n");
+}
+
 static void test_act_phases_stop_once_voiceover_stops_answering(void) {
     // A press, a move into, a keystroke or a Tab VoiceOver doesn't answer ends the acting there:
     // nothing later is typed, tabbed or opened, and VoiceOver is put back.
@@ -1119,9 +1298,11 @@ static void test_act_walk_brings_the_app_back_before_typing_and_tabbing(void) {
     int signalled = 0;
     NSDictionary *walk = PortholeReaderWalk(x.application, 4242, x.asker, x.vo, @"act", 400, &refusal, &signalled);
     assert(walk && [walk[@"restored"] isEqual:@YES]);
+    // Each then caught up with what VoiceOver said on coming to it (a look), so that the first
+    // keystroke's or Tab's phrase is new only if it differs from that.
     NSUInteger key = [x.vo.calls indexOfObject:@"keystroke"], tab = [x.vo.calls indexOfObject:@"tab"];
-    assert(key != NSNotFound && key > 0 && [x.vo.calls[key - 1] isEqual:@"activate 4242"]);
-    assert(tab != NSNotFound && tab > 0 && [x.vo.calls[tab - 1] isEqual:@"activate 4242"]);
+    assert(key != NSNotFound && key > 1 && [x.vo.calls[key - 2] isEqual:@"activate 4242"] && [x.vo.calls[key - 1] isEqual:@"look"]);
+    assert(tab != NSNotFound && tab > 1 && [x.vo.calls[tab - 2] isEqual:@"activate 4242"] && [x.vo.calls[tab - 1] isEqual:@"look"]);
     printf("  ok test_act_walk_brings_the_app_back_before_typing_and_tabbing\n");
 }
 
@@ -1163,6 +1344,7 @@ static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
     assert(keySteps.count == 10);
     assert([keySteps[0][@"empty"] isEqual:@YES] && [keySteps[0][@"phrase_length"] isEqual:@0]);
     assert([keySteps[1][@"empty"] isEqual:@NO] && [keySteps[1][@"phrase_length"] isEqual:@4]);
+    for (NSDictionary *k in keySteps) assert([k[@"new_phrase"] isEqual:@YES]);
     assert([keySteps[0][@"ref"] isEqual:R(@"b")]);
     // Focus was asked on field `b`.
     BOOL focusedField = NO;
@@ -1173,6 +1355,10 @@ static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
     assert(tabSteps.count == 5);
     assert(menuSteps.count == 2);
     assert(appleMenu.pressed == 0 && fileMenu.pressed == 1 && editMenu.pressed == 1);
+    // Before each menu is opened, VoiceOver caught up with (a look), then the menu's own look.
+    NSUInteger esc = [vo.calls indexOfObject:@"escape"];
+    assert(esc != NSNotFound && esc + 3 < vo.calls.count);
+    assert([[vo.calls subarrayWithRange:NSMakeRange(esc - 2, 6)] isEqual:(@[@"look", @"look", @"escape", @"look", @"look", @"escape"])]);
 
     // Verify exact keystroke/key code AppleScripts and timeout guards.
     NSUInteger ksCount = 0, kcShiftReturn = 0, kcLeft = 0, kcRight = 0, kcTab = 0, kcEsc = 0;
@@ -1255,6 +1441,8 @@ int main(int argc, char *argv[]) {
         test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering();
         test_voiceover_is_left_to_settle_before_it_is_probed();
         test_a_voiceover_that_never_answers_ends_the_walk_saying_so();
+        test_a_step_where_voiceover_said_nothing_new_is_told_apart();
+        test_one_slow_answer_is_waited_for_and_only_a_second_ends_the_walk();
         test_the_walk_handles_trailing_containers();
         test_the_walk_skips_entering_a_container_when_voiceover_refuses();
         test_act_walk_presses_types_tabs_and_opens_menus();
