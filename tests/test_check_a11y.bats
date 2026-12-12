@@ -253,7 +253,7 @@ reader mode observe
 reader log
 reader mode off" ]
   # the check ran after check mode went off
-  [ "$(grep -n ' off$' "$STUB_LOG" | cut -d: -f1)" -lt "$(grep -n 'python3' "$STUB_LOG" | cut -d: -f1)" ] || false
+  [ "$(grep -n ' off$' "$STUB_LOG" | cut -d: -f1)" -lt "$(grep -n 'python3 .*--from-reader' "$STUB_LOG" | cut -d: -f1)" ] || false
   grep -q 'docker exec -i demo-gui python3 /usr/local/lib/porthole_a11y_check.py --from-reader$' "$STUB_LOG" || false
   [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}}}' ]
 }
@@ -286,7 +286,7 @@ reader mode off" ]
   run "$PORTHOLE" check-a11y demo
   [ "$status" -eq 2 ]
   [ "$(readerlog | tail -1)" = "reader mode off" ]
-  ! grep -q 'python3' "$STUB_LOG" || false
+  ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
 }
 
 @test "Ctrl-C mid-dump still sets off" {
@@ -301,7 +301,7 @@ reader mode off" ]
   [ "$_rc" -eq 130 ]
   [ "$(readerlog | tail -1)" = "reader mode off" ]
   ! kill -0 "$(cat "$STUB_DIR/dump-started")" 2>/dev/null || false
-  ! grep -q 'python3' "$STUB_LOG" || false
+  ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
 }
 
@@ -312,7 +312,7 @@ reader mode off" ]
   [[ "$output" == *"Linux Demo's viewer didn't answer"* ]] || false
   ! kill -0 "$(cat "$STUB_DIR/dump-started")" 2>/dev/null || false
   [ "$(readerlog | tail -1)" = "reader mode off" ]
-  ! grep -q 'python3' "$STUB_LOG" || false
+  ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
 }
 
 @test "a mode call that never answers is bounded too" {
@@ -414,7 +414,7 @@ reader mode off" ]
   [[ "$output" != *"This takes over the screen"* ]] || false
   ! grep -q '^reader walk --pid 4242 --mode' "$STUB_LOG" || false
   [ "$(readerlog | tail -1)" = "reader mode off" ]
-  ! grep -q 'python3' "$STUB_LOG" || false
+  ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
 }
 
 @test "Ctrl-C mid-walk waits for VoiceOver to be put back, then sets off" {
@@ -430,7 +430,7 @@ reader mode off" ]
   grep -q 'Putting VoiceOver back' "$WORK/out" || false
   ! kill -0 "$(cat "$STUB_DIR/walk-started")" 2>/dev/null || false
   [ "$(readerlog | tail -1)" = "reader mode off" ]
-  ! grep -q 'python3' "$STUB_LOG" || false
+  ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
 }
 
