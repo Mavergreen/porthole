@@ -424,24 +424,22 @@ static Fixture walkable(void) {
     return served();
 }
 
-// The fixture's elements as VoiceOver's cursor finds them, with their frames as the AX API answers
-// them (top left), asked while nothing is logged.
-static FakeVoiceOver *voiceOverOver(Fixture f, InProcessAsker *asker) {
+static NSDictionary *voLeaf(id e) { return @{@"e": e, @"kids": @[]}; }
+static NSDictionary *voNode(id e, NSArray *kids) { return @{@"e": e, @"kids": kids}; }
+
+static FakeVoiceOver *voiceOverWith(NSArray *tree, NSArray *elements, InProcessAsker *asker) {
     FakeVoiceOver *vo = [[[FakeVoiceOver alloc] init] autorelease];
-    id send = child(f, 0), g = child(f, 1), cancel = child(f, 2);
-    NSArray *kids = [g accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
-    id a = kids[0], b = kids[1];
-    vo.tree = @[@{@"e": send, @"kids": @[]}, @{@"e": g, @"kids": @[@{@"e": a, @"kids": @[]}, @{@"e": b, @"kids": @[]}]},
-                @{@"e": cancel, @"kids": @[]}];
+    vo.tree = tree;
     NSMutableDictionary *frames = [NSMutableDictionary dictionary];
-    for (id e in @[send, g, a, b, cancel]) {
+    for (id e in elements) {
         NSPoint p = [[asker valueOf:e attribute:NSAccessibilityPositionAttribute] pointValue];
         NSSize s = [[asker valueOf:e attribute:NSAccessibilitySizeAttribute] sizeValue];
         frames[[NSValue valueWithPointer:e]] = [NSValue valueWithRect:NSMakeRect(p.x, p.y, s.width, s.height)];
     }
     vo.frames = frames;
     __block FakeVoiceOver *fake = vo;   // unretained: it owns the blocks
-    vo.onStart = ^{ (void)[send accessibilityAttributeValue:NSAccessibilityRoleAttribute]; fakeNow += 0.5; };
+    id first = elements[0];
+    vo.onStart = ^{ (void)[first accessibilityAttributeValue:NSAccessibilityRoleAttribute]; fakeNow += 0.5; };
     vo.onMove = ^(NSUInteger n, id e) {
         (void)n;
         fakeNow += 0.1;
@@ -450,6 +448,23 @@ static FakeVoiceOver *voiceOverOver(Fixture f, InProcessAsker *asker) {
         fakeNow += 0.1;
         fake.cpu += 4;
     };
+    return vo;
+}
+
+static NSArray *stepRefs(NSDictionary *walk) {
+    NSMutableArray *refs = [NSMutableArray array];
+    for (NSDictionary *s in walk[@"steps"]) [refs addObject:s[@"ref"]];
+    return refs;
+}
+
+// The fixture's elements as VoiceOver's cursor finds them, with their frames as the AX API answers
+// them (top left), asked while nothing is logged.
+static FakeVoiceOver *voiceOverOver(Fixture f, InProcessAsker *asker) {
+    id send = child(f, 0), g = child(f, 1), cancel = child(f, 2);
+    NSArray *kids = [g accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+    id a = kids[0], b = kids[1];
+    FakeVoiceOver *vo = voiceOverWith(@[voLeaf(send), voNode(g, @[voLeaf(a), voLeaf(b)]), voLeaf(cancel)],
+                                      @[send, g, a, b, cancel], asker);
     vo.lengthOf = ^NSInteger(id e) { return e == b ? 0 : 9; };
     return vo;
 }
@@ -639,6 +654,149 @@ static void test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answer
     printf("  ok test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering\n");
 }
 
+static void test_the_walk_handles_trailing_containers(void) {
+    // Top-level trailing container whose last child has different bounds: send, g{a, b}.
+    NSMutableDictionary *send = node(@"send", @"AXButton", @"Send", @[]);
+    NSMutableDictionary *g = node(@"g", @"AXGroup", @"Tools", @[@"a", @"b"]);
+    NSMutableDictionary *a = node(@"a", @"AXButton", @"Attach", @[]);
+    NSMutableDictionary *b = text(@"b", @"hello");
+    send[@"extents"] = @[@10, @20, @100, @30];
+    g[@"extents"] = @[@10, @60, @300, @80];
+    a[@"extents"] = @[@10, @60, @100, @30];
+    b[@"extents"] = @[@20, @100, @100, @30];
+    buildApp(@[@"send", @"g"], @[send, g, a, b]);
+    Fixture f = served();
+    InProcessAsker *asker = askerFor(f);
+    id eSend = child(f, 0), eG = child(f, 1);
+    NSArray *gKids = [eG accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+    id eA = gKids[0], eB = gKids[1];
+    FakeVoiceOver *vo = voiceOverWith(@[voLeaf(eSend), voNode(eG, @[voLeaf(eA), voLeaf(eB)])],
+                                      @[eSend, eG, eA, eB], asker);
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 20, &refusal, &signalled);
+    assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g"), R(@"a"), R(@"b")])]);
+    assert(vo.moves == 7);
+    assert([vo.calls isEqual:(@[@"follows 0", @"vo on", @"activate 4242", @"move", @"look", @"move", @"look",
+                                @"into", @"look", @"move", @"look", @"move", @"look", @"out", @"move", @"look",
+                                @"follows unset", @"vo off", @"follows unset", @"activate 77"])]);
+
+    // Nested trailing container whose last child has different bounds, followed by a sibling:
+    // send, outer{a, inner{c}}, cancel.
+    NSMutableDictionary *outer = node(@"outer", @"AXGroup", @"Tools", @[@"a", @"inner"]);
+    NSMutableDictionary *inner = node(@"inner", @"AXGroup", @"More", @[@"c"]);
+    NSMutableDictionary *c = node(@"c", @"AXButton", @"Attach", @[]);
+    NSMutableDictionary *cancel = node(@"cancel", @"AXButton", @"Cancel", @[]);
+    outer[@"extents"] = @[@10, @60, @300, @140];
+    a[@"extents"] = @[@20, @70, @80, @30];
+    inner[@"extents"] = @[@20, @110, @260, @70];
+    c[@"extents"] = @[@30, @120, @80, @30];
+    cancel[@"extents"] = @[@10, @220, @100, @30];
+    buildApp(@[@"send", @"outer", @"cancel"], @[send, outer, a, inner, c, cancel]);
+    f = served();
+    asker = askerFor(f);
+    eSend = child(f, 0);
+    id eOuter = child(f, 1), eCancel = child(f, 2);
+    NSArray *outerKids = [eOuter accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+    eA = outerKids[0];
+    id eInner = outerKids[1];
+    id eC = [eInner accessibilityAttributeValue:NSAccessibilityChildrenAttribute][0];
+    vo = voiceOverWith(@[voLeaf(eSend), voNode(eOuter, @[voLeaf(eA), voNode(eInner, @[voLeaf(eC)])]), voLeaf(eCancel)],
+                       @[eSend, eOuter, eA, eInner, eC, eCancel], asker);
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 20, &refusal, &signalled);
+    assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"outer"), R(@"a"), R(@"inner"), R(@"c"), R(@"cancel")])]);
+    assert(vo.moves == 11);
+
+    // Nested trailing container inside a top-level trailing container: send, outer{a, inner{c}}.
+    buildApp(@[@"send", @"outer"], @[send, outer, a, inner, c]);
+    f = served();
+    asker = askerFor(f);
+    eSend = child(f, 0);
+    eOuter = child(f, 1);
+    outerKids = [eOuter accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+    eA = outerKids[0];
+    eInner = outerKids[1];
+    eC = [eInner accessibilityAttributeValue:NSAccessibilityChildrenAttribute][0];
+    vo = voiceOverWith(@[voLeaf(eSend), voNode(eOuter, @[voLeaf(eA), voNode(eInner, @[voLeaf(eC)])])],
+                       @[eSend, eOuter, eA, eInner, eC], asker);
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 20, &refusal, &signalled);
+    assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"outer"), R(@"a"), R(@"inner"), R(@"c")])]);
+    assert(vo.moves == 10);
+    printf("  ok test_the_walk_handles_trailing_containers\n");
+}
+
+static void test_the_walk_skips_entering_a_container_when_voiceover_refuses(void) {
+    // Refusal where no child covers the container's center (`place == nil`): send, g{a}, cancel.
+    NSMutableDictionary *send = node(@"send", @"AXButton", @"Send", @[]);
+    NSMutableDictionary *g = node(@"g", @"AXGroup", @"Tools", @[@"a"]);
+    NSMutableDictionary *a = node(@"a", @"AXButton", @"Attach", @[]);
+    NSMutableDictionary *cancel = node(@"cancel", @"AXButton", @"Cancel", @[]);
+    send[@"extents"] = @[@10, @20, @100, @30];
+    g[@"extents"] = @[@10, @60, @300, @80];
+    a[@"extents"] = @[@10, @60, @100, @30];
+    cancel[@"extents"] = @[@10, @160, @100, @30];
+    buildApp(@[@"send", @"g", @"cancel"], @[send, g, a, cancel]);
+    Fixture f = served();
+    InProcessAsker *asker = askerFor(f);
+    id eSend = child(f, 0), eG = child(f, 1), eCancel = child(f, 2);
+    id eA = [eG accessibilityAttributeValue:NSAccessibilityChildrenAttribute][0];
+    FakeVoiceOver *vo = voiceOverWith(@[voLeaf(eSend), voLeaf(eG), voLeaf(eCancel)], @[eSend, eG, eA, eCancel], asker);
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 20, &refusal, &signalled);
+    assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g"), R(@"cancel")])]);
+    assert(vo.moves == 5);
+    assert([vo.calls isEqual:(@[@"follows 0", @"vo on", @"activate 4242", @"move", @"look", @"move", @"look",
+                                @"into", @"look", @"move", @"look", @"move", @"look",
+                                @"follows unset", @"vo off", @"follows unset", @"activate 77"])]);
+
+    // Refusal where a descendant covers the container's center (with different bounds), inside an
+    // outer container: send, outer{g{a}, b}, cancel. `inside` keeps `outer`, moves on to `b`, then `cancel`.
+    NSMutableDictionary *outer = node(@"outer", @"AXGroup", @"Tools", @[@"g", @"b"]);
+    NSMutableDictionary *b = node(@"b", @"AXButton", @"Attach", @[]);
+    outer[@"extents"] = @[@10, @60, @300, @160];
+    g[@"extents"] = @[@20, @70, @280, @80];
+    a[@"extents"] = @[@110, @80, @100, @60];   // covers g's center (160, 110)
+    b[@"extents"] = @[@20, @170, @100, @30];
+    cancel[@"extents"] = @[@10, @240, @100, @30];
+    buildApp(@[@"send", @"outer", @"cancel"], @[send, outer, g, a, b, cancel]);
+    f = served();
+    asker = askerFor(f);
+    eSend = child(f, 0);
+    id eOuter = child(f, 1);
+    eCancel = child(f, 2);
+    NSArray *outerKids = [eOuter accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
+    eG = outerKids[0];
+    id eB = outerKids[1];
+    eA = [eG accessibilityAttributeValue:NSAccessibilityChildrenAttribute][0];
+    vo = voiceOverWith(@[voLeaf(eSend), voNode(eOuter, @[voLeaf(eG), voLeaf(eB)]), voLeaf(eCancel)],
+                       @[eSend, eOuter, eG, eA, eB, eCancel], asker);
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 20, &refusal, &signalled);
+    assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"outer"), R(@"g"), R(@"b"), R(@"cancel")])]);
+    assert(vo.moves == 9);
+
+    // Refusal on a top-level trailing container: send, g{a}.
+    g[@"extents"] = @[@10, @60, @300, @80];
+    a[@"extents"] = @[@110, @70, @100, @60];
+    buildApp(@[@"send", @"g"], @[send, g, a]);
+    f = served();
+    asker = askerFor(f);
+    eSend = child(f, 0);
+    eG = child(f, 1);
+    eA = [eG accessibilityAttributeValue:NSAccessibilityChildrenAttribute][0];
+    vo = voiceOverWith(@[voLeaf(eSend), voLeaf(eG)], @[eSend, eG, eA], asker);
+    walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 20, &refusal, &signalled);
+    assert(walk && !refusal && !signalled && [walk[@"restored"] isEqual:@YES]);
+    assert([stepRefs(walk) isEqual:(@[R(@"send"), R(@"g")])]);
+    assert(vo.moves == 4);
+    printf("  ok test_the_walk_skips_entering_a_container_when_voiceover_refuses\n");
+}
+
 static void test_the_cursor_is_placed_by_its_bounds(void) {
     NSDictionary *w = @{@"ref": @":1.2/w", @"frame": @[@0, @0, @800, @600], @"path": @"0:", @"role": @"AXGroup", @"kids": @2};
     NSDictionary *a = @{@"ref": @":1.2/a", @"frame": @[@10, @20, @100, @30], @"path": @"0:0", @"role": @"AXGroup", @"kids": @1};
@@ -709,6 +867,8 @@ int main(int argc, char *argv[]) {
         test_sigint_stops_the_walk_within_its_move_and_puts_voiceover_back();
         test_a_slow_voiceover_is_put_back_within_the_time_allowed();
         test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering();
+        test_the_walk_handles_trailing_containers();
+        test_the_walk_skips_entering_a_container_when_voiceover_refuses();
     }
     printf("test_a11y_reader: OK\n");
     return 0;

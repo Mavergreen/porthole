@@ -178,18 +178,28 @@ static NSUInteger PortholeWalkDepth(NSString *path) {
     return within.length ? [[within componentsSeparatedByString:@"/"] count] : 0;
 }
 
+static BOOL PortholeWalkFrame(NSDictionary *place, NSRect *rect) {
+    NSArray *f = place[@"frame"];
+    if (![f isKindOfClass:[NSArray class]] || f.count != 4) return NO;
+    *rect = NSMakeRect([f[0] doubleValue], [f[1] doubleValue], [f[2] doubleValue], [f[3] doubleValue]);
+    return YES;
+}
+
+static BOOL PortholeWalkFrameMatches(NSRect r, NSRect bounds) {
+    return fabs(NSMinX(r) - NSMinX(bounds)) <= 1 && fabs(NSMinY(r) - NSMinY(bounds)) <= 1 &&
+           fabs(NSMaxX(r) - NSMaxX(bounds)) <= 1 && fabs(NSMaxY(r) - NSMaxY(bounds)) <= 1;
+}
+
 NSDictionary *PortholeWalkPlaceAt(NSArray *placed, NSRect bounds, NSDictionary *within) {
     NSDictionary *exact = nil, *around = nil;
     NSUInteger exactDepth = NSUIntegerMax;
     CGFloat aroundArea = INFINITY;
     NSPoint centre = NSMakePoint(NSMidX(bounds), NSMidY(bounds));
     for (NSDictionary *p in placed) {
-        if (within && !PortholeWalkBelow(p[@"path"], within[@"path"])) continue;
-        NSArray *f = p[@"frame"];
-        NSRect r = NSMakeRect([f[0] doubleValue], [f[1] doubleValue], [f[2] doubleValue], [f[3] doubleValue]);
+        NSRect r;
+        if ((within && !PortholeWalkBelow(p[@"path"], within[@"path"])) || !PortholeWalkFrame(p, &r)) continue;
         NSUInteger depth = PortholeWalkDepth(p[@"path"]);
-        if (fabs(NSMinX(r) - NSMinX(bounds)) <= 1 && fabs(NSMinY(r) - NSMinY(bounds)) <= 1 &&
-            fabs(NSMaxX(r) - NSMaxX(bounds)) <= 1 && fabs(NSMaxY(r) - NSMaxY(bounds)) <= 1 && depth < exactDepth) {
+        if (PortholeWalkFrameMatches(r, bounds) && depth < exactDepth) {
             exact = p;
             exactDepth = depth;
         }
@@ -296,7 +306,7 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
             NSTimeInterval until = [asker now] + PortholeWalkLimit;
             NSRect last = NSZeroRect;
             NSDictionary *at = nil;                  // the element the cursor is on
-            NSMutableArray *inside = [NSMutableArray array];   // the items interacted with, outermost first
+            NSMutableArray *inside = [NSMutableArray array];   // {place, bounds} interacted with, outermost first
             NSString *next = PortholeWalkMoveScript;
             for (NSUInteger tries = 0; tries < 4 * maxSteps + 8 && steps.count < maxSteps; tries++) {
                 if (PortholeWalkSignal || [asker now] >= until) break;
@@ -312,7 +322,11 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
                 if (![system run:script]) break;
                 if (PortholeWalkSignal) break;
                 if (script == PortholeWalkOutScript) {   // back on the item interacted with, already a step
-                    at = [inside lastObject];
+                    if (!inside.count) break;
+                    NSDictionary *outer = [inside lastObject];
+                    id placedAt = outer[@"place"];
+                    at = (placedAt == [NSNull null]) ? nil : placedAt;
+                    last = [outer[@"bounds"] rectValue];
                     [inside removeLastObject];
                     continue;
                 }
@@ -320,15 +334,22 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
                 NSInteger length = 0;
                 NSRect bounds;
                 if (!PortholeWalkLooked([system run:PortholeWalkLookScript], &length, &bounds)) break;
-                NSDictionary *place = PortholeWalkPlaceAt(placed, bounds, script == PortholeWalkIntoScript ? at : [inside lastObject]);
-                if (steps.count && NSEqualRects(bounds, last) && (place == at || [place[@"ref"] isEqual:at[@"ref"]])) {
+                NSDictionary *within = [inside lastObject][@"place"];
+                if ((id)within == [NSNull null]) within = nil;
+                NSDictionary *place = PortholeWalkPlaceAt(placed, bounds, script == PortholeWalkIntoScript ? at : within);
+                if (script == PortholeWalkIntoScript) {
+                    NSRect r = NSZeroRect;
+                    BOOL exactChild = place && place != at && ![place[@"ref"] isEqual:at[@"ref"]] &&
+                                      PortholeWalkFrame(place, &r) && PortholeWalkFrameMatches(r, bounds);
+                    // Refused to enter: bounds stayed on `at` and no child below `at` has those exact bounds.
+                    if (NSEqualRects(bounds, last) && !exactChild) continue;
+                    [inside addObject:@{@"place": at ?: (id)[NSNull null], @"bounds": [NSValue valueWithRect:last]}];
+                } else if (steps.count && NSEqualRects(bounds, last) && (place == at || [place[@"ref"] isEqual:at[@"ref"]])) {
                     // It went nowhere: the end of a row, so out of it; the top row's end is the walk's.
-                    if (script == PortholeWalkIntoScript) continue;
                     if (!inside.count) break;
                     next = PortholeWalkOutScript;
                     continue;
                 }
-                if (script == PortholeWalkIntoScript) [inside addObject:at ?: @{}];
                 at = place;
                 last = bounds;
                 [steps addObject:[NSMutableDictionary dictionaryWithDictionary:@{
