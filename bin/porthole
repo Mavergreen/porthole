@@ -72,7 +72,8 @@ recipe_fingerprint() {
 # (never <slug>-check-profile, and never a container/volume passed as $1/$2 or still attached).
 cleanup_check_leftovers() {  # [KEEP_CONTAINER] [KEEP_VOLUME]
   _keep_c=${1:-} _keep_v=${2:-}
-  _ccs=$(bounded 10 docker ps -aq --filter "label=porthole.check=1" --filter status=exited --filter status=created --filter status=dead 2>/dev/null) || _ccs=
+  # By name, as $1 is (-q would list IDs).
+  _ccs=$(bounded 10 docker ps -a --filter "label=porthole.check=1" --filter status=exited --filter status=created --filter status=dead --format '{{.Names}}' 2>/dev/null) || _ccs=
   for _cc in $_ccs; do
     [ "$_cc" = "$_keep_c" ] && continue
     _cr=$(bounded 5 docker container inspect -f '{{.State.Running}}' "$_cc" 2>/dev/null) || _cr=
@@ -199,9 +200,17 @@ bounded() {
   _bout=$(cat "$_bo"); cat "$_bo"; rm -f "$_bo"; _bo= _bp=; return $_brc
 }
 # A caller ended by a signal mid-call (an EXIT trap) drops the call bounded had under way: its
-# command is ended and its output file goes.
+# command is told to end, killed if it hasn't within 2 seconds, and waited for; its output file goes.
 bounded_abandon() {
-  if [ -n "${_bp:-}" ]; then kill "$_bp" 2>/dev/null || true; fi
+  if [ -n "${_bp:-}" ]; then
+    {
+      kill "$_bp" 2>/dev/null || true
+      _bi=0
+      while kill -0 "$_bp" 2>/dev/null && [ "$_bi" -lt 10 ]; do sleep 0.2; _bi=$((_bi + 1)); done
+      kill -KILL "$_bp" 2>/dev/null || true
+      wait "$_bp" 2>/dev/null || true
+    } 2>/dev/null   # the shell's own word on a child it killed
+  fi
   if [ -n "${_bo:-}" ]; then rm -f "$_bo"; fi
   _bo= _bp=
 }
@@ -665,26 +674,35 @@ check_cleanup() {
     check_reader 10 /dev/null mode --pid "$_check_viewer" off 2>/dev/null || true
   fi
   bounded_abandon
+  # The launcher runs in a process group of its own, with `porthole up`, its docker calls, its bridges
+  # and the viewer it becomes: all are told to end, and killed 5 s on, before the container is
+  # removed, so nothing of it can make the container again afterwards.
   if [ -n "${_check_act_viewer:-}" ]; then
-    if kill -0 "$_check_act_viewer" 2>/dev/null; then
-      kill -TERM "$_check_act_viewer" 2>/dev/null || true
+    {
+      _lg=$_check_act_viewer
+      kill -TERM "-$_lg" 2>/dev/null || kill -TERM "$_lg" 2>/dev/null || true
       _ci=0
-      while kill -0 "$_check_act_viewer" 2>/dev/null && [ "$_ci" -lt 25 ]; do sleep 0.2; _ci=$((_ci + 1)); done
-      ! kill -0 "$_check_act_viewer" 2>/dev/null || kill -KILL "$_check_act_viewer" 2>/dev/null || true
-    fi
-    wait "$_check_act_viewer" 2>/dev/null || true
+      while { kill -0 "-$_lg" || kill -0 "$_lg"; } 2>/dev/null && [ "$_ci" -lt 35 ]; do
+        [ "$_ci" -ne 25 ] || kill -KILL "-$_lg" 2>/dev/null || kill -KILL "$_lg" 2>/dev/null || true
+        sleep 0.2; _ci=$((_ci + 1))
+      done
+      wait "$_lg" 2>/dev/null || true
+    } 2>/dev/null   # the shell's own word on a child it killed
     _check_act_viewer=
   fi
-  if [ -n "${_check_act_sock_tag:-}" ]; then
-    _ctd=${TMPDIR:-/tmp}; _ctd=${_ctd%/}
-    for _pf in "$_ctd/porthole-$_check_act_sock_tag"/*.pid "$_ctd/$_check_act_sock_tag"-*.pid; do
+  if [ -n "${_check_act_sock_dir:-}" ]; then
+    for _pf in "$_check_act_sock_dir"/*.pid; do
       [ -f "$_pf" ] || continue
       _bp=$(cat "$_pf" 2>/dev/null || true)
       [ -z "$_bp" ] || kill "$_bp" 2>/dev/null || true
       rm -f "$_pf"
     done
-    rm -rf "$_ctd/porthole-$_check_act_sock_tag" "$_ctd/$_check_act_sock_tag"-*.sock "$_ctd/$_check_act_sock_tag-viewer-lost" "${_check_act_a11y_sock:-}"
-    _check_act_sock_tag=
+    rm -rf "$_check_act_sock_dir" "${_check_act_a11y_sock:-}"
+    _bp= _check_act_sock_dir=
+  fi
+  if [ -n "${_check_act_copy_ctr:-}" ]; then   # first: it holds the copy's volume while it runs
+    bounded 30 docker rm -f "$_check_act_copy_ctr" >/dev/null 2>&1 || true
+    _check_act_copy_ctr=
   fi
   if [ -n "${_check_act_ctr:-}" ]; then
     bounded 30 docker rm -f "$_check_act_ctr" >/dev/null 2>&1 || true
@@ -757,7 +775,7 @@ cmd_check_a11y() {
     }
   }
   _ct=${PORTHOLE_CHECK_TIMEOUT:-30} _cdt=${PORTHOLE_CHECK_DUMP_TIMEOUT:-180}
-  _check_mode= _check_pid= _check_act_viewer= _check_act_ctr= _check_act_temp_vol= _check_act_sock_tag= _check_act_a11y_sock=
+  _check_mode= _check_pid= _check_act_viewer= _check_act_ctr= _check_act_copy_ctr= _check_act_temp_vol= _check_act_sock_dir= _check_act_a11y_sock=
 
   if [ -z "$_cact" ]; then
     spec_up "$_who" "$CONTAINER" || exit 2
@@ -830,16 +848,24 @@ cmd_check_a11y() {
         _cnet=none
         bounded 30 docker volume create --label "$SLUG_LABEL=$SLUG" --label "porthole.check=1" "$_cvol" >/dev/null \
           || { echo "porthole check-a11y: couldn't create temporary volume $_cvol" >&2; exit 2; }
-        bounded "${PORTHOLE_CHECK_COPY_TIMEOUT:-120}" docker run --rm \
+        # Named and labelled, so that one cut short is removed (and its hold on the copy with it),
+        # here or by a later run; --init, so that it ends when told.
+        _check_act_copy_ctr="$_cctr-copy"
+        bounded 30 docker rm -f "$_check_act_copy_ctr" >/dev/null 2>&1 || true
+        bounded "${PORTHOLE_CHECK_COPY_TIMEOUT:-120}" docker run --rm --name "$_check_act_copy_ctr" \
+          --label porthole.check=1 --init \
           -v "$VOLUME:/from:ro" -v "$_cvol:/to" --entrypoint cp "$IMAGE" -a /from/. /to/ >/dev/null \
           || { echo "porthole check-a11y: couldn't copy $_who's data volume" >&2; exit 2; }
+        _check_act_copy_ctr=
         ;;
     esac
     _check_ctr=$_cctr
     _check_act_ctr=$_cctr
-    _check_act_sock_tag=$_cctr
+    # Where the launcher puts this instance's sockets (templates/launcher.tmpl names it so too).
+    _check_act_sock_dir="$_ctd/ph-$(printf '%s' "$_cctr" | cksum | cut -d' ' -f1)"
     _check_act_a11y_sock=$_ca11y_sock
-    env \
+    # In a process group of its own (10.9 has no setsid(1); every Mac has perl), for check_cleanup.
+    perl -e 'setpgrp(0, 0); exec { $ARGV[0] } @ARGV or die "porthole check-a11y: $ARGV[0]: $!\n"' env \
       "PORTHOLE_BIN=${PORTHOLE_BIN:-$ENGINE/bin/porthole}" \
       "${_cenvprefix}_CONTAINER=$_cctr" \
       "${_cenvprefix}_VOLUME=$_cvol" \
@@ -857,6 +883,7 @@ cmd_check_a11y() {
     while :; do
       if ! kill -0 "$_check_act_viewer" 2>/dev/null; then
         cat "$_check_tmp/launch.err" >&2
+        [ ! -f "$_check_tmp/poll.err" ] || cat "$_check_tmp/poll.err" >&2
         echo "$_who's throwaway viewer stopped before opening." >&2
         exit 2
       fi
@@ -871,20 +898,22 @@ cmd_check_a11y() {
       if [ -n "$_ctr_probed" ]; then
         _check_viewer=$_check_act_viewer
         _check_mode=1 _check_first=1
-        if check_reader "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" "$_cmode"; then
+        # Until the viewer has its window the reader says so: kept, and shown only if it never does.
+        if check_reader "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" "$_cmode" 2>"$_check_tmp/poll.err"; then
           _check_first=
           break
         else
           _mrc=$?
           _check_first=
-          if [ "$_mrc" -eq 3 ]; then _check_mode=; exit 3; fi
-          if [ "$_mrc" -eq 124 ]; then echo "$_who's viewer didn't answer" >&2; exit 2; fi
+          if [ "$_mrc" -eq 3 ]; then cat "$_check_tmp/poll.err" >&2; _check_mode=; exit 3; fi
+          if [ "$_mrc" -eq 124 ]; then cat "$_check_tmp/poll.err" >&2; echo "$_who's viewer didn't answer" >&2; exit 2; fi
           _check_mode=
           _check_viewer=
         fi
       fi
       [ "$(date +%s)" -lt "$_launch_end" ] || {
         cat "$_check_tmp/launch.err" >&2
+        [ ! -f "$_check_tmp/poll.err" ] || cat "$_check_tmp/poll.err" >&2
         echo "$_who's throwaway viewer didn't open in time." >&2
         exit 2
       }

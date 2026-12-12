@@ -17,7 +17,9 @@ MACHINE="${CLION_MACHINE:-default}"
 _tmpdir="${TMPDIR:-/tmp}"
 _tmpdir="${_tmpdir%/}"
 if [ "$CONTAINER" != "clion-gui" ]; then
-  _sockdir="$_tmpdir/porthole-$CONTAINER"
+  # Another instance's sockets go in a directory of their own, named short (a socket's path may be at
+  # most 103 bytes, and a Mac's TMPDIR alone is 48); bin/porthole check-a11y names it the same way.
+  _sockdir="$_tmpdir/ph-$(printf '%s' "$CONTAINER" | cksum | cut -d' ' -f1)"
   mkdir -p "$_sockdir" 2>/dev/null || true
 else
   _sockdir="$_tmpdir"

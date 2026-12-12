@@ -120,9 +120,11 @@ state_demo() {
 case "$*" in
   *"label=porthole.check=1"*)
     printf 'docker %s\n' "$*" >> "$STUB_LOG"
+    # As docker answers: -q lists IDs, --format {{.Names}} names.
     case "$1 $2" in
-      "ps -aq") [ -f "$FAKE/check-ctr" ] && cat "$FAKE/check-ctr" ;;
-      "ps -q")  [ -f "$FAKE/check-running" ] && cat "$FAKE/check-running" ;;
+      "ps -aq") [ -f "$FAKE/check-ctr" ] && sed 's/^/c0ffee-/' "$FAKE/check-ctr" ;;
+      "ps -a") case "$*" in *"--format {{.Names}}"*) [ -f "$FAKE/check-ctr" ] && cat "$FAKE/check-ctr" ;; esac ;;
+      "ps -q")  [ -f "$FAKE/check-running" ] && sed 's/^/c0ffee-/' "$FAKE/check-running" ;;
       "volume ls") [ -f "$FAKE/check-vol" ] && cat "$FAKE/check-vol" ;;
     esac
     exit 0 ;;
@@ -132,14 +134,41 @@ EOF
   mv "$WORK/bin/docker" "$WORK/bin/docker.orig"
   mv "$WORK/bin/docker.wrap" "$WORK/bin/docker"
   chmod +x "$WORK/bin/docker"
-  echo "demo-gui-check" > "$FAKE/check-ctr"
+  printf 'demo-gui-check\nother-gui-check\n' > "$FAKE/check-ctr"
   echo "demo-check-empty-123" > "$FAKE/check-vol"
   printf 'demo-check-empty-123 demo\ndemo-check-profile demo\n' > "$FAKE/volumes"
   run sh -c 'PORTHOLE_LIB=1 PORTHOLE_SELF="$1"; . "$1"; porthole_cleanup' _ "$REPO/bin/porthole"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  grep -q 'docker rm -f demo-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qx 'docker rm -f demo-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qx 'docker rm -f other-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
   ! grep -q '^demo-check-empty-123 ' "$FAKE/volumes" || false
   grep -q '^demo-check-profile ' "$FAKE/volumes" || false
+}
+
+@test "cleanup spares the stopped check container it is told to keep" {
+  hk_docker
+  cat > "$WORK/bin/docker.wrap" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *"label=porthole.check=1"*)
+    printf 'docker %s\n' "$*" >> "$STUB_LOG"
+    # As docker answers: -q lists IDs, --format {{.Names}} names.
+    case "$1 $2" in
+      "ps -aq") sed 's/^/c0ffee-/' "$FAKE/check-ctr" ;;
+      "ps -a") case "$*" in *"--format {{.Names}}"*) cat "$FAKE/check-ctr" ;; esac ;;
+    esac
+    exit 0 ;;
+esac
+exec "$(dirname "$0")/docker.orig" "$@"
+EOF
+  mv "$WORK/bin/docker" "$WORK/bin/docker.orig"
+  mv "$WORK/bin/docker.wrap" "$WORK/bin/docker"
+  chmod +x "$WORK/bin/docker"
+  printf 'demo-gui-check\nother-gui-check\n' > "$FAKE/check-ctr"
+  run sh -c 'PORTHOLE_LIB=1 PORTHOLE_SELF="$1"; . "$1"; porthole_cleanup demo-gui-check' _ "$REPO/bin/porthole"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qx 'docker rm -f other-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  ! grep -q 'docker rm -f demo-gui-check' "$STUB_LOG" || false
 }
 
 @test "forget with no flag and no terminal keeps the data" {

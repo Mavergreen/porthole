@@ -107,7 +107,8 @@ a11y_app() {  # a materialized-style root around a generated launcher for an acc
   _g="$WORK/gen"; mkdir -p "$_g"
   printf 'APP=Demo\nAPT_PKGS=demo-pkg\nUPDATE=float\nLIFECYCLE=ondemand\nDATADIR=/home/demo/.config/Demo\nUSER=demo\nACCESSIBILITY=yes\n' > "$_g/demo.conf"
   "$ENGINE/bin/generate-viewer" "$_g/demo.conf" --out "$_g" >/dev/null
-  R="$WORK/app/Contents/Resources"; mkdir -p "$R/bin"
+  # As the launcher finds its own root (cd && pwd): a TMPDIR ending in / would leave // in it.
+  R="$WORK/app/Contents/Resources"; mkdir -p "$R/bin"; R=$(cd "$R" && pwd)
   cp "$_g/bin/demo" "$ENGINE/bin/porthole-say.sh" "$R/bin/"; cp "$_g/demo.container" "$R/"
   export HOME="$WORK/home" PORTHOLE_LOG="$WORK/porthole.log"
 }
@@ -196,6 +197,36 @@ SH
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   grep -qx "porthole up --network none $R/demo.container" "$PORTHOLE_LOG" || { cat "$PORTHOLE_LOG"; return 1; }
   grep -qF "s6-ipcserver -a 0600 $WORK/custom-a11y.sock docker exec -i demo-gui-check s6-ipcclient /run/user/1000/porthole-a11y.sock s6-ioconnect" "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
-  grep -qF "VIEWER args=$WORK/porthole-demo-gui-check/demo-xpra.sock a11y=$WORK/custom-a11y.sock menu=$WORK/porthole-demo-gui-check/demo-menu.sock" "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  _sd="$WORK/ph-$(printf '%s' demo-gui-check | cksum | cut -d' ' -f1)"
+  grep -qF "VIEWER args=$_sd/demo-xpra.sock a11y=$WORK/custom-a11y.sock menu=$_sd/demo-menu.sock" "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
   ! grep -q '^FOLLOW ' "$STUB_LOG" || false
+}
+
+@test "a throwaway instance's sockets fit macOS's 104-byte socket path under a standard TMPDIR" {
+  _g="$WORK/gen"; mkdir -p "$_g"
+  printf 'APP="LibreOffice Writer"\nAPT_PKGS=demo-pkg\nUPDATE=float\nLIFECYCLE=ondemand\nDATADIR=/home/demo/.config/Demo\nUSER=demo\nACCESSIBILITY=yes\nAUDIO=yes\nCAMERA=yes\n' > "$_g/libreoffice-writer.conf"
+  "$ENGINE/bin/generate-viewer" "$_g/libreoffice-writer.conf" --out "$_g" >/dev/null
+  R="$WORK/app/Contents/Resources"; mkdir -p "$R/bin"
+  cp "$_g/bin/libreoffice-writer" "$ENGINE/bin/porthole-say.sh" "$R/bin/"; cp "$_g/libreoffice-writer.container" "$R/"
+  export HOME="$WORK/home" PORTHOLE_LOG="$WORK/porthole.log"
+  printf '#!/bin/sh\nprintf "VIEWER %%s\\n" "$*" >> "$STUB_LOG"\nprintf "MENU %%s\\n" "${PORTHOLE_MENU_SOCK:-}" >> "$STUB_LOG"\n' > "$WORK/viewer"
+  cp "$PORTHOLE_BIN" "$WORK/porthole"; cp "$(command -v s6-ipcserver)" "$WORK/s6-ipcserver"
+  chmod +x "$WORK/viewer" "$WORK/porthole" "$WORK/s6-ipcserver"
+  # A standard macOS TMPDIR is /var/folders/<2>/<30>/T: 48 characters.
+  _base=$(mktemp -d /tmp/phs.XXXXXX)
+  _t="$_base/"; while [ ${#_t} -lt 48 ]; do _t="${_t}x"; done
+  mkdir -p "$_t"
+  run env S6_STUB_SLEEP=1 DOCKER_HOST=tcp://192.0.2.1:2376 TMPDIR="$_t" \
+      LIBREOFFICE_WRITER_NO_RECOVER=1 PORTHOLE_READY_TRIES=1 PORTHOLE_BIN="$WORK/porthole" \
+      LIBREOFFICE_WRITER_VIEWER_BIN="$WORK/viewer" LIBREOFFICE_WRITER_CONTAINER=libreoffice-writer-gui-check \
+      "$R/bin/libreoffice-writer" </dev/null
+  rm -rf "$_base"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _socks=$( { grep '^s6-ipcserver ' "$STUB_LOG" | sed -e 's/^s6-ipcserver //' -e 's/^-a 0600 //' | cut -d' ' -f1
+              sed -n -e 's/^VIEWER //p' -e 's/^MENU //p' "$STUB_LOG"; } )
+  [ "$(printf '%s\n' "$_socks" | grep -c .)" -ge 6 ] || { cat "$STUB_LOG"; return 1; }
+  printf '%s\n' "$_socks" | while IFS= read -r _s; do
+    case "$_s" in "$_t"/*) ;; *) echo "not under TMPDIR: $_s"; exit 1 ;; esac
+    [ "${#_s}" -le 103 ] || { echo "too long (${#_s}): $_s"; exit 1; }
+  done
 }

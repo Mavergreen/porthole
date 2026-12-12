@@ -359,11 +359,14 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
 @property(copy) NSInteger (^lengthForAct)(NSString *call, NSUInteger index);
 @property(copy) void (^onStart)(void);
 @property(assign) double cpu;
+@property(copy) NSString *dieAt;          // from the first call of this kind on, nothing answers
+@property(retain) NSNumber *frontOnPress; // a press brings this app to the front
 @end
 @implementation FakeVoiceOver {
     NSMutableArray *_rows, *_at;   // the rows interacted into, and the index in each
     NSString *_lastCall;
     NSUInteger _actIndex;
+    BOOL _dead;
 }
 - (instancetype)init {
     if ((self = [super init])) {
@@ -379,6 +382,7 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
 - (void)dealloc {
     [_follows release]; [_front release]; [_tree release]; [_frames release]; [_calls release]; [_scripts release];
     [_rows release]; [_at release]; [_lastCall release]; [_onMove release]; [_lengthOf release]; [_lengthForAct release]; [_onStart release];
+    [_dieAt release]; [_frontOnPress release];
     [super dealloc];
 }
 - (BOOL)screenLocked { return _locked; }
@@ -421,6 +425,9 @@ static NSAppleEventDescriptor *look(SInt32 length, NSRect r);
                    : [source rangeOfString:@"key code"].location != NSNotFound ? @"keycode"
                    : @"script";
     [_calls addObject:call];
+    if (_dieAt && [call isEqual:_dieAt]) _dead = YES;
+    if (_dead) return nil;
+    if ([call isEqual:@"perform"] && _frontOnPress) self.front = _frontOnPress;
     NSAppleEventDescriptor *answer = nil;
     if ([call isEqual:@"look"]) {
         NSDictionary *item = [self item];
@@ -868,7 +875,18 @@ static void test_the_cursor_is_placed_by_its_bounds(void) {
     printf("  ok test_the_cursor_is_placed_by_its_bounds\n");
 }
 
-static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
+// The act walk's app: Send, Close (a close button), a group holding Attach and a text field, Cancel;
+// and a menu bar of Apple, File and Edit. The first keystroke is silent, others speak.
+typedef struct {
+    Fixture f;
+    InProcessAsker *asker;
+    FakeVoiceOver *vo;
+    FakeApplication *application;
+    FakeMenuBarElement *appleMenu, *fileMenu, *editMenu;
+} ActFixture;
+
+static ActFixture actFixture(void) {
+    ActFixture x;
     NSMutableDictionary *send = node(@"send", @"AXButton", @"Send", @[]);
     send[@"actions"] = @[@"click"];
     send[@"extents"] = @[@10, @20, @100, @30];
@@ -887,17 +905,16 @@ static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
     cancel[@"actions"] = @[@"click"];
     cancel[@"extents"] = @[@10, @160, @100, @30];
     buildApp(@[@"send", @"close", @"g", @"cancel"], @[send, closeBtn, g, a, b, cancel]);
-    Fixture f = served();
-    InProcessAsker *asker = askerFor(f);
+    x.f = served();
+    x.asker = askerFor(x.f);
 
-    id eSend = child(f, 0), eClose = child(f, 1), eG = child(f, 2), eCancel = child(f, 3);
+    id eSend = child(x.f, 0), eClose = child(x.f, 1), eG = child(x.f, 2), eCancel = child(x.f, 3);
     NSArray *gKids = [eG accessibilityAttributeValue:NSAccessibilityChildrenAttribute];
     id eA = gKids[0], eB = gKids[1];
-    FakeVoiceOver *vo = voiceOverWith(@[voLeaf(eSend), voLeaf(eClose), voNode(eG, @[voLeaf(eA), voLeaf(eB)]), voLeaf(eCancel)],
-                                      @[eSend, eClose, eG, eA, eB, eCancel], asker);
-    // First keystroke is silent (no-echo), others speak.
+    x.vo = voiceOverWith(@[voLeaf(eSend), voLeaf(eClose), voNode(eG, @[voLeaf(eA), voLeaf(eB)]), voLeaf(eCancel)],
+                         @[eSend, eClose, eG, eA, eB, eCancel], x.asker);
     __block NSUInteger keyIdx = 0;
-    vo.lengthForAct = ^NSInteger(NSString *call, NSUInteger index) {
+    x.vo.lengthForAct = ^NSInteger(NSString *call, NSUInteger index) {
         (void)index;
         if ([call isEqual:@"keystroke"] || [call isEqual:@"keycode"]) {
             keyIdx++;
@@ -906,18 +923,71 @@ static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
         return 7;
     };
 
-    FakeMenuBarElement *appleMenu = [[[FakeMenuBarElement alloc] init] autorelease];
-    appleMenu.role = @"AXMenuBarItem"; appleMenu.title = @"Apple"; appleMenu.actions = @[NSAccessibilityPressAction];
-    FakeMenuBarElement *fileMenu = [[[FakeMenuBarElement alloc] init] autorelease];
-    fileMenu.role = @"AXMenuBarItem"; fileMenu.title = @"File"; fileMenu.actions = @[NSAccessibilityPressAction];
-    FakeMenuBarElement *editMenu = [[[FakeMenuBarElement alloc] init] autorelease];
-    editMenu.role = @"AXMenuBarItem"; editMenu.title = @"Edit"; editMenu.actions = @[NSAccessibilityPressAction];
+    x.appleMenu = [[[FakeMenuBarElement alloc] init] autorelease];
+    x.appleMenu.role = @"AXMenuBarItem"; x.appleMenu.title = @"Apple"; x.appleMenu.actions = @[NSAccessibilityPressAction];
+    x.fileMenu = [[[FakeMenuBarElement alloc] init] autorelease];
+    x.fileMenu.role = @"AXMenuBarItem"; x.fileMenu.title = @"File"; x.fileMenu.actions = @[NSAccessibilityPressAction];
+    x.editMenu = [[[FakeMenuBarElement alloc] init] autorelease];
+    x.editMenu.role = @"AXMenuBarItem"; x.editMenu.title = @"Edit"; x.editMenu.actions = @[NSAccessibilityPressAction];
     FakeMenuBarElement *menuBar = [[[FakeMenuBarElement alloc] init] autorelease];
     menuBar.role = @"AXMenuBar";
-    menuBar.children = @[appleMenu, fileMenu, editMenu];
+    menuBar.children = @[x.appleMenu, x.fileMenu, x.editMenu];
+    x.application = applicationOf(x.f);
+    x.application.menuBar = menuBar;
+    return x;
+}
 
-    FakeApplication *application = applicationOf(f);
-    application.menuBar = menuBar;
+// The calls VoiceOver was asked for after the first `call`.
+static NSArray *callsAfter(FakeVoiceOver *vo, NSString *call) {
+    NSUInteger i = [vo.calls indexOfObject:call];
+    return i == NSNotFound ? @[] : [vo.calls subarrayWithRange:NSMakeRange(i + 1, vo.calls.count - i - 1)];
+}
+
+static void test_act_phases_stop_once_voiceover_stops_answering(void) {
+    // A press, a move into, a keystroke or a Tab VoiceOver doesn't answer ends the acting there:
+    // nothing later is typed, tabbed or opened, and VoiceOver is put back.
+    NSDictionary *laterThan[] = {
+        @{@"dies": @"perform", @"never": @[@"keystroke", @"keycode", @"tab", @"escape"]},
+        @{@"dies": @"into", @"never": @[@"keystroke", @"keycode", @"tab", @"escape"]},
+        @{@"dies": @"keystroke", @"never": @[@"keycode", @"tab", @"escape"]},
+        @{@"dies": @"tab", @"never": @[@"escape"]},
+    };
+    for (size_t i = 0; i < sizeof(laterThan) / sizeof(laterThan[0]); i++) {
+        ActFixture x = actFixture();
+        x.vo.dieAt = laterThan[i][@"dies"];
+        NSString *refusal = nil;
+        int signalled = 0;
+        NSDictionary *walk = PortholeReaderWalk(x.application, 4242, x.asker, x.vo, @"act", 400, &refusal, &signalled);
+        assert(walk && [walk[@"restored"] isEqual:@YES] && !x.vo.running);
+        NSArray *after = callsAfter(x.vo, laterThan[i][@"dies"]);
+        for (NSString *never in laterThan[i][@"never"]) assert(![after containsObject:never]);
+        assert(![after containsObject:x.vo.dieAt]);   // the phase it died in stopped too
+        assert(x.fileMenu.pressed == 0 && x.editMenu.pressed == 0);
+    }
+    printf("  ok test_act_phases_stop_once_voiceover_stops_answering\n");
+}
+
+static void test_act_walk_brings_the_app_back_before_typing_and_tabbing(void) {
+    // A press may bring another app to the front; keystrokes and Tabs then go to the app again.
+    ActFixture x = actFixture();
+    x.vo.frontOnPress = @99;
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(x.application, 4242, x.asker, x.vo, @"act", 400, &refusal, &signalled);
+    assert(walk && [walk[@"restored"] isEqual:@YES]);
+    NSUInteger key = [x.vo.calls indexOfObject:@"keystroke"], tab = [x.vo.calls indexOfObject:@"tab"];
+    assert(key != NSNotFound && key > 0 && [x.vo.calls[key - 1] isEqual:@"activate 4242"]);
+    assert(tab != NSNotFound && tab > 0 && [x.vo.calls[tab - 1] isEqual:@"activate 4242"]);
+    printf("  ok test_act_walk_brings_the_app_back_before_typing_and_tabbing\n");
+}
+
+static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
+    ActFixture x = actFixture();
+    Fixture f = x.f;
+    InProcessAsker *asker = x.asker;
+    FakeVoiceOver *vo = x.vo;
+    FakeApplication *application = x.application;
+    FakeMenuBarElement *appleMenu = x.appleMenu, *fileMenu = x.fileMenu, *editMenu = x.editMenu;
 
     NSString *refusal = nil;
     int signalled = 0;
@@ -1039,6 +1109,8 @@ int main(int argc, char *argv[]) {
         test_the_walk_handles_trailing_containers();
         test_the_walk_skips_entering_a_container_when_voiceover_refuses();
         test_act_walk_presses_types_tabs_and_opens_menus();
+        test_act_phases_stop_once_voiceover_stops_answering();
+        test_act_walk_brings_the_app_back_before_typing_and_tabbing();
     }
     printf("test_a11y_reader: OK\n");
     return 0;

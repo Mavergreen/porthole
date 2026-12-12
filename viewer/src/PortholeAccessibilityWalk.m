@@ -338,14 +338,18 @@ static NSArray *PortholeWalkCollectTextFields(NSArray *groups, id<PortholeReader
     return found;
 }
 
-static void PortholeWalkActTextFields(NSArray *groups, id<PortholeReaderAsking> asker, id<PortholeVoiceOverDriving> system,
+// Each act phase answers NO once VoiceOver has stopped answering (or the walk was told to stop), so
+// that no later phase waits out its timeouts on it.
+static BOOL PortholeWalkActTextFields(NSArray *groups, id<PortholeReaderAsking> asker, id<PortholeVoiceOverDriving> system,
                                       pid_t pid, NSString *mode, NSTimeInterval until, NSTimeInterval *modeSet,
                                       NSMutableArray *steps, NSMutableArray *windows) {
     NSArray *keyScripts = @[PortholeWalkKeystrokeScript(@"a"), PortholeWalkKeystrokeScript(@"b"),
                             PortholeWalkShiftReturnScript, PortholeWalkKeystrokeScript(@"c"),
                             PortholeWalkLeftScript, PortholeWalkLeftScript, PortholeWalkLeftScript,
                             PortholeWalkRightScript, PortholeWalkRightScript, PortholeWalkRightScript];
-    for (NSDictionary *field in PortholeWalkCollectTextFields(groups, asker, until)) {
+    NSArray *fields = PortholeWalkCollectTextFields(groups, asker, until);
+    if (fields.count) [system activate:@(pid)];   // a press may have brought another app to the front
+    for (NSDictionary *field in fields) {
         if (PortholeWalkSignal || [asker now] >= until) break;
         [asker setValue:@YES attribute:NSAccessibilityFocusedAttribute of:field[@"element"]];
         [asker pause:PortholeWalkSpeak];
@@ -357,16 +361,18 @@ static void PortholeWalkActTextFields(NSArray *groups, id<PortholeReaderAsking> 
             double cpu = [system cpuMillisecondsOf:pid];
             NSInteger length = 0;
             NSRect bounds = NSZeroRect;
-            if (!PortholeWalkRunAndLook(system, asker, script, &length, &bounds)) return;
+            if (!PortholeWalkRunAndLook(system, asker, script, &length, &bounds)) return NO;
             PortholeWalkRecordStep(steps, windows, from, system, pid, cpu, length, field[@"ref"], @"keystroke");
         }
     }
+    return YES;
 }
 
-static void PortholeWalkActTabs(id app, NSArray *groups, NSArray *placed, id<PortholeReaderAsking> asker,
+static BOOL PortholeWalkActTabs(id app, NSArray *groups, NSArray *placed, id<PortholeReaderAsking> asker,
                                 id<PortholeVoiceOverDriving> system, pid_t pid, NSString *mode,
                                 NSTimeInterval until, NSTimeInterval *modeSet,
                                 NSMutableArray *steps, NSMutableArray *windows) {
+    [system activate:@(pid)];   // Tab goes to whatever is in front
     for (NSUInteger i = 0; i < 5 && !PortholeWalkSignal && [asker now] < until; i++) {
         NSTimeInterval from = [asker now];
         if (windows.count && [[windows lastObject] count] == 1) [[windows lastObject] addObject:@(from)];
@@ -374,15 +380,16 @@ static void PortholeWalkActTabs(id app, NSArray *groups, NSArray *placed, id<Por
         double cpu = [system cpuMillisecondsOf:pid];
         NSInteger length = 0;
         NSRect bounds = NSZeroRect;
-        if (!PortholeWalkRunAndLook(system, asker, PortholeWalkTabScript, &length, &bounds)) return;
+        if (!PortholeWalkRunAndLook(system, asker, PortholeWalkTabScript, &length, &bounds)) return NO;
         id focused = [asker valueOf:app attribute:NSAccessibilityFocusedUIElementAttribute];
         id ref = focused ? PortholeAccessibilityServiceRef([asker valueOf:focused attribute:@"PortholeRef"]) : nil;
         if (!ref) ref = PortholeWalkPlaceAt(placed, bounds, nil)[@"ref"];
         PortholeWalkRecordStep(steps, windows, from, system, pid, cpu, length, ref, @"tab");
     }
+    return YES;
 }
 
-static void PortholeWalkActMenus(id app, NSArray *groups, id<PortholeReaderAsking> asker,
+static BOOL PortholeWalkActMenus(id app, NSArray *groups, id<PortholeReaderAsking> asker,
                                  id<PortholeVoiceOverDriving> system, pid_t pid, NSString *mode,
                                  NSTimeInterval until, NSTimeInterval *modeSet,
                                  NSMutableArray *steps, NSMutableArray *windows, BOOL *menuOpen) {
@@ -400,7 +407,7 @@ static void PortholeWalkActMenus(id app, NSArray *groups, id<PortholeReaderAskin
         double cpu = [system cpuMillisecondsOf:pid];
         *menuOpen = YES;
         [asker performAction:NSAccessibilityPressAction of:item];
-        if (PortholeWalkSignal) return;
+        if (PortholeWalkSignal) return NO;
         [asker pause:PortholeWalkSpeak];
         NSInteger length = 0;
         NSRect bounds = NSZeroRect;
@@ -412,8 +419,9 @@ static void PortholeWalkActMenus(id app, NSArray *groups, id<PortholeReaderAskin
         [system run:PortholeWalkCloseMenuScript];
         *menuOpen = NO;
         [asker pause:0.1];
-        if (!ok) return;
+        if (!ok) return NO;
     }
+    return YES;
 }
 
 NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> asker, id<PortholeVoiceOverDriving> system,
@@ -462,7 +470,7 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
             NSMutableSet *pressedKinds = [NSMutableSet set];
             NSString *next = PortholeWalkMoveScript;
             NSUInteger moveSteps = 0;
-            BOOL lookFailed = NO;
+            BOOL voiceOverStopped = NO;   // a move, look or press it didn't answer: nothing after it will be
             for (NSUInteger tries = 0; tries < 4 * maxSteps + 8 && moveSteps < maxSteps; tries++) {
                 if (PortholeWalkSignal || [asker now] >= until) break;
                 NSTimeInterval from = [asker now];
@@ -471,7 +479,7 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
                 NSString *script = next;
                 next = PortholeWalkMoveScript;
                 double cpu = [system cpuMillisecondsOf:pid];
-                if (![system run:script]) break;
+                if (![system run:script]) { voiceOverStopped = YES; break; }
                 if (PortholeWalkSignal) break;
                 if (script == PortholeWalkOutScript) {   // back on the item interacted with, already a step
                     if (!inside.count) break;
@@ -486,7 +494,7 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
                 NSInteger length = 0;
                 NSRect bounds;
                 if (!PortholeWalkLooked([system run:PortholeWalkLookScript], &length, &bounds)) {
-                    lookFailed = YES;
+                    voiceOverStopped = YES;
                     break;
                 }
                 NSDictionary *within = [inside lastObject][@"place"];
@@ -519,17 +527,19 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
                         double pcpu = [system cpuMillisecondsOf:pid];
                         NSInteger plen = 0;
                         NSRect pbounds = NSZeroRect;
-                        if (PortholeWalkRunAndLook(system, asker, PortholeWalkPerformScript, &plen, &pbounds))
-                            PortholeWalkRecordStep(steps, windows, pfrom, system, pid, pcpu, plen, place[@"ref"], @"press");
+                        if (!PortholeWalkRunAndLook(system, asker, PortholeWalkPerformScript, &plen, &pbounds)) {
+                            voiceOverStopped = YES;
+                            break;
+                        }
+                        PortholeWalkRecordStep(steps, windows, pfrom, system, pid, pcpu, plen, place[@"ref"], @"press");
                     }
                 }
                 if (place && PortholeWalkIsContainer(place)) next = PortholeWalkIntoScript;
             }
-            if (acting && !lookFailed && !PortholeWalkSignal && [asker now] < until) {
-                PortholeWalkActTextFields(groups, asker, system, pid, mode, until, &modeSet, steps, windows);
-                PortholeWalkActTabs(app, groups, placed, asker, system, pid, mode, until, &modeSet, steps, windows);
+            if (acting && !voiceOverStopped && !PortholeWalkSignal && [asker now] < until &&
+                PortholeWalkActTextFields(groups, asker, system, pid, mode, until, &modeSet, steps, windows) &&
+                PortholeWalkActTabs(app, groups, placed, asker, system, pid, mode, until, &modeSet, steps, windows))
                 PortholeWalkActMenus(app, groups, asker, system, pid, mode, until, &modeSet, steps, windows, &menuOpen);
-            }
             if (windows.count && [[windows lastObject] count] == 1) [[windows lastObject] addObject:@([asker now])];
         }
     } @finally {

@@ -643,10 +643,16 @@ EOF
   mv "$WORK/bin/docker" "$WORK/bin/docker.base"
   cat > "$WORK/bin/docker" <<'SH'
 #!/bin/sh
+# As docker answers: -q lists IDs, --format {{.Names}} names.
 case "$1 $2" in
-  "ps -aq"|"ps -q")
+  "ps -a"|"ps -aq"|"ps -q")
     printf 'docker %s\n' "$*" >> "$STUB_LOG"
-    case "$*" in *porthole.check=1*) [ "$1 $2" = "ps -aq" ] && [ -f "$FAKE/check-ctr" ] && cat "$FAKE/check-ctr" ;; esac
+    case "$*" in *porthole.check=1*)
+      [ "$2" = -q ] || [ ! -f "$FAKE/check-ctr" ] || case "$*" in
+        *"--format {{.Names}}"*) cat "$FAKE/check-ctr" ;;
+        *) sed 's/^/c0ffee-/' "$FAKE/check-ctr" ;;
+      esac ;;
+    esac
     exit 0 ;;
   "volume ls")
     printf 'docker %s\n' "$*" >> "$STUB_LOG"
@@ -660,13 +666,14 @@ esac
 exec "$(dirname "$0")/docker.base" "$@"
 SH
   chmod +x "$WORK/bin/docker"
-  echo "demo-gui-check" > "$FAKE/check-ctr"
+  echo "other-gui-check" > "$FAKE/check-ctr"
   echo "demo-check-offline-99" > "$FAKE/check-vol"
-  touch "$FAKE/container.demo-gui-check" "$FAKE/volume.demo-check-offline-99" "$FAKE/volume.demo-check-profile"
-  echo false > "$FAKE/running.demo-gui-check"
+  touch "$FAKE/container.other-gui-check" "$FAKE/volume.demo-check-offline-99" "$FAKE/volume.demo-check-profile"
+  echo false > "$FAKE/running.other-gui-check"
   run "$REPO/bin/porthole" up "$SPEC"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  grep -qx 'docker rm -f demo-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qx 'docker rm -f other-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  [ ! -f "$FAKE/container.other-gui-check" ]
   grep -qx 'docker volume rm demo-check-offline-99' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
   ! grep -q 'demo-check-profile' "$STUB_LOG" || false
   [ -f "$FAKE/volume.demo-check-profile" ]
