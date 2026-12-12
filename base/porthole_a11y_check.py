@@ -20,7 +20,10 @@ Mac's reader, {"meta", "dump": {"windows": [{"linux", "outside", "inside", ...}]
 "stats"}}: each window is checked (one with no linux side is only counted) and its findings carry
 its index as `window`. With `--walk` it also holds "walk" (the reader's VoiceOver walk, {"steps",
 "restored"}) and "cost" ({"before": the log as read just before the walk}): a step where VoiceOver
-said nothing is a finding (silent-step); what the walk cost (cost_figures) is information.
+said nothing is a finding (silent-step), and so is a walk that measured nothing (walk-measured-nothing:
+VoiceOver didn't start, stopped answering, or the walk took no step); what the walk cost
+(cost_figures) is information. A meta "settled": false (the window was still changing when the
+check stopped waiting for it) is said in the report.
 
 With --scramble, stdin is the reader's `record` output, {"windows": [{"records": [service records],
 "window": {"size": [w, h]}}]}, and stdout is a fixture per line (tests/fixtures/a11y/README.md), one for
@@ -58,8 +61,9 @@ WORDS = frozenset(w for v in VOCAB.values() for w in v)
 
 CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
                'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
-               'inside-outside', 'silent-step', 'no-echo')
-DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only', 'window', 'step')
+               'inside-outside', 'silent-step', 'no-echo', 'walk-measured-nothing')
+DETAIL_KEYS = ('side', 'role', 'linux_rows', 'mac_rows', 'length', 'parts', 'attr', 'only', 'window', 'step',
+               'reason')
 FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
 
 NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'actions', 'frame', 'attrs',
@@ -68,6 +72,10 @@ TEXT_KEYS = frozenset(('length', 'selection', 'lines'))
 STEP_KEYS = frozenset(('n', 'phrase_length', 'empty', 'ref', 'questions', 'cpu_ms'))
 OPTIONAL_STEP_KEYS = frozenset(('kind',))
 STEP_KINDS = frozenset(VOCAB['step_kinds'])
+# Why a walk measured nothing (walk-measured-nothing): the reader's own "ended" (VoiceOver didn't
+# start, or stopped answering), else no-steps.
+WALK_ENDINGS = frozenset(VOCAB['walk_endings'])
+READER_WALK_ENDINGS = WALK_ENDINGS - {'no-steps'}
 QUESTION_KEYS = frozenset(('t', 'ref', 'q', 'param', 'answer', 'length', 'empty'))
 # The service's refs: a unique bus name + a D-Bus object path. The path's elements may name the app
 # (GTK4: /org/gnome/TextEditor/a11y/<hex id>); that identifies the app, it is not user content.
@@ -162,10 +170,12 @@ def _step_ok(s):
 
 
 def assert_walk_string_free(walk):
-    """Raise ValueError('walk') unless the reader's walk ({"steps", "restored"}) holds only counts,
-    refs, and question log words: VoiceOver's phrases are only ever their lengths."""
-    if not (isinstance(walk, dict) and set(walk) == {'steps', 'restored'}
+    """Raise ValueError('walk') unless the reader's walk ({"steps", "restored"}, and "ended" when
+    VoiceOver cut it short) holds only counts, refs, and question log words: VoiceOver's phrases are
+    only ever their lengths."""
+    if not (isinstance(walk, dict) and {'steps', 'restored'} <= set(walk) <= {'steps', 'restored', 'ended'}
             and isinstance(walk['restored'], bool) and isinstance(walk['steps'], list)
+            and ('ended' not in walk or (isinstance(walk['ended'], str) and walk['ended'] in READER_WALK_ENDINGS))
             and all(_step_ok(s) for s in walk['steps'])):
         raise ValueError('walk')
 
@@ -212,6 +222,15 @@ def no_echo_steps(walk, windows):
     """no-echo findings: each keystroke step where VoiceOver's echo phrase was empty."""
     return _step_findings('no-echo', walk, windows,
                           lambda s: s['empty'] and s.get('kind') == 'keystroke')
+
+
+def walk_measured_nothing(walk):
+    """A walk-measured-nothing finding, with its reason, when VoiceOver didn't start or stopped
+    answering (the reader's "ended"), or the walk took no step; else none. A walk that measured
+    nothing is never reported as no findings."""
+    assert_walk_string_free(walk)
+    reason = walk.get('ended') or (None if walk['steps'] else 'no-steps')
+    return [{'check': 'walk-measured-nothing', 'path': '', 'detail': {'reason': reason}}] if reason else []
 
 
 def walk_figures(walk):
@@ -354,6 +373,7 @@ def run_checks(linux, outside, inside, known, walk=None):
     if walk is not None:
         by_check['silent-step'] = silent_steps(walk, [(None, linux, mac)], known)
         by_check['no-echo'] = no_echo_steps(walk, [(None, linux, mac)])
+        by_check['walk-measured-nothing'] = walk_measured_nothing(walk)
     return [f for name in CHECK_NAMES for f in by_check[name]]
 
 
@@ -386,6 +406,8 @@ def format_report(meta, findings, extra):
     out = ['porthole check-a11y']
     _lines('  ', meta, out)
     _lines('  ', extra, out)
+    if meta.get('settled') is False:
+        out.append("the window hadn't settled")
     out.append('findings: %d' % len(findings) if findings else 'no findings')
     for f in findings:
         out.append('%s %s %s' % (f['check'], f['path'] or '-', ' '.join(
@@ -420,6 +442,7 @@ def _from_reader(snap):
             assert_string_free(tree)
         findings.extend(silent_steps(walk, macs, known))
         findings.extend(no_echo_steps(walk, macs))
+        findings.extend(walk_measured_nothing(walk))
         before = ((snap.get('cost') or {}).get('before') or {}).get('stats') or {}
         extra['walk'] = walk_figures(walk)
         extra['cost'] = cost_figures(walk, before, logged.get('stats') or {})

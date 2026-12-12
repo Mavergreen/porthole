@@ -8,8 +8,8 @@
 //   porthole-a11y-reader walk --pid PID --check   nothing, or exits 4 saying why it won't walk
 //   porthole-a11y-reader walk --pid PID --mode observe|act [--max-steps N]
 //                                         {"steps": [{"n", "phrase_length", "empty", "ref", "questions",
-//                                         "cpu_ms"}], "restored"}: real VoiceOver moved through the
-//                                         window (PortholeAccessibilityWalk.h), then put back
+//                                         "cpu_ms"}], "restored", "ended"?}: real VoiceOver moved
+//                                         through the window (PortholeAccessibilityWalk.h), then put back
 //
 // JSON on stdout, never a name, text or value (PortholeAccessibilitySnapshot.h), but for `record`:
 // the service's records as the viewer holds them, names and text and all, which `porthole check-a11y

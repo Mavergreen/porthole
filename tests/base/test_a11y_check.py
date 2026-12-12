@@ -389,6 +389,24 @@ class Cli(unittest.TestCase):
         self.assertIn('mode: act', r.stdout)
 
 
+    def test_from_reader_a_walk_that_measured_nothing_is_reported_in_text_and_json(self):
+        snap = json.loads(self.reader(self.window()))
+        snap.update(walk=dict(walk(), ended='voiceover-didnt-start'), cost={'before': {'log': [], 'stats': {}}})
+        r = self.run_cli(json.dumps(snap), '--from-reader')
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn('no findings', r.stdout)
+        self.assertIn('walk-measured-nothing - reason=voiceover-didnt-start', r.stdout)
+        out = json.loads(self.run_cli(json.dumps(snap), '--from-reader', '--json').stdout)
+        self.assertEqual([f for f in out['findings'] if f['check'] == 'walk-measured-nothing'],
+                         [{'check': 'walk-measured-nothing', 'path': '', 'detail': {'reason': 'voiceover-didnt-start'}}])
+
+    def test_from_reader_a_window_that_hadnt_settled_is_said_so(self):
+        r = self.run_cli(self.reader(self.window(), meta={'mode': 'act', 'settled': False}), '--from-reader')
+        self.assertIn("the window hadn't settled", r.stdout)
+        r = self.run_cli(self.reader(self.window(), meta={'mode': 'act', 'settled': True}), '--from-reader')
+        self.assertNotIn("hadn't settled", r.stdout)
+
+
 def question(n, q='AXRole', answer='string', **kw):
     """A question log entry, as the viewer keeps it (PortholeAccessibilityCheck questionLog)."""
     e = {'t': 5, 'ref': ref(n) if n is not None else None, 'q': q, 'param': None, 'answer': answer,
@@ -498,6 +516,31 @@ class Walk(unittest.TestCase):
             check.assert_walk_string_free(walk(step(1, 2, kind=kind)))
         with self.assertRaises(ValueError):
             check.assert_walk_string_free(walk(step(1, 2, kind='Alice')))
+
+
+    def test_a_walk_that_measured_nothing_says_why_and_is_a_finding(self):
+        linux, outside = self.trees()
+        self.assertIn('walk-measured-nothing', check.CHECK_NAMES)
+        self.assertEqual(set(VOCAB['walk_endings']),
+                         {'no-steps', 'voiceover-didnt-start', 'voiceover-stopped-answering'})
+        cases = [(walk(), 'no-steps'),
+                 (dict(walk(), ended='voiceover-didnt-start'), 'voiceover-didnt-start'),
+                 (dict(walk(), ended='voiceover-stopped-answering'), 'voiceover-stopped-answering'),
+                 (dict(walk(step(1, 2)), ended='voiceover-stopped-answering'), 'voiceover-stopped-answering')]
+        for w, reason in cases:
+            found = check.run_checks(linux, outside, None, KNOWN, walk=w)
+            self.assertEqual([(f['check'], f['path'], f['detail']) for f in found
+                              if f['check'] == 'walk-measured-nothing'],
+                             [('walk-measured-nothing', '', {'reason': reason})], w)
+            report = check.format_report({}, found, {})
+            self.assertNotIn('no findings', report)
+            self.assertIn('walk-measured-nothing - reason=%s' % reason, report)
+        self.assertEqual(check.run_checks(linux, outside, None, KNOWN, walk=walk(step(1, 2))), [])
+
+    def test_a_walk_ending_outside_the_vocabulary_is_refused(self):
+        for bad in ('Alice', 'no-steps', 3, None):
+            with self.assertRaises(ValueError, msg=bad):
+                check.assert_walk_string_free(dict(walk(step(1, 2)), ended=bad))
 
 
 def record(n, role, atspi_role, children=(), parent=None, **kw):

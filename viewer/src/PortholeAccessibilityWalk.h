@@ -16,8 +16,9 @@
 - (BOOL)appleScriptAllowed;
 - (BOOL)voiceOverRunning;
 // Starts or quits VoiceOver, giving each AppleScript and each wait at most `seconds`: whether it did.
-// A start the walk makes gives up early on SIGINT, SIGTERM or SIGHUP (one that puts VoiceOver back
-// doesn't).
+// Started means running and finished launching; it is sent no AppleScript (the walk leaves it to
+// settle first, then probes it: PortholeWalkVoiceOverSettle). A start the walk makes gives up early on
+// SIGINT, SIGTERM or SIGHUP (one that puts VoiceOver back doesn't).
 - (BOOL)setVoiceOverRunning:(BOOL)running within:(NSTimeInterval)seconds;
 // VoiceOver's "Keyboard focus follows VoiceOver cursor" preference as stored, nil where unset; and
 // setting it (nil unsets it). VoiceOver reads it when it starts.
@@ -49,6 +50,9 @@ extern NSString *const PortholeWalkLeftScript;
 extern NSString *const PortholeWalkRightScript;
 extern NSString *const PortholeWalkTabScript;
 extern NSString *const PortholeWalkCloseMenuScript;
+// Whether VoiceOver answers its AppleScript at all, with a short timeout of its own (2 s) so that it
+// may be asked again and again while VoiceOver settles.
+extern NSString *const PortholeWalkProbeScript;
 NSString *PortholeWalkKeystrokeScript(NSString *character);
 
 // How long a walk told to stop (SIGINT, SIGTERM, SIGHUP) may take to end, VoiceOver put back, at
@@ -56,6 +60,13 @@ NSString *PortholeWalkKeystrokeScript(NSString *character);
 // SIGTERM), starting the user's own again (5 s to start, 5 s for it to answer, an answer taking 5 s),
 // with a margin. `porthole check-a11y` waits this long before killing the reader.
 extern const NSTimeInterval PortholeWalkStopWithin;
+
+// A VoiceOver just launched times out every AppleEvent sent before it has settled, for long after
+// (seen on 10.9: 18 s and more, whatever each one's timeout), but answers at once when first asked
+// PortholeWalkVoiceOverSettle seconds after it finished launching. A walk that starts it waits that
+// long before its first probe, then probes until PortholeWalkVoiceOverStart has passed since it
+// asked for it to start.
+extern const NSTimeInterval PortholeWalkVoiceOverSettle, PortholeWalkVoiceOverStart;
 
 // Why the walk won't take the screen (it is locked, or VoiceOver may not be controlled with
 // AppleScript), in one sentence; nil when it may.
@@ -68,7 +79,9 @@ NSString *PortholeWalkRefusal(id<PortholeVoiceOverDriving> system);
 NSDictionary *PortholeWalkPlaceAt(NSArray *placed, NSRect bounds, NSDictionary *within);
 
 // Walks `app` (process `pid`) with VoiceOver: {"steps": [{"n", "phrase_length", "empty", "ref",
-// "questions": [question log entries], "cpu_ms"}], "restored": bool}.
+// "questions": [question log entries], "cpu_ms"}], "restored": bool}, and "ended" when VoiceOver cut
+// it short: "voiceover-didnt-start" (it never answered once started) or "voiceover-stopped-answering"
+// (a move, look, press, keystroke or Tab it didn't answer); the vocabulary's walk_endings.
 //
 // Refuses, changing nothing, as PortholeWalkRefusal does: nil, and *refusal says why. nil with no
 // refusal: `app` has no Porthole window. Otherwise: reads where each element is (the outside

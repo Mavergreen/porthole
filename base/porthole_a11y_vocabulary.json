@@ -511,5 +511,10 @@
   "move",
   "press",
   "tab"
+ ],
+ "walk_endings": [
+  "no-steps",
+  "voiceover-didnt-start",
+  "voiceover-stopped-answering"
  ]
 }
