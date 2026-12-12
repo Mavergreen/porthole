@@ -678,3 +678,18 @@ reader mode off" ]
   grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
 }
 
+@test "a throwaway's check-mode extra volumes are removed by name; the app's own never are" {
+  printf "EXTRA_VOLUMES='demo-a11y:/var/lib/porthole-a11y demo-cli:/home/user/.cli'\n" >> "$SPEC"
+  run "$PORTHOLE" check-a11y --act=empty demo
+  [ "$status" -eq 0 ]
+  grep -q '^docker volume rm demo-a11y-check$' "$STUB_LOG" || false
+  grep -q '^docker volume rm demo-cli-check$' "$STUB_LOG" || false
+  ! grep -qE '^docker volume rm demo-(a11y|cli)$' "$STUB_LOG" || false
+  # the container that held them is gone first
+  [ "$(grep -n '^docker rm -f demo-gui-check$' "$STUB_LOG" | tail -1 | cut -d: -f1)" -lt \
+    "$(grep -n '^docker volume rm demo-a11y-check$' "$STUB_LOG" | cut -d: -f1)" ] || false
+  : > "$STUB_LOG"
+  run "$PORTHOLE" check-a11y demo   # observing the app's own container: nothing of it removed
+  [ "$status" -eq 0 ]
+  ! grep -q '^docker volume rm' "$STUB_LOG" || false
+}

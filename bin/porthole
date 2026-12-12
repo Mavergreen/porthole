@@ -734,6 +734,12 @@ check_cleanup() {
     bounded 30 docker volume rm "$_check_act_temp_vol" >/dev/null 2>&1 || true
     _check_act_temp_vol=
   fi
+  # The check-mode copies of the spec's EXTRA_VOLUMES its `up` made (<name>-check), by exact name;
+  # never the app's own.
+  for _xv in ${_check_act_extra_vols:-}; do
+    bounded 30 docker volume rm "$_xv" >/dev/null 2>&1 || true
+  done
+  _check_act_extra_vols=
   [ -z "${_check_tmp:-}" ] || rm -rf "$_check_tmp"
   _check_tmp=
 }
@@ -795,7 +801,7 @@ cmd_check_a11y() {
   [ -z "$_crecord" ] || [ -d "$_crecord" ] || { echo "porthole check-a11y: no such directory: $_crecord" >&2; exit 2; }
   . "$ENGINE/bin/porthole-spec-lib.sh"
   _cspec=$(check_find_spec "$1") || { echo "porthole check-a11y: no installed app or container spec for '$1'" >&2; exit 2; }
-  NAME= SLUG= CONTAINER= IMAGE= VOLUME=
+  NAME= SLUG= CONTAINER= IMAGE= VOLUME= EXTRA_VOLUMES=
   # shellcheck disable=SC1090
   . "$_cspec"
   [ -n "$CONTAINER" ] || { echo "porthole check-a11y: spec missing CONTAINER: $_cspec" >&2; exit 2; }
@@ -823,6 +829,7 @@ cmd_check_a11y() {
   }
   _ct=${PORTHOLE_CHECK_TIMEOUT:-30} _cdt=${PORTHOLE_CHECK_DUMP_TIMEOUT:-180}
   _check_mode= _check_pid= _check_act_viewer= _check_act_ctr= _check_act_copy_ctr= _check_act_temp_vol= _check_act_sock_dir= _check_act_a11y_sock=
+  _check_act_extra_vols=
 
   if [ -z "$_cact" ]; then
     spec_up "$_who" "$CONTAINER" || exit 2
@@ -911,6 +918,7 @@ cmd_check_a11y() {
     esac
     _check_ctr=$_cctr
     _check_act_ctr=$_cctr
+    for _v in $EXTRA_VOLUMES; do _check_act_extra_vols="$_check_act_extra_vols ${_v%%:*}-check"; done
     # Where the launcher puts this instance's sockets (templates/launcher.tmpl names it so too).
     _check_act_sock_dir="$_ctd/ph-$(printf '%s' "$_cctr" | cksum | cut -d' ' -f1)"
     _check_act_a11y_sock=$_ca11y_sock
