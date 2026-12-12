@@ -995,5 +995,27 @@ class Fixtures(unittest.TestCase):
         self.assertEqual([t['lines'] for t in texts], [2])
 
 
+class ReaderWalkContract(unittest.TestCase):
+    """The walk as the Objective-C reader serialises it (tests/fixtures/a11y-reader/reader-walk-sample.json, which
+    viewer/tests/test_a11y_reader.m checks is still what the reader writes) passes this module's validator."""
+
+    def setUp(self):
+        self.walk = json.loads((FIXTURES.parent / 'a11y-reader' / 'reader-walk-sample.json').read_text())
+
+    def test_the_readers_walk_is_string_free(self):
+        check.assert_walk_string_free(self.walk)
+        self.assertEqual(check.walk_figures(self.walk), {'steps': 5, 'silent': 1, 'restored': True})
+
+    def test_flags_are_json_booleans_not_0_and_1(self):
+        text = (FIXTURES.parent / 'a11y-reader' / 'reader-walk-sample.json').read_text()
+        self.assertNotRegex(text, r'"(empty|restored)":\s*[01][,}]')
+        self.assertIn('"empty":true', text.replace(' ', ''))
+
+    def test_a_zero_or_one_flag_is_refused(self):
+        self.walk['steps'][0]['empty'] = 0
+        with self.assertRaises(ValueError):
+            check.assert_walk_string_free(self.walk)
+
+
 if __name__ == '__main__':
     unittest.main()

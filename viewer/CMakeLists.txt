@@ -342,7 +342,8 @@ add_test(NAME a11y_fixtures COMMAND test_a11y_fixtures)
 add_executable(test_a11y_reader tests/test_a11y_reader.m src/PortholeAccessibilityReader.m src/PortholeAccessibilityWalk.m src/PortholeWindow.m src/PortholeKeyboard.m
   src/PortholeBlit.m src/PortholeLayerPresenter.m src/PortholeBgSample.m ${PORTHOLE_ACCESSIBILITY_SOURCES} ${RDS_XPRA_SOURCES})
 target_include_directories(test_a11y_reader PRIVATE src)
-target_compile_definitions(test_a11y_reader PRIVATE PORTHOLE_A11Y_VOCABULARY="${PORTHOLE_A11Y_VOCABULARY}")
+target_compile_definitions(test_a11y_reader PRIVATE PORTHOLE_A11Y_VOCABULARY="${PORTHOLE_A11Y_VOCABULARY}"
+  PORTHOLE_A11Y_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/a11y")
 porthole_use_recaulk_standin(test_a11y_reader)
 target_link_libraries(test_a11y_reader PRIVATE ${COCOA_LIBRARY} ${QUARTZCORE_LIBRARY} ${IOSURFACE_LIBRARY} ${APPLICATIONSERVICES_LIBRARY})
 add_test(NAME a11y_reader COMMAND test_a11y_reader)

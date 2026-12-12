@@ -581,6 +581,46 @@ static NSString *jsonText(id object) {
                                   encoding:NSUTF8StringEncoding] autorelease];
 }
 
+static NSString *walkSample = nil;   // the walk above, as the reader writes it
+
+// The same JSON as text with keys in order and booleans spelled out, so two walks compare by what they say
+// on the wire (NSNumber's isEqual: takes true for 1).
+static void canonical(id v, NSMutableString *out) {
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        [out appendString:@"{"];
+        for (NSString *k in [[v allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            [out appendFormat:@"\"%@\":", k];
+            canonical(v[k], out);
+            [out appendString:@","];
+        }
+        [out appendString:@"}"];
+    } else if ([v isKindOfClass:[NSArray class]]) {
+        [out appendString:@"["];
+        for (id e in v) { canonical(e, out); [out appendString:@","]; }
+        [out appendString:@"]"];
+    } else if (v == [NSNull null]) [out appendString:@"null"];
+    else if ([v isKindOfClass:[NSNumber class]] && CFGetTypeID(v) == CFBooleanGetTypeID()) [out appendString:[v boolValue] ? @"true" : @"false"];
+    else if ([v isKindOfClass:[NSNumber class]]) [out appendFormat:@"%@", v];
+    else [out appendFormat:@"\"%@\"", v];
+}
+
+static NSString *canonicalOf(NSString *json) {
+    NSMutableString *out = [NSMutableString string];
+    canonical([NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL], out);
+    return out;
+}
+
+// tests/fixtures/a11y-reader/reader-walk-sample.json is that walk, which tests/base/test_a11y_check.py runs through the
+// report's validator: the two sides meet on this file. PORTHOLE_REGEN_GOLDEN=1 rewrites it.
+static void test_the_walk_on_the_wire_is_the_committed_sample_the_report_validates(void) {
+    assert(walkSample);
+    NSString *path = [@PORTHOLE_A11Y_FIXTURES stringByAppendingPathComponent:@"../a11y-reader/reader-walk-sample.json"];
+    if (getenv("PORTHOLE_REGEN_GOLDEN")) [walkSample writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    NSString *committed = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    assert(committed && [canonicalOf(committed) isEqual:canonicalOf(walkSample)]);
+    printf("  ok test_the_walk_on_the_wire_is_the_committed_sample_the_report_validates\n");
+}
+
 static void test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_each_step(void) {
     Fixture f = walkable();
     InProcessAsker *asker = askerFor(f);
@@ -638,6 +678,15 @@ static void test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_e
     NSString *json = jsonText(walk);
     for (NSString *content in @[@"Send", @"Cancel", @"Attach", @"Tools", @"hello", @"Sign In", @"Email"])
         assert([json rangeOfString:content].location == NSNotFound);
+    // On the wire a flag is true or false, never 0 or 1 (the report's validator takes JSON booleans only).
+    assert([json rangeOfString:@"\"empty\":true"].location != NSNotFound);
+    assert([json rangeOfString:@"\"empty\":false"].location != NSNotFound);
+    assert([json rangeOfString:@"\"restored\":true"].location != NSNotFound);
+    assert([json rangeOfString:@"\"empty\":0"].location == NSNotFound && [json rangeOfString:@"\"empty\":1"].location == NSNotFound);
+    for (NSDictionary *s in walk[@"steps"])
+        for (NSDictionary *q in s[@"questions"]) assert(CFGetTypeID(q[@"empty"]) == CFBooleanGetTypeID());
+    for (NSDictionary *s in walk[@"steps"]) assert(CFGetTypeID(s[@"empty"]) == CFBooleanGetTypeID());
+    walkSample = [json copy];
     printf("  ok test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_each_step\n");
 }
 
@@ -1198,6 +1247,7 @@ int main(int argc, char *argv[]) {
         test_record_reads_each_windows_records_and_size();
         test_the_cursor_is_placed_by_its_bounds();
         test_the_walk_goes_depth_first_and_records_what_voiceover_asked_at_each_step();
+        test_the_walk_on_the_wire_is_the_committed_sample_the_report_validates();
         test_a_locked_screen_or_voiceover_closed_to_applescript_is_refused_first();
         test_a_step_that_throws_still_puts_voiceover_back();
         test_sigint_stops_the_walk_within_its_move_and_puts_voiceover_back();

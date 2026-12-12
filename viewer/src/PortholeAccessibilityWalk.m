@@ -318,7 +318,7 @@ static void PortholeWalkRecordStep(NSMutableArray *steps, NSMutableArray *window
                                    id<PortholeVoiceOverDriving> system, pid_t pid, double cpu,
                                    NSInteger length, id ref, NSString *kind) {
     NSMutableDictionary *step = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"n": @(steps.count + 1), @"phrase_length": @(length), @"empty": @(length == 0),
+        @"n": @(steps.count + 1), @"phrase_length": @(length), @"empty": @((BOOL)(length == 0)),
         @"ref": ref ?: (id)[NSNull null],
         @"cpu_ms": @((long long)llround(MAX(0, [system cpuMillisecondsOf:pid] - cpu)))}];
     if (kind) step[@"kind"] = kind;

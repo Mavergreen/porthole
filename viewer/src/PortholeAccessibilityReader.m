@@ -208,11 +208,11 @@ NSDictionary *PortholeReaderDump(id app, id<PortholeReaderAsking> asker) {
         id window = [asker valueOf:group attribute:NSAccessibilityWindowAttribute];
         id title = window ? [asker valueOf:window attribute:NSAccessibilityTitleAttribute] : nil;
         [windows addObject:[NSMutableDictionary dictionaryWithDictionary:@{
-            @"title_present": @([title isKindOfClass:[NSString class]] && [title length] > 0),
+            @"title_present": @((BOOL)([title isKindOfClass:[NSString class]] && [title length] > 0)),
             @"outside": outside ?: (id)[NSNull null],
             @"inside": [inside isKindOfClass:[NSDictionary class]] ? inside : [NSNull null],
             @"linux": [NSNull null],
-            @"partial": @(cut || !outside)}]];
+            @"partial": @((BOOL)(cut || !outside))}]];
     }
 
     // Then up to 10 s more, however long the walks took: each window is asked again at least once.
