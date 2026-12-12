@@ -145,6 +145,38 @@ EOF
   grep -q '^demo-check-profile ' "$FAKE/volumes" || false
 }
 
+@test "cleanup never removes a labelled container or volume whose name is not a throwaway's" {
+  hk_docker
+  cat > "$WORK/bin/docker.wrap" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *"label=porthole.check=1"*)
+    printf 'docker %s\n' "$*" >> "$STUB_LOG"
+    case "$1 $2" in
+      "ps -a") case "$*" in *"--format {{.Names}}"*) cat "$FAKE/check-ctr" ;; esac ;;
+      "volume ls") cat "$FAKE/check-vol" ;;
+    esac
+    exit 0 ;;
+esac
+exec "$(dirname "$0")/docker.orig" "$@"
+EOF
+  mv "$WORK/bin/docker" "$WORK/bin/docker.orig"
+  mv "$WORK/bin/docker.wrap" "$WORK/bin/docker"
+  chmod +x "$WORK/bin/docker"
+  printf 'demo-gui\ndemo-gui-check\ndemo-gui-check-copy\n' > "$FAKE/check-ctr"
+  printf 'demo-gui-data\ndemo-check-offline-123\ndemo-check-empty-9\ndemo-cfg-check\n' > "$FAKE/check-vol"
+  printf 'demo-gui-data demo\ndemo-check-offline-123 demo\ndemo-check-empty-9 demo\ndemo-cfg-check demo\n' > "$FAKE/volumes"
+  run sh -c 'PORTHOLE_LIB=1 PORTHOLE_SELF="$1"; . "$1"; porthole_cleanup' _ "$REPO/bin/porthole"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  ! grep -q 'docker rm .* demo-gui$' "$STUB_LOG" || false
+  grep -qx 'docker rm -f demo-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qx 'docker rm -f demo-gui-check-copy' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q '^demo-gui-data ' "$FAKE/volumes" || false
+  ! grep -q '^demo-check-offline-123 ' "$FAKE/volumes" || false
+  ! grep -q '^demo-check-empty-9 ' "$FAKE/volumes" || false
+  ! grep -q '^demo-cfg-check ' "$FAKE/volumes" || false
+}
+
 @test "cleanup spares the stopped check container it is told to keep" {
   hk_docker
   cat > "$WORK/bin/docker.wrap" <<'EOF'

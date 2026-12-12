@@ -70,12 +70,17 @@ recipe_fingerprint() {
 
 # Remove stale throwaway check containers (stopped) and temporary volumes labelled porthole.check=1
 # (never <slug>-check-profile, and never a container/volume passed as $1/$2 or still attached).
+# The label alone is not trusted: a user's own container or volume can pick it up by mistake (a launcher
+# run with the check environment), and must never be deleted for it. A container goes only if it is
+# also named like a throwaway (*-check, *-check-copy); a volume only if named *-check-offline-*,
+# *-check-empty-* or *-check (a check-mode EXTRA_VOLUMES rename).
 cleanup_check_leftovers() {  # [KEEP_CONTAINER] [KEEP_VOLUME]
   _keep_c=${1:-} _keep_v=${2:-}
   # By name, as $1 is (-q would list IDs).
   _ccs=$(bounded 10 docker ps -a --filter "label=porthole.check=1" --filter status=exited --filter status=created --filter status=dead --format '{{.Names}}' 2>/dev/null) || _ccs=
   for _cc in $_ccs; do
     [ "$_cc" = "$_keep_c" ] && continue
+    case "$_cc" in *-check|*-check-copy) ;; *) continue ;; esac
     _cr=$(bounded 5 docker container inspect -f '{{.State.Running}}' "$_cc" 2>/dev/null) || _cr=
     [ "$_cr" = true ] && continue
     bounded 30 docker rm -f "$_cc" >/dev/null 2>&1 || true
@@ -85,6 +90,7 @@ cleanup_check_leftovers() {  # [KEEP_CONTAINER] [KEEP_VOLUME]
   for _cv in $_cvs; do
     [ "$_cv" = "$_keep_v" ] && continue
     case "$_cv" in *-check-profile) continue ;; esac
+    case "$_cv" in *-check-offline-*|*-check-empty-*|*-check) ;; *) continue ;; esac
     _in_use=
     if [ -n "$_running_c" ]; then
       _attached=$(bounded 10 docker ps -q --filter "label=porthole.check=1" --filter "volume=$_cv" 2>/dev/null) || _attached=
