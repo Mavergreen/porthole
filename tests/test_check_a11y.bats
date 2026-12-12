@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # platform: host-agnostic
 # `porthole check-a11y <app>`, observing: finds the app's spec and viewer, has the reader set observe,
-# dump, set observe again (the log then holds none of the dump's own questions), read the log and set
+# waits until the window has drawn and stopped changing (`settle`, polled; the app's container must run
+# the accessibility service), dump, set observe again (the log then holds none of the dump's own questions), read the log and set
 # off, then has the app's container check what it read. Whatever ends it, check mode goes back off.
 # With --record DIR it also reads the window's records before off and has the container scramble them
 # into a fixture per window there. With --walk it reads the viewer's stats, says it is taking the
@@ -110,6 +111,7 @@ case "$*" in
     [ -f "$STUB_DIR/copy-fails" ] && exit 1
     exit 0 ;;
   *"test -f /usr/local/lib/porthole_a11y_check.py") [ -f "$STUB_DIR/old-image" ] && exit 1; exit 0 ;;
+  *"test -S /run/user/1000/porthole-a11y.sock") [ -f "$STUB_DIR/no-a11y-service" ] && exit 1; exit 0 ;;
   *"porthole_a11y_check.py --scramble")
     cat > "$STUB_DIR/raw"
     [ -f "$STUB_DIR/old-scramble" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
@@ -141,6 +143,7 @@ exit 0
 SH
   chmod 755 "$WORK/bin/docker" "$WORK/bin/pgrep"
   export PATH="$WORK/bin:$PATH" DOCKER_HOST=tcp://192.0.2.1:2376 PORTHOLE_APPS_DIRS="$APPS" TMPDIR="$WORK"
+  export PORTHOLE_CHECK_SETTLE_EVERY=0   # the settle polls' 3 s, not waited here
   PORTHOLE="$REPO/bin/porthole"
 }
 teardown() {
@@ -208,6 +211,8 @@ readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
   [ "$status" -eq 0 ]
   [ "$output" = "the report" ]
   [ "$(readerlog)" = "reader mode observe
+reader settle
+reader settle
 reader dump
 reader mode observe
 reader log
@@ -302,6 +307,8 @@ reader mode off" ]
   [ "$status" -eq 0 ]
   [[ "$output" == *"the report"* ]] || false
   [ "$(readerlog)" = "reader mode observe
+reader settle
+reader settle
 reader dump
 reader mode observe
 reader log
@@ -343,6 +350,8 @@ reader mode off" ]
   run "$PORTHOLE" check-a11y --walk demo
   [ "$status" -eq 0 ]
   [ "$(readerlog)" = "reader mode observe
+reader settle
+reader settle
 reader dump
 reader mode observe
 reader walk --check
@@ -462,6 +471,8 @@ reader mode off" ]
   grep -qF "launcher DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=$_copyvol DEMO_NETWORK=none PORTHOLE_A11Y_SOCK=$WORK/demo-check-a11y.sock PORTHOLE_CHECK_LABEL=porthole.check=1" "$STUB_LOG" || false
   _vpid=$(cat "$STUB_DIR/throwaway-viewer.pid")
   [ "$(grep '^reader ' "$STUB_LOG" | sed "s/ --pid $_vpid//")" = "reader mode act
+reader settle
+reader settle
 reader dump
 reader mode act
 reader log
@@ -588,6 +599,8 @@ reader mode off" ]
   [ "$status" -eq 0 ]
   _vpid=$(cat "$STUB_DIR/throwaway-viewer.pid")
   [ "$(grep '^reader ' "$STUB_LOG" | sed "s/ --pid $_vpid//")" = "reader mode act
+reader settle
+reader settle
 reader dump
 reader mode act
 reader walk --check
@@ -599,3 +612,69 @@ reader mode off" ]
   [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{"mode":"act"},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}},"walk":{"steps":[],"restored":true},"cost":{"before":{"log":[],"stats":{"refused":0}}}}' ]
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
 }
+
+@test "the dump waits until the window has drawn, stopped changing, and has its Linux side" {
+  printf '%s\n' '{"windows":1,"elements":0,"linux":"pending"}' '{"windows":1,"elements":1,"linux":"pending"}' \
+    '{"windows":1,"elements":108,"linux":"pending"}' '{"windows":1,"elements":108,"linux":"pending"}' \
+    '{"windows":1,"elements":108,"linux":"ready"}' > "$STUB_DIR/settle"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ]
+  [ "$(readerlog)" = "reader mode observe
+reader settle
+reader settle
+reader settle
+reader settle
+reader settle
+reader dump
+reader mode observe
+reader log
+reader mode off" ]
+  # settled: nothing said of it
+  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-20)" = '{"meta":{},"dump":{"' ]
+}
+
+@test "the settle polls are 3 s apart" {
+  printf '#!/bin/sh\nprintf "sleep %%s\\n" "$*" >> "$STUB_LOG"\nexit 0\n' > "$WORK/bin/sleep"
+  chmod 755 "$WORK/bin/sleep"
+  run env PORTHOLE_CHECK_SETTLE_EVERY= "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^reader settle' "$STUB_LOG")" -eq 2 ] || false
+  [ "$(grep -c '^sleep 3$' "$STUB_LOG")" -eq 1 ] || false
+}
+
+@test "a window that never settles is dumped at the limit, and the report says it hadn't settled" {
+  : > "$STUB_DIR/settle-grows"
+  run env PORTHOLE_CHECK_SETTLE_TIMEOUT=1 PORTHOLE_CHECK_SETTLE_EVERY=0.2 "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ]
+  grep -q '^reader dump' "$STUB_LOG" || false
+  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-29)" = '{"meta":{"settled":false},"du' ]
+  : > "$STUB_LOG"
+  echo 0 > "$STUB_DIR/settle-grows"
+  run env PORTHOLE_CHECK_SETTLE_TIMEOUT=1 PORTHOLE_CHECK_SETTLE_EVERY=0.2 "$PORTHOLE" check-a11y --act=empty demo
+  [ "$status" -eq 0 ]
+  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-40)" = '{"meta":{"mode":"act","settled":false},"' ]
+}
+
+@test "an app whose container runs no accessibility service is refused, and mode still goes off" {
+  : > "$STUB_DIR/no-a11y-service"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 2 ]
+  [ "$output" = "Linux Demo has no accessibility service: its preset needs ACCESSIBILITY=yes." ]
+  grep -q '^docker exec demo-gui test -S /run/user/1000/porthole-a11y.sock$' "$STUB_LOG" || false
+  ! grep -q '^reader dump' "$STUB_LOG" || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  ! grep -q 'python3 /usr/local/lib/porthole_a11y_check.py --from-reader' "$STUB_LOG" || false
+}
+
+@test "a throwaway with no accessibility service is refused and removed" {
+  : > "$STUB_DIR/no-a11y-service"
+  run "$PORTHOLE" check-a11y --act=empty demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Linux Demo has no accessibility service: its preset needs ACCESSIBILITY=yes."* ]] || false
+  grep -q '^docker exec demo-gui-check test -S /run/user/1000/porthole-a11y.sock$' "$STUB_LOG" || false
+  ! grep -q '^reader dump' "$STUB_LOG" || false
+  grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
+  _copyvol=$(cat "$STUB_DIR/seen-volume")
+  grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
+}
+

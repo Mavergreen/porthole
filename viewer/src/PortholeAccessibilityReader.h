@@ -44,6 +44,11 @@ NSDictionary *PortholeReaderOutside(id group, id<PortholeReaderAsking> asker, BO
 // then waited for up to 10 s more while it is "pending", else null; "partial" says the outside or
 // the Linux snapshot was cut short, or the Linux snapshot never came.
 NSDictionary *PortholeReaderDump(id app, id<PortholeReaderAsking> asker);
+// {"windows": n, "elements": the elements below every window's group in its outside snapshot,
+// "linux": "pending" while any window's Linux snapshot is, else "ready"}, each asked once, nothing
+// waited for; nil when `app` has no Porthole window. `porthole check-a11y` polls it until the window
+// has drawn and stopped changing before it dumps.
+NSDictionary *PortholeReaderSettle(id app, id<PortholeReaderAsking> asker);
 // The dump of `pid`, through the AX API.
 NSDictionary *PortholeReaderSnapshotOfApp(pid_t pid);
 

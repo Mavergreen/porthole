@@ -223,6 +223,31 @@ static void test_a_slow_walk_still_gets_the_linux_snapshot(void) {
     printf("  ok test_a_slow_walk_still_gets_the_linux_snapshot\n");
 }
 
+// How far the window has drawn, cheaply, for `porthole check-a11y` to wait until it stops changing:
+// the elements below every group, as the outside snapshot holds them, and whether any window's Linux
+// snapshot is still pending. Asked once each: nothing is waited for.
+static void test_settle_counts_the_outside_elements_and_says_whether_linux_is_pending(void) {
+    buildForm();
+    linuxSnapshot = @{@"snapshot": linuxNode()};
+    Fixture f = served();
+    InProcessAsker *asker = askerFor(f);
+    NSDictionary *s = PortholeReaderSettle(applicationOf(f), asker);
+    assert([[NSSet setWithArray:[s allKeys]] isEqual:([NSSet setWithArray:@[@"windows", @"elements", @"linux"]])]);
+    assert([s[@"windows"] isEqual:@1] && [s[@"elements"] isEqual:@6]);   // a button, a list and its 3 rows, a password field
+    assert([s[@"linux"] isEqual:@"pending"] && asker.waited == 0);        // first asked: the viewer fetches it
+    [asker pause:0.25];
+    s = PortholeReaderSettle(applicationOf(f), asker);
+    assert([s[@"linux"] isEqual:@"ready"] && [s[@"elements"] isEqual:@6]);
+    linuxSnapshot = nil;   // a service that never answers
+    f = served();
+    asker = askerFor(f);
+    [asker pause:0.25];
+    assert([PortholeReaderSettle(applicationOf(f), asker)[@"linux"] isEqual:@"pending"]);
+    FakeApplication *none = [[[FakeApplication alloc] init] autorelease];
+    assert(PortholeReaderSettle(none, asker) == nil);
+    printf("  ok test_settle_counts_the_outside_elements_and_says_whether_linux_is_pending\n");
+}
+
 static void test_an_app_with_no_porthole_window_is_said_so(void) {
     buildForm();
     Fixture f = served();
@@ -1167,6 +1192,7 @@ int main(int argc, char *argv[]) {
         test_the_group_is_found_from_the_focused_element_too();
         test_the_linux_snapshot_is_waited_for_10_seconds();
         test_a_slow_walk_still_gets_the_linux_snapshot();
+        test_settle_counts_the_outside_elements_and_says_whether_linux_is_pending();
         test_an_app_with_no_porthole_window_is_said_so();
         test_mode_and_log_go_through_the_group();
         test_record_reads_each_windows_records_and_size();

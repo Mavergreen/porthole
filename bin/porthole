@@ -737,6 +737,31 @@ check_cleanup() {
   [ -z "${_check_tmp:-}" ] || rm -rf "$_check_tmp"
   _check_tmp=
 }
+# Waits until the window has drawn and stopped changing: the reader's `settle` shows elements below
+# the window, as many as at the poll before, and (once the container is seen to run the accessibility
+# service: $_csvc) its Linux side not pending. Polled every 3 s (PORTHOLE_CHECK_SETTLE_EVERY), for at
+# most PORTHOLE_CHECK_SETTLE_TIMEOUT (120 s), after which the check goes on, $_check_settled empty.
+check_settle() {
+  _send=$(( $(date +%s) + ${PORTHOLE_CHECK_SETTLE_TIMEOUT:-120} ))
+  _sprev= _csvc= _check_settled=
+  while :; do
+    if [ -z "$_csvc" ] && bounded "${PORTHOLE_CHECK_PROBE_TIMEOUT:-20}" docker exec "$_check_ctr" \
+        test -S /run/user/1000/porthole-a11y.sock >/dev/null 2>&1; then
+      _csvc=1
+    fi
+    check_step "$_ct" "$_check_tmp/settle" settle --pid "$_check_viewer"
+    _sn=$(sed -n 's/.*"elements":\([0-9][0-9]*\).*/\1/p' "$_check_tmp/settle")
+    _spend=
+    [ -z "$_csvc" ] || ! grep -q '"linux":"pending"' "$_check_tmp/settle" || _spend=1
+    if [ "${_sn:-0}" -gt 0 ] && [ "$_sn" = "$_sprev" ] && [ -z "$_spend" ]; then
+      _check_settled=1
+      return 0
+    fi
+    _sprev=$_sn
+    [ "$(date +%s)" -lt "$_send" ] || return 0
+    sleep "${PORTHOLE_CHECK_SETTLE_EVERY:-3}"
+  done
+}
 # --record: the reader's records scrambled in the container, a fixture a line, each to its own file.
 check_record() {
   _crc=0
@@ -946,6 +971,17 @@ cmd_check_a11y() {
     done
   fi
 
+  # The window drawn and settled first (live, an app's window was one empty group when the viewer
+  # first had it, and its Linux side came later still); an app running no accessibility service
+  # would be measured as nothing at all.
+  check_settle
+  [ -n "$_csvc" ] || { echo "$_who has no accessibility service: its preset needs ACCESSIBILITY=yes." >&2; exit 2; }
+  if [ -z "$_check_settled" ]; then
+    case "$_cmeta" in
+      '{}') _cmeta='{"settled":false}' ;;
+      *) _cmeta="${_cmeta%\}},\"settled\":false}" ;;
+    esac
+  fi
   # Observe/act is set before the dump, so the check's own questions to the viewer press nothing
   # when observing, and again after it, which empties the question log of them.
   check_step "$_cdt" "$_check_tmp/dump" dump --pid "$_check_viewer"

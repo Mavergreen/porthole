@@ -3,6 +3,8 @@
 //
 //   porthole-a11y-reader dump --pid PID   {"windows": [{"title_present", "outside", "inside", "linux", "partial"}]}
 //   porthole-a11y-reader mode --pid PID off|observe|act
+//   porthole-a11y-reader settle --pid PID {"windows", "elements", "linux": "pending"|"ready"}: how far
+//                                         the window has drawn (PortholeReaderSettle), asked once
 //   porthole-a11y-reader log --pid PID    {"log": [...], "stats": {...}}
 //   porthole-a11y-reader record --pid PID {"windows": [{"records", "window": {"size"}}]}
 //   porthole-a11y-reader walk --pid PID --check   nothing, or exits 4 saying why it won't walk
@@ -28,7 +30,7 @@
 #include <stdlib.h>
 
 static int usage(void) {
-    fprintf(stderr, "usage: porthole-a11y-reader dump|log|record --pid PID\n"
+    fprintf(stderr, "usage: porthole-a11y-reader dump|settle|log|record --pid PID\n"
                     "       porthole-a11y-reader mode --pid PID off|observe|act\n"
                     "       porthole-a11y-reader walk --pid PID --check | --mode observe|act [--max-steps N]\n");
     return 64;
@@ -70,7 +72,7 @@ int main(int argc, const char *argv[]) {
                 if (!*argv[7] || *end || maxSteps <= 0) return usage();
             }
         } else if (isMode ? (argc != 5 || ![@[@"off", @"observe", @"act"] containsObject:mode])
-                          : (argc != 4 || ![@[@"dump", @"log", @"record"] containsObject:command]))
+                          : (argc != 4 || ![@[@"dump", @"settle", @"log", @"record"] containsObject:command]))
             return usage();
 
         if (isCheck) {   // whether the walk would take the screen: before anyone is told it will
@@ -93,6 +95,7 @@ int main(int argc, const char *argv[]) {
         id<PortholeReaderAsking> asker = PortholeReaderAX();
         id answer = nil;
         if ([command isEqualToString:@"dump"]) answer = PortholeReaderDump(app, asker);
+        else if ([command isEqualToString:@"settle"]) answer = PortholeReaderSettle(app, asker);
         else if ([command isEqualToString:@"log"]) answer = PortholeReaderLog(app, asker);
         else if ([command isEqualToString:@"record"]) answer = PortholeReaderRecord(app, asker);
         else if (isWalk) {

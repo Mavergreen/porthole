@@ -236,6 +236,26 @@ NSDictionary *PortholeReaderDump(id app, id<PortholeReaderAsking> asker) {
     return @{@"windows": windows};
 }
 
+static NSUInteger PortholeReaderBelow(NSDictionary *node) {
+    NSArray *kids = [node isKindOfClass:[NSDictionary class]] && [node[@"children"] isKindOfClass:[NSArray class]]
+                        ? node[@"children"] : @[];
+    NSUInteger n = kids.count;
+    for (NSDictionary *kid in kids) n += PortholeReaderBelow(kid);
+    return n;
+}
+
+NSDictionary *PortholeReaderSettle(id app, id<PortholeReaderAsking> asker) {
+    NSArray *groups = PortholeReaderGroups(app, asker);
+    if (!groups.count) return nil;
+    NSUInteger elements = 0;
+    BOOL pending = NO;
+    for (id group in groups) {
+        elements += PortholeReaderBelow(PortholeReaderOutside(group, asker, NULL));
+        if (PortholeReaderPending([asker valueOf:group attribute:@"PortholeLinuxSnapshot"])) pending = YES;
+    }
+    return @{@"windows": @(groups.count), @"elements": @(elements), @"linux": pending ? @"pending" : @"ready"};
+}
+
 NSDictionary *PortholeReaderSnapshotOfApp(pid_t pid) {
     id app = PortholeReaderApplication(pid);
     return app ? PortholeReaderDump(app, PortholeReaderAX()) : nil;

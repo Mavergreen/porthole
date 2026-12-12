@@ -7,6 +7,8 @@
 # "walking" on stderr; when
 # $STUB_DIR/walk-hangs exists it writes its pid to $STUB_DIR/walk-started and runs until told to end,
 # then takes a second to put VoiceOver back (writing $STUB_DIR/walk-restored) before it ends.
+# `settle` answers the first line of $STUB_DIR/settle, removing it while others follow (the last one
+# stays), else a window that has drawn; with $STUB_DIR/settle-grows, one that never stops changing.
 printf 'reader %s\n' "$*" >> "$STUB_LOG"
 _cmd=$1
 if [ -f "$STUB_DIR/reader-exit.$_cmd" ]; then
@@ -29,6 +31,16 @@ case $_cmd in
   dump)
     if [ -f "$STUB_DIR/dump-hangs" ]; then echo $$ > "$STUB_DIR/dump-started"; exec sleep 600; fi
     echo '{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]}' ;;
+  settle)
+    if [ -f "$STUB_DIR/settle-grows" ]; then
+      _n=$(cat "$STUB_DIR/settle-grows"); _n=$(( ${_n:-0} + 1 )); echo "$_n" > "$STUB_DIR/settle-grows"
+      echo "{\"windows\":1,\"elements\":$_n,\"linux\":\"ready\"}"
+    elif [ -s "$STUB_DIR/settle" ]; then
+      head -1 "$STUB_DIR/settle"
+      if [ "$(wc -l < "$STUB_DIR/settle")" -gt 1 ]; then sed 1d "$STUB_DIR/settle" > "$STUB_DIR/settle.t"; mv "$STUB_DIR/settle.t" "$STUB_DIR/settle"; fi
+    else
+      echo '{"windows":1,"elements":5,"linux":"ready"}'
+    fi ;;
   log) echo '{"log":[],"stats":{"refused":0}}' ;;
   walk)
     [ "$4" = --check ] && exit 0
