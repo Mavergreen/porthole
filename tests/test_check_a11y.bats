@@ -28,7 +28,7 @@ SPEC
   cp "$BATS_TEST_DIRNAME/stubs/porthole-a11y-reader" "$BUNDLE/Contents/MacOS/porthole-a11y-reader"
   cat > "$BUNDLE/Contents/Resources/bin/demo" <<'LAUNCHER'
 #!/bin/sh
-# The real launcher passes PORTHOLE_CONTAINER=... and PORTHOLE_VOLUME=... on to `porthole up`.
+_pass() { :; }; _pass PORTHOLE_CONTAINER="${DEMO_CONTAINER:-}" PORTHOLE_VOLUME="${DEMO_VOLUME:-}"  # as the real launcher passes them to `porthole up`
 printf 'launcher DEMO_CONTAINER=%s DEMO_VOLUME=%s DEMO_NETWORK=%s PORTHOLE_A11Y_SOCK=%s PORTHOLE_CHECK_LABEL=%s\n' \
   "${DEMO_CONTAINER:-}" "${DEMO_VOLUME:-}" "${DEMO_NETWORK:-}" "${PORTHOLE_A11Y_SOCK:-}" "${PORTHOLE_CHECK_LABEL:-}" >> "$STUB_LOG"
 [ -f "$STUB_DIR/launcher-fails" ] && { echo "launch failed" >&2; exit 1; }
@@ -437,6 +437,16 @@ reader mode off" ]
   [ "$status" -eq 2 ]
   [[ "$output" == *"launcher predates throwaway checks; re-run porthole materialize."* ]] || false
   ! grep -qE '^docker (volume create|run|start)' "$STUB_LOG" || false
+  ! grep -q '^launcher ' "$STUB_LOG" || false
+}
+
+@test "--act refuses a launcher that names the pass-through only in a comment" {
+  : > "$STUB_DIR/stopped"
+  : > "$STUB_DIR/no-viewer"
+  printf '#!/bin/sh\n# PORTHOLE_CONTAINER= PORTHOLE_VOLUME= someday\nexit 0\n' > "$BUNDLE/Contents/Resources/bin/demo"
+  run "$PORTHOLE" check-a11y --act=offline demo
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"launcher predates throwaway checks"* ]] || false
   ! grep -q '^launcher ' "$STUB_LOG" || false
 }
 

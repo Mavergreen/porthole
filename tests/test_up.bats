@@ -661,6 +661,25 @@ EOF
   ! grep -q '^docker ' "$STUB_LOG" || false
 }
 
+@test "a check naming the spec's own volume is refused before any docker call" {
+  fake_docker; make_spec
+  run env PORTHOLE_CHECK_LABEL=porthole.check=1 PORTHOLE_CONTAINER=demo-gui-check \
+      PORTHOLE_VOLUME=demo-gui-data "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"porthole materialize"* ]] || { echo "$output"; return 1; }
+  ! grep -q '^docker ' "$STUB_LOG" || false
+}
+
+@test "a check uses its own labelled copies of extra volumes, never the real ones" {
+  fake_docker; make_spec
+  run env PORTHOLE_CHECK_LABEL=porthole.check=1 PORTHOLE_CONTAINER=demo-gui-check \
+      PORTHOLE_VOLUME=demo-check-offline "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^docker volume create .*--label porthole.check=1 demo-cli-check$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q -- '-v demo-cli-check:/cfg' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  ! grep -qE 'demo-cli( |:|$)' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+}
+
 @test "up removes stale porthole.check=1 leftovers without removing check-profile" {
   fake_docker; make_spec
   mv "$WORK/bin/docker" "$WORK/bin/docker.base"

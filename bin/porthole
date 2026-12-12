@@ -294,6 +294,7 @@ cmd_up() {
   NAME= SLUG= CONTAINER= IMAGE= HOSTNAME= BUILD_CONTEXT= DATADIR= VOLUME= CAPS= EXTRA_VOLUMES= HOST_MOUNTS=
   # shellcheck disable=SC1090
   . "$_spec"
+  _spec_volume=$VOLUME
   : "${SLUG:=$(basename "$_spec" .container)}"
   [ -z "${PORTHOLE_CONTAINER:-}" ] || CONTAINER=$PORTHOLE_CONTAINER
   [ -z "${PORTHOLE_VOLUME:-}" ] || VOLUME=$PORTHOLE_VOLUME
@@ -309,7 +310,7 @@ cmd_up() {
   # predates the pass-through) would act on the user's real ones: refuse before touching docker.
   if [ -n "$_check_label" ]; then
     case "$CONTAINER" in *-check) _own=1 ;; *) _own=0 ;; esac
-    if [ -z "${PORTHOLE_CONTAINER:-}" ] || [ -z "${PORTHOLE_VOLUME:-}" ] || [ "$_own" = 0 ]; then
+    if [ -z "${PORTHOLE_CONTAINER:-}" ] || [ -z "${PORTHOLE_VOLUME:-}" ] || [ "$_own" = 0 ] || [ "$VOLUME" = "$_spec_volume" ]; then
       echo "porthole up: refusing to touch $CONTAINER for a throwaway check: the app's launcher predates throwaway checks; re-run porthole materialize." >&2
       exit 1
     fi
@@ -449,7 +450,13 @@ cmd_up() {
   _vol_args=""
   for _v in $EXTRA_VOLUMES; do
     _vn=${_v%%:*}
-    docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" "$_vn" >/dev/null || { echo "porthole up: cannot create volume $_vn" >&2; exit 1; }
+    if [ "$_is_check" = 1 ]; then
+      # A check works on its own labelled copy, never the app's real extra volume.
+      _vrest=${_v#"$_vn"}; _vn="$_vn-check"; _v="$_vn$_vrest"
+      docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" --label "$_check_label" "$_vn" >/dev/null || { echo "porthole up: cannot create volume $_vn" >&2; exit 1; }
+    else
+      docker volume create --label "$SLUG_LABEL=$SLUG" --label "$NAME_LABEL=${NAME:-Linux $SLUG}" "$_vn" >/dev/null || { echo "porthole up: cannot create volume $_vn" >&2; exit 1; }
+    fi
     _vol_args="$_vol_args -v $_v"
   done
   # Capabilities (spec CAPS): each --cap-add'd (e.g. SYS_PTRACE for 1Password's browser peer check).
@@ -808,7 +815,8 @@ cmd_check_a11y() {
   else
     _clauncher="$_cbundle/Contents/Resources/bin/$SLUG"
     [ -x "$_clauncher" ] || { echo "$_who has no launcher at $_clauncher; re-run porthole materialize." >&2; exit 2; }
-    grep -q 'PORTHOLE_CONTAINER=' "$_clauncher" && grep -q 'PORTHOLE_VOLUME=' "$_clauncher" \
+    grep -v '^[[:space:]]*#' "$_clauncher" | grep -q 'PORTHOLE_CONTAINER=' \
+      && grep -v '^[[:space:]]*#' "$_clauncher" | grep -q 'PORTHOLE_VOLUME=' \
       || { echo "$_who's launcher predates throwaway checks; re-run porthole materialize." >&2; exit 2; }
     [ -n "$IMAGE" ] || { echo "porthole check-a11y: spec missing IMAGE: $_cspec" >&2; exit 2; }
     if [ "$_cact" = offline ]; then
