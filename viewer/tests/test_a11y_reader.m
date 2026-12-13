@@ -405,7 +405,6 @@ static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r);
     NSUInteger _actIndex;
     BOOL _dead;
     NSMutableDictionary *_counts;
-    id _prev;
 }
 - (instancetype)init {
     if ((self = [super init])) {
@@ -425,7 +424,7 @@ static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r);
     [_follows release]; [_front release]; [_tree release]; [_frames release]; [_calls release]; [_scripts release];
     [_rows release]; [_at release]; [_lastCall release]; [_onMove release]; [_lengthOf release]; [_lengthForAct release]; [_onStart release];
     [_dieAt release]; [_frontOnPress release];
-    [_timeOuts release]; [_goneAt release]; [_phraseOf release]; [_lookTimeouts release]; [_counts release]; [_prev release];
+    [_timeOuts release]; [_goneAt release]; [_phraseOf release]; [_lookTimeouts release]; [_counts release];
     [super dealloc];
 }
 - (BOOL)screenLocked { return _locked; }
@@ -485,8 +484,6 @@ static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r);
 - (void)forget:(NSString *)source {
     assert([source isEqual:PortholeWalkLookScript]);
     [_calls addObject:@"forget"];
-    [_prev release];
-    _prev = nil;
 }
 - (NSAppleEventDescriptor *)answer:(NSString *)call within:(NSInteger)timeout error:(NSInteger *)error {
     if (error) *error = 0;
@@ -519,12 +516,11 @@ static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r);
         NSInteger len = item ? (_lengthOf ? _lengthOf(item[@"e"]) : 9) : 9;
         BOOL acted = _lastCall && ![@[@"move", @"into", @"out"] containsObject:_lastCall];
         if (_lengthForAct && acted) len = _lengthForAct(_lastCall, _actIndex);
-        // VoiceOver's last phrase, as the look's AppleScript compares it with the one before.
+        // What VoiceOver said since the look before (nil: nothing). Each look leaves the marker as its
+        // last phrase, so whatever it said, the same again included, is told from nothing said.
         id phrase = _phraseOf ? _phraseOf(_lastCall, item[@"e"], _actIndex)
                               : [NSString stringWithFormat:@"%p/%@/%lu", item[@"e"], _lastCall, (unsigned long)(acted ? _actIndex : 0)];
-        BOOL changed = !_prev || ![phrase isEqual:_prev];
-        [_prev release];
-        _prev = [phrase retain];
+        BOOL changed = phrase != nil;
         answer = look((SInt32)len, changed, r);
         if (_unbounded) [answer insertDescriptor:[NSAppleEventDescriptor descriptorWithTypeCode:'msng'] atIndex:3];
     } else if (![call isEqual:@"script"]) {
@@ -1157,21 +1153,20 @@ static NSArray *callsAfter(FakeVoiceOver *vo, NSString *call) {
     return i == NSNotFound ? @[] : [vo.calls subarrayWithRange:NSMakeRange(i + 1, vo.calls.count - i - 1)];
 }
 
-// VoiceOver's last phrase stays what it last said when it says nothing: the look compares it, inside
-// its AppleScript, with the one the look before saw, and only whether it changed comes out. Where it
-// didn't, the step said nothing new: phrase length 0, empty. Forgotten when the walk starts (and
-// first seen there, so the first step is compared too) and when it ends.
+// VoiceOver's last phrase stays what it last said when it says nothing, so each look, once it has read
+// it, has VoiceOver output an invisible marker (U+200B) in its place: a step that leaves the marker
+// said nothing new (phrase length 0, empty), and one that said exactly the same as the step before
+// (an arrow over the character just typed) said something. Forgotten when the walk starts and ends.
 static void test_a_step_where_voiceover_said_nothing_new_is_told_apart(void) {
     Fixture f = walkable();
     InProcessAsker *asker = askerFor(f);
     FakeVoiceOver *vo = voiceOverOver(f, asker);
     id send = child(f, 0), g = child(f, 1);
     id a = [g accessibilityAttributeValue:NSAccessibilityChildrenAttribute][0];
-    // On the button it says again what it said on coming to the app; on the group's button, the
-    // same as on the group.
+    // On the button it says nothing; on the group's button, the same as on the group.
     vo.phraseOf = ^id(NSString *lastCall, id element, NSUInteger actIndex) {
         (void)lastCall; (void)actIndex;
-        if (!element || element == send) return @"app";
+        if (element == send) return nil;
         if (element == a) return [NSValue valueWithPointer:g];
         return [NSValue valueWithPointer:element];
     };
@@ -1181,24 +1176,33 @@ static void test_a_step_where_voiceover_said_nothing_new_is_told_apart(void) {
     assert(walk && !walk[@"ended"]);
     NSArray *steps = walk[@"steps"];
     assert(steps.count == 5);
-    BOOL fresh[] = {NO, YES, NO, YES, YES};
+    BOOL fresh[] = {NO, YES, YES, YES, YES};
     for (NSUInteger i = 0; i < steps.count; i++) {
         assert([steps[i][@"new_phrase"] isEqual:@(fresh[i])]);
         if (!fresh[i]) assert([steps[i][@"phrase_length"] isEqual:@0] && [steps[i][@"empty"] isEqual:@YES]);
     }
-    assert([steps[1][@"phrase_length"] isEqual:@9] && [steps[1][@"empty"] isEqual:@NO]);
+    assert([steps[2][@"phrase_length"] isEqual:@9] && [steps[2][@"empty"] isEqual:@NO]);   // the same again
     NSUInteger forget = [vo.calls indexOfObject:@"forget"];
     assert(forget != NSNotFound && [vo.calls[forget + 1] isEqual:@"look"] && [vo.calls[forget + 2] isEqual:@"move"]);
     assert([[vo.calls lastObject] isEqual:@"forget"]);
-    // The phrase never leaves the look's AppleScript: it keeps the one before in a property, compares
-    // them (case and all), and answers only a length, a flag and the cursor's bounds.
-    for (NSString *part in @[@"property prev : missing value", @"on look(secs)", @"with timeout of secs seconds",
-                             @"content of last phrase", @"considering case", @"set prev to p",
+    // The phrase never leaves the look's AppleScript: it reads it, outputs the marker after it, and
+    // answers only a length, whether it was other than the marker, and the cursor's bounds.
+    for (NSString *part in @[@"on look(secs)", @"with timeout of secs seconds", @"content of last phrase",
+                             @"output (character id 8203)", @"set changed to not (p is \"\" or (length of p is 1 and id of p is 8203))",
                              @"return {length of p, changed, b}"])
         assert([PortholeWalkLookScript rangeOfString:part].location != NSNotFound);
     assert([PortholeWalkLookScript rangeOfString:@"return p\n"].location == NSNotFound);
-    assert([PortholeWalkLookScript rangeOfString:@"return prev"].location == NSNotFound);
-    // A look that times out is not swallowed as an empty phrase: its error goes on up, prev unchanged.
+    assert([PortholeWalkLookScript rangeOfString:@"prev"].location == NSNotFound);
+    // The marker is output only once the phrase is read and the bounds asked.
+    assert([PortholeWalkLookScript rangeOfString:@"output (character id 8203)"].location >
+           [PortholeWalkLookScript rangeOfString:@"set b to bounds of vo cursor"].location);
+    // VoiceOver takes the marker a moment later: the look waits until it has, so that it can't land
+    // after the next step's phrase and hide it.
+    NSUInteger output = [PortholeWalkLookScript rangeOfString:@"output (character id 8203)"].location;
+    NSRange wait = [PortholeWalkLookScript rangeOfString:@"if q is not missing value and length of q is 1 and id of q is 8203 then exit repeat"];
+    assert(wait.location != NSNotFound && wait.location > output &&
+           wait.location < [PortholeWalkLookScript rangeOfString:@"end timeout"].location);
+    // A look that times out is not swallowed as an empty phrase: its error goes on up.
     assert([PortholeWalkLookScript rangeOfString:@"if n is -1712 then error number n"].location != NSNotFound);
 
     // What VoiceOver says between steps (coming out of the group) is caught up with, not taken for
@@ -1207,7 +1211,8 @@ static void test_a_step_where_voiceover_said_nothing_new_is_told_apart(void) {
     id cancel = child(f, 2);
     vo.phraseOf = ^id(NSString *lastCall, id element, NSUInteger actIndex) {
         (void)actIndex;
-        if ([lastCall isEqual:@"out"] || element == cancel) return @"group";
+        if ([lastCall isEqual:@"out"]) return @"group";
+        if (element == cancel) return nil;
         return [NSValue valueWithPointer:element];
     };
     walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);

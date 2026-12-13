@@ -45,9 +45,9 @@ id<PortholeVoiceOverDriving> PortholeWalkerSystem(void);
 // The AppleScripts the walk runs, each guarded by `with timeout of 20 seconds`: VoiceOver's cursor
 // moved right, into the item it is on (interacting with it) and out of it again; and the look, a
 // handler look(secs) guarded by `with timeout of secs seconds` and kept compiled for the walk
-// (call:of:with:error:): {length of VoiceOver's last phrase, whether it differs from the one the
-// look before saw, bounds of the cursor}. The phrase itself never leaves the AppleScript: the one
-// before is kept in a property there. Interacting moves only VoiceOver's cursor: with keyboard focus
+// (call:of:with:error:): {length of VoiceOver's last phrase, whether VoiceOver said anything since the
+// look before, bounds of the cursor}, after which it has VoiceOver output an invisible marker as its
+// last phrase. The phrase itself never leaves the AppleScript. Interacting moves only VoiceOver's cursor: with keyboard focus
 // not following it, the app's focus and state are untouched (ruling for Task 7). Observing never
 // performs an action, clicks, selects or types.
 extern NSString *const PortholeWalkMoveScript;
@@ -99,12 +99,12 @@ NSDictionary *PortholeWalkPlaceAt(NSArray *placed, NSRect bounds, NSDictionary *
 // "voiceover-stopped-answering" (a look it didn't answer twice, or any other AppleScript it didn't
 // answer but by timing out, or its process gone); the vocabulary's walk_endings.
 //
-// new_phrase: VoiceOver's last phrase differs from the one the look before saw (the walk also looks,
-// for no step, after what VoiceOver says between steps: on coming to the app, so that the first step is
-// compared too; out of an item; at a field focused; at the app brought back for Tab; before each menu
-// is opened). It can't tell a step that said nothing from
-// one that said, again, exactly what the one before said (two blank lines, each "new line"): both are
-// no new phrase. phrase_length is the new phrase's length, 0 with none; empty is phrase_length 0.
+// new_phrase: VoiceOver said something since the look before, its last phrase no longer the marker
+// that look left (the walk also looks, for no step, after what VoiceOver says between steps: on coming
+// to the app; out of an item; at a field focused; at the app brought back for Tab; before each menu is
+// opened). A step that said exactly what the one before said (an arrow over the character just typed)
+// is a new phrase all the same; one that said nothing is not. phrase_length is the new phrase's
+// length, 0 with none; empty is phrase_length 0.
 // slow: an AppleScript of the step ran past its 20 s. A look that did is asked again after
 // PortholeWalkSlowPause, given PortholeWalkSlowAnswerWithin; a move, press, keystroke or Tab that did
 // is not sent again (it was delivered, only its answer was late: again would move or type twice), and

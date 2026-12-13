@@ -84,9 +84,9 @@ FORMAT_WORDS = ('porthole', 'check-a11y', 'findings', 'no')
 NODE_KEYS = frozenset(('ref', 'path', 'role', 'subrole', 'named', 'states', 'actions', 'frame', 'attrs',
                        'text', 'children'))
 TEXT_KEYS = frozenset(('length', 'selection', 'lines'))
-# new_phrase: VoiceOver's last phrase differs from the one the look before saw; phrase_length is that
-# new phrase's length, 0 with none, and empty says it is 0. slow: an AppleScript of the step ran past
-# its timeout and was waited for.
+# new_phrase: VoiceOver said something since the look before (the same again included);
+# phrase_length is that new phrase's length, 0 with none, and empty says it is 0. slow: an
+# AppleScript of the step ran past its timeout and was waited for.
 STEP_KEYS = frozenset(('n', 'phrase_length', 'empty', 'new_phrase', 'slow', 'ref', 'questions', 'cpu_ms'))
 OPTIONAL_STEP_KEYS = frozenset(('kind',))
 STEP_KINDS = frozenset(VOCAB['step_kinds'])

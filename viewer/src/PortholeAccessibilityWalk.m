@@ -45,14 +45,17 @@ NSString *PortholeWalkKeystrokeScript(NSString *character) {
                                        "  tell application \"System Events\" to keystroke \"%@\"\n"
                                        "end timeout\n", character ?: @""];
 }
-// The phrase is measured where it is: only its length comes back, and whether it differs from the one
-// the look before saw, kept in `prev` (a property, which lasts while the script is kept compiled).
-// VoiceOver's last phrase stays what it last said when it says nothing, so that is how a step that
-// said nothing new is told: one that said exactly the same again looks the same. A timeout goes on up
-// (prev unchanged) rather than being taken for an empty phrase.
+// The phrase is measured where it is: only its length comes back, and whether VoiceOver said anything
+// since the look before. VoiceOver's last phrase stays what it last said when it says nothing, and an
+// arrow over the character just typed says the same again, so comparing phrases can't tell the two
+// apart. Instead each look, once it has read the phrase and the cursor's bounds, has VoiceOver output
+// an invisible marker (U+200B: VoiceOver takes it as its last phrase, and says nothing; an empty
+// string or U+FEFF it ignores); a phrase still the marker (or empty) at the next look is nothing said.
+// VoiceOver takes the marker a moment later, so the look waits (up to 2 s) until it has: else it could
+// land after the next step's phrase, and hide it.
+// A timeout goes on up rather than being taken for an empty phrase.
 NSString *const PortholeWalkLookScript =
-    @"property prev : missing value\n"
-     "on look(secs)\n"
+    @"on look(secs)\n"
      "  with timeout of secs seconds\n"
      "    tell application \"VoiceOver\"\n"
      "      try\n"
@@ -62,13 +65,18 @@ NSString *const PortholeWalkLookScript =
      "        set p to \"\"\n"
      "      end try\n"
      "      set b to bounds of vo cursor\n"
+     "      output (character id 8203)\n"
+     "      repeat 40 times\n"
+     "        try\n"
+     "          set q to content of last phrase\n"
+     "          if q is not missing value and length of q is 1 and id of q is 8203 then exit repeat\n"
+     "        end try\n"
+     "        delay 0.05\n"
+     "      end repeat\n"
      "    end tell\n"
      "  end timeout\n"
      "  if p is missing value then set p to \"\"\n"
-     "  considering case, diacriticals, hyphens, punctuation and white space\n"
-     "    set changed to (prev is missing value) or (p is not prev)\n"
-     "  end considering\n"
-     "  set prev to p\n"
+     "  set changed to not (p is \"\" or (length of p is 1 and id of p is 8203))\n"
      "  return {length of p, changed, b}\n"
      "end look\n";
 
@@ -602,8 +610,8 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
         if (started) {
             [system activate:@(pid)];
             [asker pause:PortholeWalkSettle];
-            // What VoiceOver said coming to the app, nothing from before the walk: the first step's
-            // phrase is new only if it differs from that.
+            // What VoiceOver said coming to the app is caught up with, so that the first step's phrase
+            // is its own.
             [system forget:PortholeWalkLookScript];
             BOOL looked = PortholeWalkCatchUp(system, asker);
             NSTimeInterval until = [asker now] + PortholeWalkLimit;
