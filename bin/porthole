@@ -689,7 +689,7 @@ check_reader() {  # SECONDS OUTFILE ARG...
   return $_crc
 }
 check_cleanup() {
-  trap '' INT   # a second Ctrl-C can't skip putting things back
+  trap '' INT TERM HUP   # a second Ctrl-C, a closed terminal or a timeout can't skip putting things back
   if [ -n "${_check_pid:-}" ]; then
     # Told to end, a walk puts VoiceOver back first: it is waited for as long as it may take.
     kill "$_check_pid" 2>/dev/null || true

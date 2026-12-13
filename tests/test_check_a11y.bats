@@ -449,6 +449,25 @@ reader mode off" ]
   [ "$(readerlog | tail -1)" = "reader mode off" ]
 }
 
+@test "a TERM or HUP while VoiceOver is being put back doesn't skip setting off" {
+  for _sig in TERM HUP; do
+    rm -f "$STUB_DIR/walk-started" "$STUB_DIR/walk-restored"; : > "$STUB_LOG"
+    : > "$STUB_DIR/walk-hangs"
+    PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --walk demo >"$WORK/out" 2>&1 &
+    _pid=$!
+    for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; sleep 0.1; done
+    [ -f "$STUB_DIR/walk-started" ]
+    kill -INT "$_pid"
+    for _i in $(seq 50); do grep -q 'Putting VoiceOver back' "$WORK/out" && break; sleep 0.1; done
+    kill -"$_sig" "$_pid"
+    _rc=0; wait "$_pid" || _rc=$?
+    [ "$_rc" -eq 130 ] || { echo "$_sig: rc $_rc"; return 1; }
+    [ -f "$STUB_DIR/walk-restored" ] || { echo "$_sig: not restored"; return 1; }
+    [ "$(readerlog | tail -1)" = "reader mode off" ] || { echo "$_sig: $(readerlog)"; return 1; }
+    [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || { echo "$_sig: tmp left"; return 1; }
+  done
+}
+
 @test "unknown --act mode is refused" {
   run "$PORTHOLE" check-a11y --act=bogus demo
   [ "$status" -eq 2 ]
