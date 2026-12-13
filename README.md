@@ -105,6 +105,30 @@ returns a failing exit status after saving the report if the scenario could
 not be observed. These results have guest scope. An app can export a menu in
 the guest while still needing a separate check of its Mac menu presentation.
 
+## Checking accessibility
+
+`porthole check-a11y <app>` reports how well VoiceOver can use a running Porthole app, without
+recording any names or text. The app's preset needs `ACCESSIBILITY=yes`, and its image must be
+current (`porthole up --rebuild`). The terminal needs Accessibility permission; on 10.9 a tmux
+session can't be granted it, so run it from a terminal app.
+
+```sh
+porthole check-a11y Signal                       # read the open app's tree and check it
+porthole check-a11y --walk Signal                # also drive real VoiceOver through it
+porthole check-a11y --act=empty --walk Signal    # on a throwaway instance with a fresh volume
+porthole check-a11y --record DIR Signal          # also write scrambled test fixtures to DIR
+```
+
+- `--json` prints the report as JSON. The exit status is 0 with no findings, 1 with findings,
+  2 when the check couldn't run, 3 when the terminal isn't allowed to use accessibility, 4 when
+  the walk couldn't take the screen.
+- `--walk` takes over the screen and VoiceOver for a few minutes, and puts VoiceOver back
+  however it ends. Ctrl-C stops it. Its phrase lengths are measurements, not transcripts.
+- `--act=offline|empty|profile` runs on a throwaway container and volume (labelled
+  `porthole.check=1`, removed afterwards), never your own. `offline` copies the app's data
+  and has no network; the app must be closed. `empty` starts fresh. `profile` keeps a
+  `<slug>-check-profile` volume between runs.
+
 ## Audio and cameras
 
 Presets with `AUDIO=yes` expose named Mac audio devices in the Linux app's

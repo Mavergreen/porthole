@@ -122,6 +122,26 @@ Check these in a trial app built with `ACCESSIBILITY=yes` in its recipe. The bas
 carry `porthole_a11y.py` and xdotool. Accessibility Inspector, or any AX client, reads the
 viewer. On the Linux side, `$XDG_RUNTIME_DIR/porthole-a11y.log` logs each question with its time.
 
+`porthole check-a11y <app>` runs much of this for you. Build the app, open it, then run these in
+order. The terminal needs Accessibility permission in System Settings (on 10.9 a tmux session can't
+be granted it: use a terminal app).
+
+1. `porthole check-a11y <app>`: layer 1, no options. It reads the open app's tree as VoiceOver
+   does, sets it beside the Linux app's own, and checks it. Exit 1 means findings; each is a
+   fix or a queued gap. If it says the image predates the check, `porthole up --rebuild`.
+2. `porthole check-a11y --walk <app>`: drives real VoiceOver through the window, and puts it
+   back. It takes over the screen for a few minutes. It reports where VoiceOver says nothing
+   and what each move cost.
+3. `porthole check-a11y --act=offline <app>` (the app closed; its data is copied, no network), or
+   `--act=empty` (a fresh volume, for first-run and sign-in screens). Use these to press and type
+   without touching the real account. Add `--walk` to either.
+4. `porthole check-a11y --record tests/fixtures/a11y <app>`, also with `--act`: write a fixture
+   per window. They are scrambled, so no names or text are kept. Inspect each one before
+   committing it.
+
+The items below that the tool doesn't cover (hover in the Inspector, first launch, real VoiceOver
+by hand, Zoom, question cost over time) stay manual.
+
 - [ ] **The Inspector names what is under the pointer.** Hover the app's controls: the role, title
       and highlight match the control, on the main window and after moving it. Check the X
       window's size first (`xdotool getwindowgeometry`): frames and hits are only as right as the

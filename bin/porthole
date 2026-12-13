@@ -49,6 +49,10 @@ usage:
   porthole exec <container-spec> [docker-exec flags...] -- <command...>
   porthole forget <slug> [--keep-data | --delete-data]
   porthole check-a11y [--json] [--walk] [--record DIR] [--act=profile|offline|empty] <app>
+      --json: print the report as JSON
+      --walk: also drive real VoiceOver through the app (takes over the screen for a few minutes)
+      --record DIR: also write scrambled test fixtures (no names or text) to DIR
+      --act=MODE: act on a throwaway instance: profile (kept volume), offline (copy of its data, no network), empty
   porthole prime-a11y <container-spec>
   porthole describe-data <volume>
   porthole prepare-for-install [--root R] [--apps-dir DIR] [<conf>...]
