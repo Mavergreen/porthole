@@ -651,17 +651,19 @@ cmd_forget() {
 }
 
 # --- check-a11y: read a running app's accessibility and check it in its container -------------
-# The spec for <app>: a spec file itself, else an installed app's whose slug or name (with or without
-# "Linux ", any case) is <app>, found where the launchers' companion tools look (PORTHOLE_APPS_DIRS).
+# The spec for <app>: a spec file itself (a path, or a name ending .container: a file in the current
+# directory merely named like the app is never sourced), else an installed app's whose slug or name
+# (with or without "Linux ", any case) is <app>, found where the launchers' companion tools look
+# (PORTHOLE_APPS_DIRS). An installed spec that won't source is skipped.
 check_find_spec() {
-  [ -f "$1" ] && { printf '%s\n' "$1"; return 0; }
+  case "$1" in */*|*.container) [ -f "$1" ] && { printf '%s\n' "$1"; return 0; } ;; esac
   _cw=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed 's/^linux //')
   _cifs=$IFS; IFS=:
   for _cd in ${PORTHOLE_APPS_DIRS:-/Applications:$HOME/Applications}; do
     IFS=$_cifs
     for _cs in "$_cd"/*.app/Contents/Resources/*.container; do
       [ -f "$_cs" ] || continue
-      _cn=$(NAME= SLUG=; . "$_cs"; printf '%s\n%s\n' "${SLUG:-$(basename "$_cs" .container)}" "$NAME")
+      _cn=$(NAME= SLUG=; . "$_cs" 2>/dev/null; printf '%s\n%s\n' "${SLUG:-$(basename "$_cs" .container)}" "$NAME") || continue
       printf '%s\n' "$_cn" | tr 'A-Z' 'a-z' | sed 's/^linux //' | grep -qxF "$_cw" \
         && { printf '%s\n' "$_cs"; return 0; }
     done

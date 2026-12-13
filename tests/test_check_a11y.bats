@@ -243,6 +243,26 @@ readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
   [ "$status" -eq 0 ]
 }
 
+@test "a file in the current directory named like the app is never sourced; the installed app is checked" {
+  mkdir "$WORK/here"
+  printf ': > "%s"\n' "$STUB_DIR/sourced" > "$WORK/here/demo"
+  run sh -c 'cd "$1" && exec "$2" check-a11y demo' _ "$WORK/here" "$PORTHOLE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$STUB_DIR/sourced" ] || { echo "sourced ./demo"; return 1; }
+  [[ "$output" == *"the report"* ]] || false
+  # A relative path is still taken as a spec.
+  run sh -c 'cd "$1" && exec "$2" check-a11y "Linux Demo.app/Contents/Resources/demo.container"' _ "$APPS" "$PORTHOLE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "an installed spec that won't source is skipped, and the search goes on" {
+  mkdir -p "$APPS/Linux Broken.app/Contents/Resources"
+  printf "NAME='Linux Broken'\nSLUG=\"\$NO_SUCH_VARIABLE\"\n" > "$APPS/Linux Broken.app/Contents/Resources/broken.container"
+  run "$PORTHOLE" check-a11y demo
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"the report"* ]] || false
+}
+
 @test "observe sets observe, dumps, sets observe, reads the log, sets off, and reports" {
   run "$PORTHOLE" check-a11y demo
   [ "$status" -eq 0 ]
