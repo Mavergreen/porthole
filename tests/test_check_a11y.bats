@@ -162,75 +162,75 @@ readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
 @test "an app that isn't running is said so and nothing is asked" {
   : > "$STUB_DIR/stopped"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
-  [ "$output" = "Linux Demo isn't running; open it first." ]
+  [ "$status" -eq 2 ] || false
+  [ "$output" = "Linux Demo isn't running; open it first." ] || false
   ! grep -q '^reader ' "$STUB_LOG" || false
   ! grep -q '^pgrep ' "$STUB_LOG" || false
 }
 
 @test "an app nobody installed is said so" {
   run "$PORTHOLE" check-a11y nonesuch
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"no installed app or container spec for 'nonesuch'"* ]] || false
 }
 
 @test "a viewer not found is said so" {
   : > "$STUB_DIR/no-viewer"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
-  [ "$output" = "Linux Demo's viewer isn't running; open it first." ]
+  [ "$status" -eq 2 ] || false
+  [ "$output" = "Linux Demo's viewer isn't running; open it first." ] || false
   grep -qF 'pgrep -f ^/' "$STUB_LOG" || false
   ! grep -q '^reader ' "$STUB_LOG" || false
 }
 
 @test "the viewer is found when the app was opened as a double-click does (viewer first, launcher its child)" {
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 0 ]
-  [ "$(readerlog | head -1)" = "reader mode observe" ]
+  [ "$status" -eq 0 ] || false
+  [ "$(readerlog | head -1)" = "reader mode observe" ] || false
   grep -q '^reader mode --pid 4242 observe$' "$STUB_LOG" || false
 }
 
 @test "the viewer is found when its launcher ran it directly with the socket" {
   : > "$STUB_DIR/direct"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   grep -q '^reader mode --pid 4242 observe$' "$STUB_LOG" || false
 }
 
 @test "an old image is told to rebuild, before any dump" {
   : > "$STUB_DIR/old-image"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
-  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ]
+  [ "$status" -eq 2 ] || false
+  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ] || false
   ! grep -q '^reader ' "$STUB_LOG" || false
 }
 
 @test "an image whose check module doesn't know --protocol is told to rebuild, before any dump" {
   : > "$STUB_DIR/no-protocol"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
-  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ]
+  [ "$status" -eq 2 ] || false
+  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ] || false
   ! grep -q '^reader ' "$STUB_LOG" || false
 }
 
 @test "an image speaking another protocol is told to rebuild, before any dump" {
   : > "$STUB_DIR/other-protocol"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
-  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ]
+  [ "$status" -eq 2 ] || false
+  [ "$output" = "Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC" ] || false
   ! grep -q '^reader ' "$STUB_LOG" || false
 }
 
 @test "an image speaking the same protocol is checked" {
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   grep -q '^docker exec demo-gui python3 /usr/local/lib/porthole_a11y_check.py --protocol$' "$STUB_LOG" || false
 }
 
 @test "--act with an image speaking another protocol is told to rebuild and leaves nothing" {
   : > "$STUB_DIR/other-protocol"
   run "$PORTHOLE" check-a11y --act=empty demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"Linux Demo's image predates this Porthole's accessibility check; rebuild it with: porthole up --rebuild $SPEC"* ]] || false
   ! grep -q '^reader dump' "$STUB_LOG" || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
@@ -238,9 +238,9 @@ readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
 
 @test "the app may be named by its name, in any case, or by its spec" {
   run "$PORTHOLE" check-a11y "linux DEMO"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   run "$PORTHOLE" check-a11y "$SPEC"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
 }
 
 @test "a file in the current directory named like the app is never sourced; the installed app is checked" {
@@ -265,49 +265,49 @@ readerlog() { grep '^reader ' "$STUB_LOG" | sed 's/ --pid 4242//'; }
 
 @test "observe sets observe, dumps, sets observe, reads the log, sets off, and reports" {
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 0 ]
-  [ "$output" = "the report" ]
+  [ "$status" -eq 0 ] || false
+  [ "$output" = "the report" ] || false
   [ "$(readerlog)" = "reader mode observe
 reader settle
 reader settle
 reader dump
 reader mode observe
 reader log
-reader mode off" ]
+reader mode off" ] || false
   # the check ran after check mode went off
   [ "$(grep -n ' off$' "$STUB_LOG" | cut -d: -f1)" -lt "$(grep -n 'python3 .*--from-reader' "$STUB_LOG" | cut -d: -f1)" ] || false
   grep -q 'docker exec -i demo-gui python3 /usr/local/lib/porthole_a11y_check.py --from-reader$' "$STUB_LOG" || false
-  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}}}' ]
+  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}}}' ] || false
 }
 
 @test "--json is passed to the check" {
   run "$PORTHOLE" check-a11y --json demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   grep -q 'porthole_a11y_check.py --from-reader --json$' "$STUB_LOG" || false
 }
 
 @test "the report's exit status passes through" {
   echo 1 > "$STUB_DIR/report-exit"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 1 ] || false
   echo 2 > "$STUB_DIR/report-exit"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
 }
 
 @test "a terminal not allowed to use accessibility exits 3 with what the reader said, nothing set" {
   echo 3 > "$STUB_DIR/reader-exit.mode"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 3 ]
+  [ "$status" -eq 3 ] || false
   [[ "$output" == *"allow Terminal in System Preferences"* ]] || false
-  [ "$(readerlog)" = "reader mode observe" ]
+  [ "$(readerlog)" = "reader mode observe" ] || false
 }
 
 @test "a failed dump still sets off, and exits 2" {
   echo 2 > "$STUB_DIR/reader-exit.dump"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$status" -eq 2 ] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
 }
 
@@ -317,33 +317,33 @@ reader mode off" ]
   perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y demo >"$WORK/out" 2>&1 &
   _pid=$!
   for _i in $(seq 100); do [ -f "$STUB_DIR/dump-started" ] && break; sleep 0.1; done
-  [ -f "$STUB_DIR/dump-started" ]
+  [ -f "$STUB_DIR/dump-started" ] || false
   kill -INT "$_pid"
   _rc=0; wait "$_pid" || _rc=$?
-  [ "$_rc" -eq 130 ]
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$_rc" -eq 130 ] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! kill -0 "$(cat "$STUB_DIR/dump-started")" 2>/dev/null || false
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
-  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
 }
 
 @test "a reader that never answers is ended, says so, exits 2, and mode still goes off" {
   : > "$STUB_DIR/dump-hangs"
   run env PORTHOLE_CHECK_DUMP_TIMEOUT=1 "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"Linux Demo's viewer didn't answer"* ]] || false
   ! kill -0 "$(cat "$STUB_DIR/dump-started")" 2>/dev/null || false
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
 }
 
 @test "a mode call that never answers is bounded too" {
   : > "$STUB_DIR/mode-hangs"
   run env PORTHOLE_CHECK_TIMEOUT=1 "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"viewer didn't answer"* ]] || false
   # the viewer may have gone to observe before it stopped answering: off is sent regardless
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
 }
 
 @test "Ctrl-C during the first observe still sets off" {
@@ -351,17 +351,17 @@ reader mode off" ]
   perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y demo >"$WORK/out" 2>&1 &
   _pid=$!
   for _i in $(seq 100); do [ -f "$STUB_DIR/mode-started" ] && break; sleep 0.1; done
-  [ -f "$STUB_DIR/mode-started" ]
+  [ -f "$STUB_DIR/mode-started" ] || false
   kill -INT "$_pid"
   _rc=0; wait "$_pid" || _rc=$?
-  [ "$_rc" -eq 130 ]
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$_rc" -eq 130 ] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
 }
 
 @test "--record reads the records before off, has the container scramble them, writes a fixture per window" {
   mkdir "$WORK/fixtures"
   run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   [[ "$output" == *"the report"* ]] || false
   [ "$(readerlog)" = "reader mode observe
 reader settle
@@ -370,22 +370,22 @@ reader dump
 reader mode observe
 reader log
 reader record
-reader mode off" ]
+reader mode off" ] || false
   # what the reader said went to the container as it was, and only there
   grep -q 'Secret Name' "$STUB_DIR/raw" || false
-  [ "$(cat "$WORK/fixtures/demo-0.json")" = '{"records":[{"label":"xxx","ref":":1.1/node/0"}],"window":{"size":[800,600]}}' ]
-  [ "$(cat "$WORK/fixtures/demo-1.json")" = '{"records":[{"label":"xx","ref":":1.1/node/0"}],"window":{"size":[10,10]}}' ]
+  [ "$(cat "$WORK/fixtures/demo-0.json")" = '{"records":[{"label":"xxx","ref":":1.1/node/0"}],"window":{"size":[800,600]}}' ] || false
+  [ "$(cat "$WORK/fixtures/demo-1.json")" = '{"records":[{"label":"xx","ref":":1.1/node/0"}],"window":{"size":[10,10]}}' ] || false
   [[ "$output" == *"recorded $WORK/fixtures/demo-0.json"* ]] || false
   ! grep -rq 'Secret Name' "$WORK/fixtures" || false
   [ ! -s "$STUB_DIR/raw-on-disk" ] || { cat "$STUB_DIR/raw-on-disk"; return 1; }
-  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
   # the check still ran, after off
   grep -q 'porthole_a11y_check.py --from-reader$' "$STUB_LOG" || false
 }
 
 @test "--record into a directory that isn't there is refused before anything is asked" {
   run "$PORTHOLE" check-a11y --record "$WORK/nowhere" demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"no such directory: $WORK/nowhere"* ]] || false
   ! grep -q '^reader ' "$STUB_LOG" || false
 }
@@ -394,11 +394,11 @@ reader mode off" ]
   mkdir "$WORK/fixtures"
   : > "$STUB_DIR/old-scramble"
   run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"rebuild with: porthole up --rebuild"* ]] || false
-  [ -z "$(ls "$WORK/fixtures")" ]
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
-  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  [ -z "$(ls "$WORK/fixtures")" ] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
 }
 
 @test "--record whose reader fails writes nothing, exits 2, and sets off" {
@@ -406,10 +406,10 @@ reader mode off" ]
   echo 2 > "$STUB_DIR/reader-exit.record"
   run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
   [ "$status" -eq 2 ] || { echo "$output"; return 1; }
-  [ -z "$(ls "$WORK/fixtures")" ]
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ -z "$(ls "$WORK/fixtures")" ] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
-  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
 }
 
 @test "--walk announces first, waits, walks after the dump's log is emptied, and passes on the walk and its cost" {
@@ -417,7 +417,7 @@ reader mode off" ]
   printf '#!/bin/sh\nprintf "sleep %%s\\n" "$*" >> "$STUB_LOG"\n[ "$1" = 5 ] && exit 0\nexec /bin/sleep "$@"\n' > "$WORK/bin/sleep"
   chmod 755 "$WORK/bin/sleep"
   run "$PORTHOLE" check-a11y --walk demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   [ "$(readerlog)" = "reader mode observe
 reader settle
 reader settle
@@ -427,27 +427,27 @@ reader walk --check
 reader log
 reader walk --mode observe
 reader log
-reader mode off" ]
+reader mode off" ] || false
   _say="This takes over the screen and VoiceOver for a few minutes. Ctrl-C stops it and puts everything back."
-  [ "$(printf '%s\n' "$output" | head -1)" = "$_say" ]
-  [ "$(printf '%s\n' "$output" | sed -n 2p)" = "walking" ]
+  [ "$(printf '%s\n' "$output" | head -1)" = "$_say" ] || false
+  [ "$(printf '%s\n' "$output" | sed -n 2p)" = "walking" ] || false
   # the 5 s wait comes between the stats and the walk
   _wait=$(grep -n '^sleep 5$' "$STUB_LOG" | cut -d: -f1)
-  [ -n "$_wait" ]
+  [ -n "$_wait" ] || false
   [ "$_wait" -gt "$(grep -n '^reader log' "$STUB_LOG" | head -1 | cut -d: -f1)" ] || false
   [ "$_wait" -gt "$(grep -n '^reader walk --pid 4242 --check' "$STUB_LOG" | cut -d: -f1)" ] || false
   [ "$_wait" -lt "$(grep -n '^reader walk --pid 4242 --mode' "$STUB_LOG" | cut -d: -f1)" ] || false
-  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}},"walk":{"steps":[],"restored":true},"cost":{"before":{"log":[],"stats":{"refused":0}}}}' ]
+  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}},"walk":{"steps":[],"restored":true},"cost":{"before":{"log":[],"stats":{"refused":0}}}}' ] || false
 }
 
 @test "--walk refuses a locked screen before it says it is taking it: says so, exits 4, and mode still goes off" {
   echo 4 > "$STUB_DIR/reader-exit.walk"
   run env PORTHOLE_CHECK_WALK_DELAY=0 "$PORTHOLE" check-a11y --walk demo
-  [ "$status" -eq 4 ]
+  [ "$status" -eq 4 ] || false
   [[ "$output" == *"The screen is locked; unlock it and run this again."* ]] || false
   [[ "$output" != *"This takes over the screen"* ]] || false
   ! grep -q '^reader walk --pid 4242 --mode' "$STUB_LOG" || false
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
 }
 
@@ -463,16 +463,16 @@ reader mode off" ]
   PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --walk demo >"$WORK/out" 2>&1 &
   _pid=$!
   for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; sleep 0.1; done
-  [ -f "$STUB_DIR/walk-started" ]
+  [ -f "$STUB_DIR/walk-started" ] || false
   kill -INT "$_pid"
   _rc=0; wait "$_pid" || _rc=$?
-  [ "$_rc" -eq 130 ]
-  [ -f "$STUB_DIR/walk-restored" ]
+  [ "$_rc" -eq 130 ] || false
+  [ -f "$STUB_DIR/walk-restored" ] || false
   grep -q 'Putting VoiceOver back' "$WORK/out" || false
   ! kill -0 "$(cat "$STUB_DIR/walk-started")" 2>/dev/null || false
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
-  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
 }
 
 @test "a second Ctrl-C while VoiceOver is being put back doesn't skip setting off" {
@@ -480,14 +480,14 @@ reader mode off" ]
   PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --walk demo >"$WORK/out" 2>&1 &
   _pid=$!
   for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; sleep 0.1; done
-  [ -f "$STUB_DIR/walk-started" ]
+  [ -f "$STUB_DIR/walk-started" ] || false
   kill -INT "$_pid"
   for _i in $(seq 50); do grep -q 'Putting VoiceOver back' "$WORK/out" && break; sleep 0.1; done
   kill -INT "$_pid"
   _rc=0; wait "$_pid" || _rc=$?
-  [ "$_rc" -eq 130 ]
-  [ -f "$STUB_DIR/walk-restored" ]
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$_rc" -eq 130 ] || false
+  [ -f "$STUB_DIR/walk-restored" ] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
 }
 
 @test "a TERM or HUP while VoiceOver is being put back doesn't skip setting off" {
@@ -497,7 +497,7 @@ reader mode off" ]
     PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --walk demo >"$WORK/out" 2>&1 &
     _pid=$!
     for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; sleep 0.1; done
-    [ -f "$STUB_DIR/walk-started" ]
+    [ -f "$STUB_DIR/walk-started" ] || false
     kill -INT "$_pid"
     for _i in $(seq 50); do grep -q 'Putting VoiceOver back' "$WORK/out" && break; sleep 0.1; done
     kill -"$_sig" "$_pid"
@@ -511,7 +511,7 @@ reader mode off" ]
 
 @test "unknown --act mode is refused" {
   run "$PORTHOLE" check-a11y --act=bogus demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"unknown --act mode"* ]] || false
 }
 
@@ -519,7 +519,7 @@ reader mode off" ]
   # Container running (even with no viewer) -> refused.
   : > "$STUB_DIR/no-viewer"
   run "$PORTHOLE" check-a11y --act=offline demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"checking offline"* ]] || false
   ! grep -q '^launcher ' "$STUB_LOG" || false
   ! grep -q -- '--entrypoint cp' "$STUB_LOG" || false
@@ -527,7 +527,7 @@ reader mode off" ]
   : > "$STUB_DIR/stopped"
   rm -f "$STUB_DIR/no-viewer"
   run "$PORTHOLE" check-a11y --act=offline demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"checking offline"* ]] || false
   ! grep -q '^launcher ' "$STUB_LOG" || false
   ! grep -q -- '--entrypoint cp' "$STUB_LOG" || false
@@ -538,7 +538,7 @@ reader mode off" ]
   : > "$STUB_DIR/no-viewer"
   printf '#!/bin/sh\nPORTHOLE_EXTRA_MOUNTS=x "$PORTHOLE" up "$SPEC"\n' > "$BUNDLE/Contents/Resources/bin/demo"
   run "$PORTHOLE" check-a11y --act=offline demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"launcher predates throwaway checks; re-run porthole materialize."* ]] || false
   ! grep -qE '^docker (volume create|run|start)' "$STUB_LOG" || false
   ! grep -q '^launcher ' "$STUB_LOG" || false
@@ -549,7 +549,7 @@ reader mode off" ]
   : > "$STUB_DIR/no-viewer"
   printf '#!/bin/sh\n# PORTHOLE_CONTAINER= PORTHOLE_VOLUME= someday\nexit 0\n' > "$BUNDLE/Contents/Resources/bin/demo"
   run "$PORTHOLE" check-a11y --act=offline demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"launcher predates throwaway checks"* ]] || false
   ! grep -q '^launcher ' "$STUB_LOG" || false
 }
@@ -558,10 +558,10 @@ reader mode off" ]
   : > "$STUB_DIR/stopped"
   : > "$STUB_DIR/no-viewer"
   run "$PORTHOLE" check-a11y --act=offline demo
-  [ "$status" -eq 0 ]
-  [ "$output" = "the report" ]
+  [ "$status" -eq 0 ] || false
+  [ "$output" = "the report" ] || false
   _copyvol=$(cat "$STUB_DIR/seen-volume")
-  [ -n "$_copyvol" ]
+  [ -n "$_copyvol" ] || false
   grep -qE "^docker run --rm --name demo-gui-check-copy --label porthole.check=1 --init -v demo-gui-data:/from:ro -v $_copyvol:/to --entrypoint cp mavericks-demo -a /from/\\. /to/\$" "$STUB_LOG" || false
   grep -qF "launcher DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=$_copyvol DEMO_NETWORK=none PORTHOLE_A11Y_SOCK=$WORK/demo-check-a11y.sock PORTHOLE_CHECK_LABEL=porthole.check=1" "$STUB_LOG" || false
   _vpid=$(cat "$STUB_DIR/throwaway-viewer.pid")
@@ -571,13 +571,13 @@ reader settle
 reader dump
 reader mode act
 reader log
-reader mode off" ]
+reader mode off" ] || false
   grep -q "^docker exec -i demo-gui-check python3 /usr/local/lib/porthole_a11y_check.py --from-reader\$" "$STUB_LOG" || false
-  [ -f "$STUB_DIR/throwaway-viewer-quit" ]
+  [ -f "$STUB_DIR/throwaway-viewer-quit" ] || false
   ! kill -0 "$_vpid" 2>/dev/null || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
   grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
-  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ] || false
   ! grep -q 'demo-gui ' "$STUB_LOG" || false
   ! grep -q 'volume rm demo-gui-data' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/ph-* 2>/dev/null)" ] || false
@@ -590,45 +590,45 @@ reader mode off" ]
   PORTHOLE_CHECK_WALK_DELAY=0 perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --act=empty --walk demo >"$WORK/out" 2>&1 &
   _pid=$!
   for _i in $(seq 100); do [ -f "$STUB_DIR/walk-started" ] && break; /bin/sleep 0.1; done
-  [ -f "$STUB_DIR/walk-started" ]
+  [ -f "$STUB_DIR/walk-started" ] || false
   kill -INT "$_pid"
   _rc=0; wait "$_pid" || _rc=$?
-  [ "$_rc" -eq 130 ]
-  [ -f "$STUB_DIR/walk-restored" ]
+  [ "$_rc" -eq 130 ] || false
+  [ -f "$STUB_DIR/walk-restored" ] || false
   _copyvol=$(cat "$STUB_DIR/seen-volume")
   _vpid=$(cat "$STUB_DIR/throwaway-viewer.pid")
-  [ -f "$STUB_DIR/throwaway-viewer-quit" ]
+  [ -f "$STUB_DIR/throwaway-viewer-quit" ] || false
   ! kill -0 "$_vpid" 2>/dev/null || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
   grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
-  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
-  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ] || false
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
 }
 
 @test "profile keeps its volume; forget --delete-data removes it" {
   run "$PORTHOLE" check-a11y --act=profile demo
-  [ "$status" -eq 0 ]
-  [ "$(cat "$STUB_DIR/seen-volume")" = "demo-check-profile" ]
+  [ "$status" -eq 0 ] || false
+  [ "$(cat "$STUB_DIR/seen-volume")" = "demo-check-profile" ] || false
   grep -qF "launcher DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=demo-check-profile DEMO_NETWORK= PORTHOLE_A11Y_SOCK=$WORK/demo-check-a11y.sock PORTHOLE_CHECK_LABEL=porthole.check=1" "$STUB_LOG" || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
   ! grep -q "docker volume rm demo-check-profile" "$STUB_LOG" || false
-  [ -f "$STUB_DIR/vol.demo-check-profile" ]
+  [ -f "$STUB_DIR/vol.demo-check-profile" ] || false
   run "$PORTHOLE" forget demo --delete-data
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   grep -q "docker volume rm demo-check-profile" "$STUB_LOG" || false
-  [ ! -f "$STUB_DIR/vol.demo-check-profile" ]
+  [ ! -f "$STUB_DIR/vol.demo-check-profile" ] || false
 }
 
 @test "empty runs with a fresh temporary volume and removes it" {
   run "$PORTHOLE" check-a11y --act=empty demo
-  [ "$status" -eq 0 ]
-  [ "$output" = "the report" ]
+  [ "$status" -eq 0 ] || false
+  [ "$output" = "the report" ] || false
   _copyvol=$(cat "$STUB_DIR/seen-volume")
   [[ "$_copyvol" == demo-check-empty-* ]] || false
   grep -qF "launcher DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=$_copyvol DEMO_NETWORK= PORTHOLE_A11Y_SOCK=$WORK/demo-check-a11y.sock PORTHOLE_CHECK_LABEL=porthole.check=1" "$STUB_LOG" || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
   grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
-  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ] || false
 }
 
 @test "Ctrl-C during the offline copy removes the copy's container and the copy" {
@@ -638,18 +638,18 @@ reader mode off" ]
   perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --act=offline demo >"$WORK/out" 2>&1 &
   _pid=$!
   for _i in $(seq 100); do [ -f "$STUB_DIR/copy-pid" ] && break; /bin/sleep 0.1; done
-  [ -f "$STUB_DIR/copy-pid" ]
+  [ -f "$STUB_DIR/copy-pid" ] || false
   kill -INT "$_pid"
   _rc=0; wait "$_pid" || _rc=$?
-  [ "$_rc" -eq 130 ]
+  [ "$_rc" -eq 130 ] || false
   ! kill -0 "$(cat "$STUB_DIR/copy-pid")" 2>/dev/null || false
   grep -q "^docker rm -f demo-gui-check-copy\$" "$STUB_LOG" || false
-  [ ! -f "$STUB_DIR/running.demo-gui-check-copy" ]
+  [ ! -f "$STUB_DIR/running.demo-gui-check-copy" ] || false
   _copyvol=$(sed -n 's/^docker volume create .* \(demo-check-offline-[0-9]*\)$/\1/p' "$STUB_LOG")
-  [ -n "$_copyvol" ]
-  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
+  [ -n "$_copyvol" ] || false
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ] || false
   ! grep -q '^launcher ' "$STUB_LOG" || false
-  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
 }
 
 @test "Ctrl-C while the launcher is mid-up ends up, and leaves no container or volume" {
@@ -657,31 +657,31 @@ reader mode off" ]
   perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' "$PORTHOLE" check-a11y --act=empty demo >"$WORK/out" 2>&1 &
   _pid=$!
   for _i in $(seq 100); do [ -f "$STUB_DIR/up-pid" ] && break; /bin/sleep 0.1; done
-  [ -f "$STUB_DIR/up-pid" ]
+  [ -f "$STUB_DIR/up-pid" ] || false
   kill -INT "$_pid"
   _rc=0; wait "$_pid" || _rc=$?
-  [ "$_rc" -eq 130 ]
+  [ "$_rc" -eq 130 ] || false
   # up is over before the container is removed, so it can't make one after
   ! kill -0 "$(cat "$STUB_DIR/up-pid")" 2>/dev/null || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
-  [ ! -f "$STUB_DIR/running.demo-gui-check" ]
+  [ ! -f "$STUB_DIR/running.demo-gui-check" ] || false
   _copyvol=$(sed -n 's/^docker volume create .* \(demo-check-empty-[0-9]*\)$/\1/p' "$STUB_LOG")
-  [ -n "$_copyvol" ]
+  [ -n "$_copyvol" ] || false
   grep -q "^docker volume rm $_copyvol\$" "$STUB_LOG" || false
-  [ ! -f "$STUB_DIR/vol.$_copyvol" ]
+  [ ! -f "$STUB_DIR/vol.$_copyvol" ] || false
   [ -z "$(ls -d "$WORK"/ph-* 2>/dev/null)" ] || false
 }
 
 @test "waiting for the throwaway viewer says nothing while it opens, and what the reader said if it never does" {
   echo 3 > "$STUB_DIR/mode-not-ready"
   run "$PORTHOLE" check-a11y --act=empty demo
-  [ "$status" -eq 0 ]
-  [ "$output" = "the report" ]
+  [ "$status" -eq 0 ] || false
+  [ "$output" = "the report" ] || false
   [ "$(grep -c '^reader mode --pid [0-9]* act$' "$STUB_LOG")" -ge 4 ] || false
   : > "$STUB_LOG"
   echo 1000 > "$STUB_DIR/mode-not-ready"
   run env PORTHOLE_CHECK_LAUNCH_TIMEOUT=1 "$PORTHOLE" check-a11y --act=empty demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"has no Porthole window"* ]] || false
   [[ "$output" == *"Linux Demo's throwaway viewer didn't open in time."* ]] || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
@@ -691,7 +691,7 @@ reader mode off" ]
   printf '#!/bin/sh\nprintf "sleep %%s\\n" "$*" >> "$STUB_LOG"\n[ "$1" = 5 ] && exit 0\nexec /bin/sleep "$@"\n' > "$WORK/bin/sleep"
   chmod 755 "$WORK/bin/sleep"
   run "$PORTHOLE" check-a11y --act=empty --walk demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   _vpid=$(cat "$STUB_DIR/throwaway-viewer.pid")
   [ "$(grep '^reader ' "$STUB_LOG" | sed "s/ --pid $_vpid//")" = "reader mode act
 reader settle
@@ -702,9 +702,9 @@ reader walk --check
 reader log
 reader walk --mode act
 reader log
-reader mode off" ]
+reader mode off" ] || false
   grep -q "^docker exec -i demo-gui-check python3 /usr/local/lib/porthole_a11y_check.py --from-reader\$" "$STUB_LOG" || false
-  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{"mode":"act"},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}},"walk":{"steps":[],"restored":true},"cost":{"before":{"log":[],"stats":{"refused":0}}}}' ]
+  [ "$(tr -d "\n" < "$STUB_DIR/merged")" = '{"meta":{"mode":"act"},"dump":{"windows":[{"title_present":true,"outside":null,"inside":null,"linux":null,"partial":false}]},"log":{"log":[],"stats":{"refused":0}},"walk":{"steps":[],"restored":true},"cost":{"before":{"log":[],"stats":{"refused":0}}}}' ] || false
   grep -q "^docker rm -f demo-gui-check\$" "$STUB_LOG" || false
 }
 
@@ -713,7 +713,7 @@ reader mode off" ]
     '{"windows":1,"elements":108,"linux":"pending"}' '{"windows":1,"elements":108,"linux":"pending"}' \
     '{"windows":1,"elements":108,"linux":"ready"}' > "$STUB_DIR/settle"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   [ "$(readerlog)" = "reader mode observe
 reader settle
 reader settle
@@ -723,16 +723,16 @@ reader settle
 reader dump
 reader mode observe
 reader log
-reader mode off" ]
+reader mode off" ] || false
   # settled: nothing said of it
-  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-20)" = '{"meta":{},"dump":{"' ]
+  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-20)" = '{"meta":{},"dump":{"' ] || false
 }
 
 @test "the settle polls are 3 s apart" {
   printf '#!/bin/sh\nprintf "sleep %%s\\n" "$*" >> "$STUB_LOG"\nexit 0\n' > "$WORK/bin/sleep"
   chmod 755 "$WORK/bin/sleep"
   run env PORTHOLE_CHECK_SETTLE_EVERY= "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   [ "$(grep -c '^reader settle' "$STUB_LOG")" -eq 2 ] || false
   [ "$(grep -c '^sleep 3$' "$STUB_LOG")" -eq 1 ] || false
 }
@@ -740,31 +740,31 @@ reader mode off" ]
 @test "a window that never settles is dumped at the limit, and the report says it hadn't settled" {
   : > "$STUB_DIR/settle-grows"
   run env PORTHOLE_CHECK_SETTLE_TIMEOUT=1 PORTHOLE_CHECK_SETTLE_EVERY=0.2 "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   grep -q '^reader dump' "$STUB_LOG" || false
-  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-29)" = '{"meta":{"settled":false},"du' ]
+  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-29)" = '{"meta":{"settled":false},"du' ] || false
   : > "$STUB_LOG"
   echo 0 > "$STUB_DIR/settle-grows"
   run env PORTHOLE_CHECK_SETTLE_TIMEOUT=1 PORTHOLE_CHECK_SETTLE_EVERY=0.2 "$PORTHOLE" check-a11y --act=empty demo
-  [ "$status" -eq 0 ]
-  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-40)" = '{"meta":{"mode":"act","settled":false},"' ]
+  [ "$status" -eq 0 ] || false
+  [ "$(tr -d "\n" < "$STUB_DIR/merged" | cut -c1-40)" = '{"meta":{"mode":"act","settled":false},"' ] || false
 }
 
 @test "an app whose container runs no accessibility service is refused, and mode still goes off" {
   : > "$STUB_DIR/no-a11y-service"
   run "$PORTHOLE" check-a11y demo
-  [ "$status" -eq 2 ]
-  [ "$output" = "Linux Demo has no accessibility service: its preset needs ACCESSIBILITY=yes." ]
+  [ "$status" -eq 2 ] || false
+  [ "$output" = "Linux Demo has no accessibility service: its preset needs ACCESSIBILITY=yes." ] || false
   grep -q '^docker exec demo-gui test -S /run/user/1000/porthole-a11y.sock$' "$STUB_LOG" || false
   ! grep -q '^reader dump' "$STUB_LOG" || false
-  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! grep -q 'python3 /usr/local/lib/porthole_a11y_check.py --from-reader' "$STUB_LOG" || false
 }
 
 @test "a throwaway with no accessibility service is refused and removed" {
   : > "$STUB_DIR/no-a11y-service"
   run "$PORTHOLE" check-a11y --act=empty demo
-  [ "$status" -eq 2 ]
+  [ "$status" -eq 2 ] || false
   [[ "$output" == *"Linux Demo has no accessibility service: its preset needs ACCESSIBILITY=yes."* ]] || false
   grep -q '^docker exec demo-gui-check test -S /run/user/1000/porthole-a11y.sock$' "$STUB_LOG" || false
   ! grep -q '^reader dump' "$STUB_LOG" || false
@@ -776,7 +776,7 @@ reader mode off" ]
 @test "a throwaway's check-mode extra volumes are removed by name; the app's own never are" {
   printf "EXTRA_VOLUMES='demo-a11y:/var/lib/porthole-a11y demo-cli:/home/user/.cli'\n" >> "$SPEC"
   run "$PORTHOLE" check-a11y --act=empty demo
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   grep -q '^docker volume rm demo-a11y-check$' "$STUB_LOG" || false
   grep -q '^docker volume rm demo-cli-check$' "$STUB_LOG" || false
   ! grep -qE '^docker volume rm demo-(a11y|cli)$' "$STUB_LOG" || false
@@ -785,6 +785,6 @@ reader mode off" ]
     "$(grep -n '^docker volume rm demo-a11y-check$' "$STUB_LOG" | cut -d: -f1)" ] || false
   : > "$STUB_LOG"
   run "$PORTHOLE" check-a11y demo   # observing the app's own container: nothing of it removed
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   ! grep -q '^docker volume rm' "$STUB_LOG" || false
 }

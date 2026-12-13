@@ -93,7 +93,7 @@ state_demo() {
 @test "forget --delete-data also deletes the app's data volumes, and only its" {
   hk_docker; state_demo
   run "$REPO/bin/porthole" forget demo --delete-data
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   ! grep -q '^demo-gui-data ' "$FAKE/volumes" || return 1; grep -q '^other-gui-data ' "$FAKE/volumes"
 }
 
@@ -101,7 +101,7 @@ state_demo() {
   hk_docker; state_demo
   printf 'demo-a11y demo\n' >> "$FAKE/volumes"
   run "$REPO/bin/porthole" forget demo --delete-data
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   ! grep -q '^demo-a11y ' "$FAKE/volumes" || return 1; grep -q '^other-gui-data ' "$FAKE/volumes"
 }
 
@@ -109,7 +109,7 @@ state_demo() {
   hk_docker; state_demo
   printf 'demo-check-profile demo\n' >> "$FAKE/volumes"
   run "$REPO/bin/porthole" forget demo --delete-data
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   ! grep -q '^demo-check-profile ' "$FAKE/volumes" || return 1; grep -q '^other-gui-data ' "$FAKE/volumes"
 }
 
@@ -206,14 +206,14 @@ EOF
 @test "forget with no flag and no terminal keeps the data" {
   hk_docker; state_demo
   run "$REPO/bin/porthole" forget demo </dev/null
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   grep -q '^demo-gui-data ' "$FAKE/volumes"
 }
 
 @test "forget when Docker is unreachable removes nothing and still succeeds" {
   hk_docker; state_demo; : > "$FAKE/down"
   run "$REPO/bin/porthole" forget demo --delete-data
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || false
   [[ "$output" == *"Docker isn't reachable"* ]] || return 1
   grep -q '^demo-gui-data ' "$FAKE/volumes"
 }

@@ -635,7 +635,7 @@ EOF
   [[ "$_r" == *"--label porthole.check=1"* ]] || { echo "$_r"; return 1; }
   [[ "$_r" == *"-v demo-check-offline:/data"* ]] || { echo "$_r"; return 1; }
   [[ "$_r" != *"--restart unless-stopped"* ]] || { echo "$_r"; return 1; }
-  [ -f "$FAKE/container.demo-gui-check" ]
+  [ -f "$FAKE/container.demo-gui-check" ] || false
 }
 
 @test "a check that doesn't name its own container and volume is refused before any docker call" {
@@ -715,10 +715,10 @@ SH
   run "$REPO/bin/porthole" up "$SPEC"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   grep -qx 'docker rm -f other-gui-check' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
-  [ ! -f "$FAKE/container.other-gui-check" ]
+  [ ! -f "$FAKE/container.other-gui-check" ] || false
   grep -qx 'docker volume rm demo-check-offline-99' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
   ! grep -q 'demo-check-profile' "$STUB_LOG" || false
-  [ -f "$FAKE/volume.demo-check-profile" ]
+  [ -f "$FAKE/volume.demo-check-profile" ] || false
 }
 
 @test "a check's throwaway sees the Mac read-only and gets none of the app's or the launch's host mounts" {
