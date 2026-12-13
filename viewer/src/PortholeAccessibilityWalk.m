@@ -441,7 +441,7 @@ static BOOL PortholeWalkRunAndLook(id<PortholeVoiceOverDriving> system, id<Porth
     return !PortholeWalkSignal && PortholeWalkLook(system, asker, sight);
 }
 
-// All enabled text fields and text areas under `groups` (each {"element", "ref"}).
+// All enabled text fields and text areas under `groups` (each {"element", "ref", "role"}).
 static NSArray *PortholeWalkCollectTextFields(NSArray *groups, id<PortholeReaderAsking> asker, NSTimeInterval until) {
     NSMutableArray *found = [NSMutableArray array];
     NSHashTable *seen = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
@@ -455,7 +455,7 @@ static NSArray *PortholeWalkCollectTextFields(NSArray *groups, id<PortholeReader
         if (([role isEqual:NSAccessibilityTextFieldRole] || [role isEqual:NSAccessibilityTextAreaRole]) &&
             ![enabled isEqual:@NO]) {
             id ref = PortholeAccessibilityServiceRef([asker valueOf:el attribute:@"PortholeRef"]);
-            [found addObject:@{@"element": el, @"ref": ref ?: (id)[NSNull null]}];
+            [found addObject:@{@"element": el, @"ref": ref ?: (id)[NSNull null], @"role": role}];
         }
         id children = [asker valueOf:el attribute:NSAccessibilityChildrenAttribute];
         NSArray *kids = [children isKindOfClass:[NSArray class]] ? children : @[];
@@ -473,16 +473,21 @@ static NSArray *PortholeWalkCollectTextFields(NSArray *groups, id<PortholeReader
 static BOOL PortholeWalkActTextFields(NSArray *groups, id<PortholeReaderAsking> asker, id<PortholeVoiceOverDriving> system,
                                       pid_t pid, NSString *mode, NSTimeInterval until, NSTimeInterval *modeSet,
                                       NSMutableArray *steps, NSMutableArray *windows) {
-    NSArray *keyScripts = @[PortholeWalkKeystrokeScript(@"a"), PortholeWalkKeystrokeScript(@"b"),
-                            PortholeWalkShiftReturnScript, PortholeWalkKeystrokeScript(@"c"),
-                            PortholeWalkLeftScript, PortholeWalkLeftScript, PortholeWalkLeftScript,
-                            PortholeWalkRightScript, PortholeWalkRightScript, PortholeWalkRightScript];
+    // A line break only in a text area: in a field of one line Return acts (a search box opens its
+    // first result), focus leaves, and what is typed after it lands elsewhere.
+    NSArray *areaScripts = @[PortholeWalkKeystrokeScript(@"a"), PortholeWalkKeystrokeScript(@"b"),
+                             PortholeWalkShiftReturnScript, PortholeWalkKeystrokeScript(@"c"),
+                             PortholeWalkLeftScript, PortholeWalkLeftScript, PortholeWalkLeftScript,
+                             PortholeWalkRightScript, PortholeWalkRightScript, PortholeWalkRightScript];
+    NSArray *fieldScripts = [areaScripts filteredArrayUsingPredicate:
+        [NSPredicate predicateWithFormat:@"SELF != %@", PortholeWalkShiftReturnScript]];
     NSArray *fields = PortholeWalkCollectTextFields(groups, asker, until);
     if (fields.count) [system activate:@(pid)];   // a press may have brought another app to the front
     for (NSDictionary *field in fields) {
         if (PortholeWalkSignal || [asker now] >= until) break;
         [asker setValue:@YES attribute:NSAccessibilityFocusedAttribute of:field[@"element"]];
         if (!PortholeWalkCatchUp(system, asker)) return NO;
+        NSArray *keyScripts = [field[@"role"] isEqual:NSAccessibilityTextAreaRole] ? areaScripts : fieldScripts;
         for (NSString *script in keyScripts) {
             if (PortholeWalkSignal || [asker now] >= until) break;
             NSTimeInterval from = [asker now];

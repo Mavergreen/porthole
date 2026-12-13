@@ -1080,7 +1080,7 @@ typedef struct {
     FakeMenuBarElement *appleMenu, *fileMenu, *editMenu;
 } ActFixture;
 
-static ActFixture actFixture(void) {
+static ActFixture actFixtureWithField(NSString *fieldRole) {
     ActFixture x;
     NSMutableDictionary *send = node(@"send", @"AXButton", @"Send", @[]);
     send[@"actions"] = @[@"click"];
@@ -1095,6 +1095,7 @@ static ActFixture actFixture(void) {
     a[@"actions"] = @[@"click"];
     a[@"extents"] = @[@10, @60, @100, @30];
     NSMutableDictionary *b = text(@"b", @"hello");
+    b[@"role"] = fieldRole;
     b[@"extents"] = @[@20, @100, @100, @30];
     NSMutableDictionary *cancel = node(@"cancel", @"AXButton", @"Cancel", @[]);
     cancel[@"actions"] = @[@"click"];
@@ -1131,6 +1132,8 @@ static ActFixture actFixture(void) {
     x.application.menuBar = menuBar;
     return x;
 }
+
+static ActFixture actFixture(void) { return actFixtureWithField(@"AXTextField"); }
 
 // The calls VoiceOver was asked for after the first `call`.
 static NSArray *callsAfter(FakeVoiceOver *vo, NSString *call) {
@@ -1340,8 +1343,9 @@ static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
     }
     // Pressed one element of each (role, subrole): Send and Close, NOT Attach or Cancel.
     assert([pressRefs isEqual:(@[R(@"send"), R(@"close")])]);
-    // Keystrokes on text field `b`: "a", "b", Shift-Return, "c", Left x3, Right x3 = 10 steps.
-    assert(keySteps.count == 10);
+    // Keystrokes on text field `b`: "a", "b", "c", Left x3, Right x3 = 9 steps. No Shift-Return: in
+    // a field of one line, Return acts (a search box opens its first result) and focus leaves it.
+    assert(keySteps.count == 9);
     assert([keySteps[0][@"empty"] isEqual:@YES] && [keySteps[0][@"phrase_length"] isEqual:@0]);
     assert([keySteps[1][@"empty"] isEqual:@NO] && [keySteps[1][@"phrase_length"] isEqual:@4]);
     for (NSDictionary *k in keySteps) assert([k[@"new_phrase"] isEqual:@YES]);
@@ -1372,13 +1376,33 @@ static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
         if ([sc rangeOfString:@"key code 48"].location != NSNotFound) kcTab++;
         if ([sc rangeOfString:@"key code 53"].location != NSNotFound) kcEsc++;
     }
-    assert(ksCount == 3 && kcShiftReturn == 1 && kcLeft == 3 && kcRight == 3 && kcTab == 5 && kcEsc == 2);
+    assert(ksCount == 3 && kcShiftReturn == 0 && kcLeft == 3 && kcRight == 3 && kcTab == 5 && kcEsc == 2);
 
     // Output remains strictly string-free.
     NSString *json = jsonText(walk);
     for (NSString *content in @[@"Send", @"Close", @"Attach", @"Cancel", @"Tools", @"hello", @"Email", @"File", @"Edit", @"\"a\"", @"\"b\"", @"\"c\""])
         assert([json rangeOfString:content].location == NSNotFound);
     printf("  ok test_act_walk_presses_types_tabs_and_opens_menus\n");
+}
+
+// A text area (a composer) is typed into with a line break: "a", "b", Shift-Return, "c", Left x3,
+// Right x3, in that order.
+static void test_a_text_area_gets_a_line_break_between_its_keystrokes(void) {
+    ActFixture x = actFixtureWithField(@"AXTextArea");
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(x.application, 4242, x.asker, x.vo, @"act", 400, &refusal, &signalled);
+    assert(walk && !refusal);
+    NSUInteger keys = 0;
+    for (NSDictionary *s in walk[@"steps"]) keys += [s[@"kind"] isEqual:@"keystroke"];
+    assert(keys == 10);
+    NSMutableArray *typed = [NSMutableArray array];
+    for (NSString *sc in x.vo.scripts) {
+        if ([sc rangeOfString:@"keystroke \""].location != NSNotFound) [typed addObject:@"key"];
+        else if ([sc rangeOfString:@"key code 36 using shift down"].location != NSNotFound) [typed addObject:@"break"];
+    }
+    assert([typed isEqual:(@[@"key", @"key", @"break", @"key"])]);
+    printf("  ok test_a_text_area_gets_a_line_break_between_its_keystrokes\n");
 }
 
 // Through the real AX API, as VoiceOver reads this process's own window.
@@ -1446,6 +1470,7 @@ int main(int argc, char *argv[]) {
         test_the_walk_handles_trailing_containers();
         test_the_walk_skips_entering_a_container_when_voiceover_refuses();
         test_act_walk_presses_types_tabs_and_opens_menus();
+        test_a_text_area_gets_a_line_break_between_its_keystrokes();
         test_act_phases_stop_once_voiceover_stops_answering();
         test_act_walk_brings_the_app_back_before_typing_and_tabbing();
     }
