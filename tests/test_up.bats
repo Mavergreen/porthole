@@ -720,3 +720,20 @@ SH
   ! grep -q 'demo-check-profile' "$STUB_LOG" || false
   [ -f "$FAKE/volume.demo-check-profile" ]
 }
+
+@test "a check's throwaway sees the Mac read-only and gets none of the app's or the launch's host mounts" {
+  fake_docker; make_spec
+  export HOME="$(cd "$WORK" && pwd -P)/test-user"
+  mkdir -p "$HOME/Downloads" "$HOME/code"
+  cat >> "$SPEC" <<'EOF2'
+HOST_MOUNTS='$HOME/Downloads:/home/demo/Downloads'
+EOF2
+  export PORTHOLE_EXTRA_MOUNTS='$HOME/code'
+  run env PORTHOLE_CHECK_LABEL=porthole.check=1 PORTHOLE_CONTAINER=demo-gui-check \
+      PORTHOLE_VOLUME=demo-check-offline "$REPO/bin/porthole" up "$SPEC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _r=$(grep '^docker run -d ' "$STUB_LOG")
+  [[ "$_r" == *"-v /mnt/porthole-mac:/Mac:ro "* ]] || { echo "$_r"; return 1; }
+  [[ "$_r" != *"Downloads"* ]] || { echo "$_r"; return 1; }
+  [[ "$_r" != *"/code"* ]] || { echo "$_r"; return 1; }
+}
