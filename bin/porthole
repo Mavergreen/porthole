@@ -702,7 +702,12 @@ check_cleanup() {
     _check_pid=
   fi
   if [ -n "${_check_scramble_pid:-}" ]; then
-    { kill "$_check_scramble_pid"; wait "$_check_scramble_pid"; } 2>/dev/null || true
+    # Asked to end, then made to after 2 s: cleanup ignores TERM and HUP, so nothing may hang it.
+    kill "$_check_scramble_pid" 2>/dev/null || true
+    _ci=0
+    while kill -0 "$_check_scramble_pid" 2>/dev/null && [ "$_ci" -lt 10 ]; do sleep 0.2; _ci=$((_ci + 1)); done
+    ! kill -0 "$_check_scramble_pid" 2>/dev/null || kill -KILL "$_check_scramble_pid" 2>/dev/null || true
+    wait "$_check_scramble_pid" 2>/dev/null || true
     _check_scramble_pid=
   fi
   if [ -n "${_check_mode:-}" ]; then

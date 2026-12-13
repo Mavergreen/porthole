@@ -1212,7 +1212,7 @@ static void test_a_step_where_voiceover_said_nothing_new_is_told_apart(void) {
     assert([[vo.calls lastObject] isEqual:@"forget"]);
     // The phrase never leaves the look's AppleScript: it reads it, outputs the marker after it, and
     // answers only a length, whether it was other than the marker, and the cursor's bounds.
-    for (NSString *part in @[@"on look(secs, settle)", @"with timeout of secs seconds", @"content of last phrase",
+    for (NSString *part in @[@"on look(secs, settle)", @"with timeout of (my remaining(started, secs)) seconds", @"content of last phrase",
                              @"output (character id 8203)", @"set changed to not (p is \"\" or (length of p is 1 and id of p is 8203))",
                              @"return {length of p, changed, b, took}"])
         assert([PortholeWalkLookScript rangeOfString:part].location != NSNotFound);
@@ -1226,7 +1226,7 @@ static void test_a_step_where_voiceover_said_nothing_new_is_told_apart(void) {
     NSUInteger output = [PortholeWalkLookScript rangeOfString:@"output (character id 8203)"].location;
     NSRange wait = [PortholeWalkLookScript rangeOfString:@"if q is not missing value and length of q is 1 and id of q is 8203 then"];
     assert(wait.location != NSNotFound && wait.location > output &&
-           wait.location < [PortholeWalkLookScript rangeOfString:@"end timeout"].location);
+           wait.location < [PortholeWalkLookScript rangeOfString:@"  end tell\n"].location);
     // A look that times out is not swallowed as an empty phrase: its error goes on up.
     assert([PortholeWalkLookScript rangeOfString:@"if n is -1712 then error number n"].location != NSNotFound);
 
@@ -1324,7 +1324,17 @@ static void test_a_look_waits_for_late_speech_and_says_whether_its_marker_was_ta
                                  "on output()\nend output\n");
     d = [real call:@"look" of:deaf with:@[@20, @(PortholeWalkSettleSpeech)] error:&error];
     assert(d && [[d descriptorAtIndex:2] booleanValue] && ![[d descriptorAtIndex:4] booleanValue]);
-    for (NSString *source in @[late, silent, prompt, deaf]) [real forget:source];
+    // A VoiceOver slow to answer each read (0.3 s apiece, never saying anything nor taking the marker)
+    // doesn't keep the look past its secs, waits and all: it times out as one slow answer would.
+    NSString *slow = lookStandIn(@"property lp : \"\"\n"
+                                 "on lastPhrase()\n  delay 0.3\n  return my lp\nend lastPhrase\n"
+                                 "on output()\nend output\n");
+    t0 = [NSDate date];
+    error = 0;
+    d = [real call:@"look" of:slow with:@[@2, @(PortholeWalkSettleKeystroke)] error:&error];
+    took = -[t0 timeIntervalSinceNow];
+    assert(!d && error == -1712 && took < 2 + 1.5);
+    for (NSString *source in @[late, silent, prompt, deaf, slow]) [real forget:source];
 
     // Keystrokes are given longer to speak than moves, catch-ups and menus.
     ActFixture x = actFixture();
