@@ -94,6 +94,12 @@ static void appendJSON(NSMutableString *out, id o, NSString *indent) {
         [out appendFormat:@"%@]", indent];
         return;
     }
+    // A fraction in full (NSJSONSerialization's shorter form doesn't read back as the same number).
+    if ([o isKindOfClass:[NSNumber class]] && CFGetTypeID((CFTypeRef)o) != CFBooleanGetTypeID() &&
+        strchr("fd", *[o objCType])) {
+        [out appendFormat:@"%.17g", [o doubleValue]];
+        return;
+    }
     NSData *data = [NSJSONSerialization dataWithJSONObject:@[o] options:0 error:NULL];
     NSString *one = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease];
     one = [one stringByReplacingOccurrencesOfString:@"\\/" withString:@"/"];   // a ref's slashes, as written

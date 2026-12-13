@@ -1,0 +1,31 @@
+[
+ {
+  "check": "dimmed-container",
+  "detail": {
+   "role": "table",
+   "side": "linux"
+  },
+  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0/4/3/0/0"
+ },
+ {
+  "check": "unmatched-linux",
+  "detail": {
+   "role": "landmark"
+  },
+  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0"
+ },
+ {
+  "check": "unmatched-linux",
+  "detail": {
+   "role": "landmark"
+  },
+  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0/4"
+ },
+ {
+  "check": "unmatched-linux",
+  "detail": {
+   "role": "table row"
+  },
+  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0/4/3/0/0/0"
+ }
+]

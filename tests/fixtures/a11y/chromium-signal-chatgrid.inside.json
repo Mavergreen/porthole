@@ -1,0 +1,1212 @@
+{
+ "actions": [],
+ "attrs": ["AXChildren", "AXEnabled", "AXFocused", "AXHelp", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSize", "AXTopLevelUIElement", "AXWindow"],
+ "children": [
+  {
+   "actions": [],
+   "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+   "children": [
+    {
+     "actions": ["AXPress"],
+     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+     "children": [
+      {
+       "actions": ["AXPress"],
+       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+       "children": [
+        {
+         "actions": [],
+         "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+         "children": [
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [],
+           "frame": [0, 0, 480.12904183967532, 10.724731192861727],
+           "named": true,
+           "path": "0/0/0/0/0",
+           "ref": ":1.1/node/20",
+           "role": "AXButton",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+           "children": [
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [],
+             "frame": [0, 10.724731192861782, 480.12904183967532, 12.112002301300004],
+             "named": true,
+             "path": "0/0/0/0/1/0",
+             "ref": ":1.1/node/30",
+             "role": "AXStaticText",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 9,
+              "lines": 1,
+              "selection": null
+             }
+            }
+           ],
+           "frame": [0, 10.724731192861782, 480.12904183967532, 12.112002301300004],
+           "named": true,
+           "path": "0/0/0/0/1",
+           "ref": ":1.1/node/21",
+           "role": "AXGroup",
+           "states": ["enabled"],
+           "subrole": null,
+           "text": {
+            "length": 1,
+            "lines": 1,
+            "selection": null
+           }
+          },
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [],
+           "frame": [0, 22.836733494161763, 480.12904183967532, 19.579880066576589],
+           "named": true,
+           "path": "0/0/0/0/2",
+           "ref": ":1.1/node/22",
+           "role": "AXButton",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [],
+           "frame": [0, 42.416613560738369, 480.12904183967532, 20.53153449857988],
+           "named": true,
+           "path": "0/0/0/0/3",
+           "ref": ":1.1/node/23",
+           "role": "AXButton",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPlaceholderValue", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+           "children": [],
+           "frame": [0, 66.164129009113367, 141.22347150804424, 6.771949772862385],
+           "named": true,
+           "path": "0/0/0/0/4",
+           "ref": ":1.1/node/42",
+           "role": "AXTextField",
+           "states": ["editable", "enabled", "focusable"],
+           "subrole": null,
+           "text": {
+            "length": 0,
+            "lines": 1,
+            "selection": null
+           }
+          },
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [],
+           "frame": [141.22347150804421, 62.948148059318214, 145.63388728766009, 9.9879307226575094],
+           "named": true,
+           "path": "0/0/0/0/5",
+           "ref": ":1.1/node/43",
+           "role": "AXGroup",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [
+              {
+               "actions": ["AXPress"],
+               "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+               "children": [],
+               "frame": [286.85735879570439, 65.734687304802947, 113.72588257398223, 1.9017380282335239],
+               "named": true,
+               "path": "0/0/0/0/6/0/0",
+               "ref": ":1.1/node/53",
+               "role": "AXStaticText",
+               "states": ["enabled"],
+               "subrole": null,
+               "text": {
+                "length": 1,
+                "lines": 1,
+                "selection": null
+               }
+              }
+             ],
+             "frame": [286.85735879570439, 65.734687304802947, 113.72588257398223, 1.9017380282335239],
+             "named": true,
+             "path": "0/0/0/0/6/0",
+             "ref": ":1.1/node/45",
+             "role": "AXGroup",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 2,
+              "lines": 1,
+              "selection": null
+             }
+            },
+            {
+             "actions": ["AXPress"],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [],
+             "frame": [286.85735879570439, 67.6364253330363, 113.72588257398223, 3.4086317586326942],
+             "named": true,
+             "path": "0/0/0/0/6/1",
+             "ref": ":1.1/node/54",
+             "role": "AXStaticText",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 43,
+              "lines": 1,
+              "selection": null
+             }
+            },
+            {
+             "actions": ["AXPress"],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+             "children": [],
+             "frame": [286.85735879570439, 71.04505709166915, 113.72588257398223, 1.8910216903066726],
+             "named": true,
+             "path": "0/0/0/0/6/2",
+             "ref": ":1.1/node/47",
+             "role": "AXButton",
+             "states": ["enabled", "focusable"],
+             "subrole": null,
+             "text": null
+            }
+           ],
+           "frame": [286.85735879570439, 62.948148059318214, 113.72588257398223, 9.9879307226575094],
+           "named": true,
+           "path": "0/0/0/0/6",
+           "ref": ":1.1/node/33",
+           "role": "AXButton",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXColumns", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXRows", "AXSelected", "AXSelectedRows", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleRows", "AXWindow"],
+             "children": [
+              {
+               "actions": ["AXPress"],
+               "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXIndex", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+               "children": [
+                {
+                 "actions": ["AXPress"],
+                 "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                 "children": [
+                  {
+                   "actions": ["AXPress"],
+                   "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                   "children": [
+                    {
+                     "actions": [],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [],
+                     "frame": [400.58324136968668, 62.948148059318328, 12.553269340946031, 3.4379717976297002],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/0/0/0/0",
+                     "ref": ":1.1/node/83",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": [],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [400.58324136968668, 66.386119856947857, 6.3565864593368815, 3.4548239328646986],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/0/0/0/1/0",
+                       "ref": ":1.1/node/109",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 46,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [400.58324136968668, 66.386119856947857, 6.3565864593368815, 3.4548239328646986],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/0/0/0/1",
+                     "ref": ":1.1/node/84",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": ["AXPress"],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [406.93982782902344, 66.386119856947857, 6.1966828816091493, 3.4548239328646986],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/0/0/0/2/0",
+                       "ref": ":1.1/node/110",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 14,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [406.93982782902344, 66.386119856947857, 6.1966828816091493, 3.4548239328646986],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/0/0/0/2",
+                     "ref": ":1.1/node/85",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 3,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [400.58324136968668, 69.840943789812627, 4.063607319406799, 3.0951349921631106],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/0/0/0/3",
+                     "ref": ":1.1/node/86",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 1,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [404.6468486890933, 69.840943789812627, 3.0352884524296542, 3.0951349921631106],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/0/0/0/4",
+                     "ref": ":1.1/node/87",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 1,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [407.68213714152307, 69.840943789812627, 2.845755038331788, 3.0951349921631106],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/0/0/0/5",
+                     "ref": ":1.1/node/88",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 1,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [410.52789217985492, 69.840943789812627, 2.6086185307777896, 3.0951349921631106],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/0/0/0/6",
+                     "ref": ":1.1/node/89",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 185,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    }
+                   ],
+                   "frame": [400.58324136968668, 62.948148059318214, 12.553269340946031, 9.9879307226575094],
+                   "named": true,
+                   "path": "0/0/0/0/7/0/0/0/0",
+                   "ref": ":1.1/node/67",
+                   "role": "AXButton",
+                   "states": ["enabled", "focusable"],
+                   "subrole": null,
+                   "text": null
+                  }
+                 ],
+                 "frame": [400.58324136968668, 62.948148059318214, 12.553269340946031, 9.9879307226575094],
+                 "named": true,
+                 "path": "0/0/0/0/7/0/0/0",
+                 "ref": ":1.1/node/63",
+                 "role": "AXCell",
+                 "states": ["enabled"],
+                 "subrole": null,
+                 "text": null
+                }
+               ],
+               "frame": [400.58324136968668, 62.948148059318214, 12.553269340946031, 9.9879307226575094],
+               "named": false,
+               "path": "0/0/0/0/7/0/0",
+               "ref": ":1.1/node/59",
+               "role": "AXRow",
+               "states": ["enabled"],
+               "subrole": null,
+               "text": null
+              },
+              {
+               "actions": ["AXPress"],
+               "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXIndex", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+               "children": [
+                {
+                 "actions": ["AXPress"],
+                 "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                 "children": [
+                  {
+                   "actions": ["AXPress"],
+                   "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                   "children": [
+                    {
+                     "actions": [],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [],
+                     "frame": [413.13651071063259, 62.948148059318214, 15.657742706331646, 3.58169743431516],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/1/0/0/0",
+                     "ref": ":1.1/node/90",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": [],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [413.13651071063259, 66.529845493633388, 9.8037272297841014, 3.5906557837940483],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/1/0/0/1/0",
+                       "ref": ":1.1/node/112",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 35,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [413.13651071063259, 66.529845493633388, 9.8037272297841014, 3.5906557837940483],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/1/0/0/1",
+                     "ref": ":1.1/node/91",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": ["AXPress"],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [422.94023794041664, 66.529845493633388, 5.8540154765475449, 3.5906557837940483],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/1/0/0/2/0",
+                       "ref": ":1.1/node/113",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 7,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [422.94023794041664, 66.529845493633388, 5.8540154765475449, 3.5906557837940483],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/1/0/0/2",
+                     "ref": ":1.1/node/92",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 3,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [413.13651071063259, 70.120501277427365, 15.657742706331646, 2.8155775045483011],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/1/0/0/3",
+                     "ref": ":1.1/node/93",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 3,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    }
+                   ],
+                   "frame": [413.13651071063259, 62.948148059318214, 15.657742706331646, 9.9879307226575094],
+                   "named": true,
+                   "path": "0/0/0/0/7/0/1/0/0",
+                   "ref": ":1.1/node/68",
+                   "role": "AXButton",
+                   "states": ["enabled", "focusable"],
+                   "subrole": null,
+                   "text": null
+                  }
+                 ],
+                 "frame": [413.13651071063259, 62.948148059318214, 15.657742706331646, 9.9879307226575094],
+                 "named": true,
+                 "path": "0/0/0/0/7/0/1/0",
+                 "ref": ":1.1/node/64",
+                 "role": "AXCell",
+                 "states": ["enabled"],
+                 "subrole": null,
+                 "text": null
+                }
+               ],
+               "frame": [413.13651071063259, 62.948148059318214, 15.657742706331646, 9.9879307226575094],
+               "named": false,
+               "path": "0/0/0/0/7/0/1",
+               "ref": ":1.1/node/60",
+               "role": "AXRow",
+               "states": ["enabled"],
+               "subrole": null,
+               "text": null
+              },
+              {
+               "actions": ["AXPress"],
+               "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXIndex", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+               "children": [
+                {
+                 "actions": ["AXPress"],
+                 "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                 "children": [
+                  {
+                   "actions": ["AXPress"],
+                   "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                   "children": [
+                    {
+                     "actions": [],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [],
+                     "frame": [428.79425341696424, 62.948148059318328, 26.31033617594079, 5.0065979085900949],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/2/0/0/0",
+                     "ref": ":1.1/node/94",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": [],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [428.79425341696424, 67.954745967908252, 14.564692973996728, 2.0355961406099823],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/2/0/0/1/0",
+                       "ref": ":1.1/node/115",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 18,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [428.79425341696424, 67.954745967908252, 14.564692973996728, 2.0355961406099823],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/2/0/0/1",
+                     "ref": ":1.1/node/95",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": ["AXPress"],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [443.35894639096091, 67.954745967908252, 11.745643201944063, 2.0355961406099823],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/2/0/0/2/0",
+                       "ref": ":1.1/node/116",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 6,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [443.35894639096091, 67.954745967908252, 11.745643201944063, 2.0355961406099823],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/2/0/0/2",
+                     "ref": ":1.1/node/96",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 15,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [428.79425341696424, 69.990342108518234, 4.3634387739990075, 2.9457366734574322],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/2/0/0/3",
+                     "ref": ":1.1/node/97",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 12,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [433.15769219096319, 69.990342108518234, 4.6364428369637949, 2.9457366734574322],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/2/0/0/4",
+                     "ref": ":1.1/node/98",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 2,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [437.79413502792704, 69.990342108518234, 10.841917316778336, 2.9457366734574322],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/2/0/0/5",
+                     "ref": ":1.1/node/99",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 2,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [448.63605234470538, 69.990342108518234, 6.4685372481996524, 2.9457366734574322],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/2/0/0/6",
+                     "ref": ":1.1/node/100",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 110,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    }
+                   ],
+                   "frame": [428.79425341696424, 62.948148059318214, 26.31033617594079, 9.9879307226575094],
+                   "named": true,
+                   "path": "0/0/0/0/7/0/2/0/0",
+                   "ref": ":1.1/node/69",
+                   "role": "AXButton",
+                   "states": ["enabled", "focusable"],
+                   "subrole": null,
+                   "text": null
+                  }
+                 ],
+                 "frame": [428.79425341696424, 62.948148059318214, 26.31033617594079, 9.9879307226575094],
+                 "named": true,
+                 "path": "0/0/0/0/7/0/2/0",
+                 "ref": ":1.1/node/65",
+                 "role": "AXCell",
+                 "states": ["enabled"],
+                 "subrole": null,
+                 "text": null
+                }
+               ],
+               "frame": [428.79425341696424, 62.948148059318214, 26.31033617594079, 9.9879307226575094],
+               "named": false,
+               "path": "0/0/0/0/7/0/2",
+               "ref": ":1.1/node/61",
+               "role": "AXRow",
+               "states": ["enabled"],
+               "subrole": null,
+               "text": null
+              },
+              {
+               "actions": ["AXPress"],
+               "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXIndex", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+               "children": [
+                {
+                 "actions": ["AXPress"],
+                 "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                 "children": [
+                  {
+                   "actions": ["AXPress"],
+                   "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                   "children": [
+                    {
+                     "actions": [],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [],
+                     "frame": [455.10458959290509, 62.948148059318214, 25.024452246770295, 3.8894710977549494],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/3/0/0/0",
+                     "ref": ":1.1/node/101",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": [],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [455.10458959290509, 66.837619157073163, 16.383012762501153, 4.131344568268446],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/3/0/0/1/0",
+                       "ref": ":1.1/node/118",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 29,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [455.10458959290509, 66.837619157073163, 16.383012762501153, 4.131344568268446],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/3/0/0/1",
+                     "ref": ":1.1/node/102",
+                     "role": "AXGroup",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": null
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [
+                      {
+                       "actions": ["AXPress"],
+                       "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                       "children": [],
+                       "frame": [471.48760235540612, 66.837619157073163, 8.6414394842691422, 4.131344568268446],
+                       "named": true,
+                       "path": "0/0/0/0/7/0/3/0/0/2/0",
+                       "ref": ":1.1/node/119",
+                       "role": "AXStaticText",
+                       "states": ["enabled"],
+                       "subrole": null,
+                       "text": {
+                        "length": 3,
+                        "lines": 1,
+                        "selection": null
+                       }
+                      }
+                     ],
+                     "frame": [471.48760235540612, 66.837619157073163, 8.6414394842691422, 4.131344568268446],
+                     "named": false,
+                     "path": "0/0/0/0/7/0/3/0/0/2",
+                     "ref": ":1.1/node/103",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 2,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [455.10458959290509, 70.968963725341609, 5.7569064947227844, 1.967115056634114],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/3/0/0/3",
+                     "ref": ":1.1/node/104",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 9,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [460.86149608762776, 70.968963725341609, 6.7269712836043141, 1.967115056634114],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/3/0/0/4",
+                     "ref": ":1.1/node/105",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 1,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [467.58846737123213, 70.968963725341609, 8.0851136541200503, 1.967115056634114],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/3/0/0/5",
+                     "ref": ":1.1/node/106",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 2,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    },
+                    {
+                     "actions": ["AXPress"],
+                     "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+                     "children": [],
+                     "frame": [475.67358102535218, 70.968963725341609, 4.4554608143231462, 1.967115056634114],
+                     "named": true,
+                     "path": "0/0/0/0/7/0/3/0/0/6",
+                     "ref": ":1.1/node/107",
+                     "role": "AXStaticText",
+                     "states": ["enabled"],
+                     "subrole": null,
+                     "text": {
+                      "length": 28,
+                      "lines": 1,
+                      "selection": null
+                     }
+                    }
+                   ],
+                   "frame": [455.10458959290509, 62.948148059318214, 25.024452246770295, 9.9879307226575094],
+                   "named": true,
+                   "path": "0/0/0/0/7/0/3/0/0",
+                   "ref": ":1.1/node/70",
+                   "role": "AXButton",
+                   "states": ["enabled", "focusable"],
+                   "subrole": null,
+                   "text": null
+                  }
+                 ],
+                 "frame": [455.10458959290509, 62.948148059318214, 25.024452246770295, 9.9879307226575094],
+                 "named": true,
+                 "path": "0/0/0/0/7/0/3/0",
+                 "ref": ":1.1/node/66",
+                 "role": "AXCell",
+                 "states": ["enabled"],
+                 "subrole": null,
+                 "text": null
+                }
+               ],
+               "frame": [455.10458959290509, 62.948148059318214, 25.024452246770295, 9.9879307226575094],
+               "named": false,
+               "path": "0/0/0/0/7/0/3",
+               "ref": ":1.1/node/62",
+               "role": "AXRow",
+               "states": ["enabled"],
+               "subrole": null,
+               "text": null
+              }
+             ],
+             "frame": [400.58324136968668, 62.948148059318214, 79.545800469988762, 9.9879307226575094],
+             "named": true,
+             "path": "0/0/0/0/7/0",
+             "ref": ":1.1/node/55",
+             "role": "AXTable",
+             "states": ["enabled", "focusable"],
+             "subrole": null,
+             "text": null
+            }
+           ],
+           "frame": [400.58324136968668, 62.948148059318214, 79.545800469988762, 9.9879307226575094],
+           "named": true,
+           "path": "0/0/0/0/7",
+           "ref": ":1.1/node/48",
+           "role": "AXGroup",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [],
+           "frame": [0, 72.936078781975766, 480.12904183967532, 21.859126056844488],
+           "named": false,
+           "path": "0/0/0/0/8",
+           "ref": ":1.1/node/25",
+           "role": "AXGroup",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+           "children": [
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [],
+             "frame": [0, 94.795204838820155, 480.12904183967532, 2.7269853869068186],
+             "named": true,
+             "path": "0/0/0/0/9/0",
+             "ref": ":1.1/node/56",
+             "role": "AXStaticText",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 2,
+              "lines": 1,
+              "selection": null
+             }
+            }
+           ],
+           "frame": [0, 94.795204838820155, 480.12904183967532, 2.7269853869068186],
+           "named": true,
+           "path": "0/0/0/0/9",
+           "ref": ":1.1/node/49",
+           "role": "AXGroup",
+           "states": ["enabled"],
+           "subrole": null,
+           "text": {
+            "length": 22,
+            "lines": 1,
+            "selection": null
+           }
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+           "children": [
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [],
+             "frame": [0, 97.522190225727059, 480.12904183967532, 2.9359859568195219],
+             "named": true,
+             "path": "0/0/0/0/10/0",
+             "ref": ":1.1/node/57",
+             "role": "AXStaticText",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 75,
+              "lines": 1,
+              "selection": null
+             }
+            }
+           ],
+           "frame": [0, 97.522190225727059, 480.12904183967532, 2.9359859568195219],
+           "named": false,
+           "path": "0/0/0/0/10",
+           "ref": ":1.1/node/50",
+           "role": "AXGroup",
+           "states": ["enabled"],
+           "subrole": null,
+           "text": {
+            "length": 37,
+            "lines": 1,
+            "selection": null
+           }
+          },
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [],
+           "frame": [0, 100.45817618254659, 480.12904183967532, 1.5562567630071129],
+           "named": true,
+           "path": "0/0/0/0/11",
+           "ref": ":1.1/node/51",
+           "role": "AXButton",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": ["AXPress"],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+           "children": [],
+           "frame": [0, 102.01443294555361, 480.12904183967532, 1.0163313810264754],
+           "named": true,
+           "path": "0/0/0/0/12",
+           "ref": ":1.1/node/52",
+           "role": "AXButton",
+           "states": ["enabled", "focusable"],
+           "subrole": null,
+           "text": null
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+           "children": [
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [],
+             "frame": [0, 103.03076432658008, 480.12904183967532, 25.666533794250185],
+             "named": true,
+             "path": "0/0/0/0/13/0",
+             "ref": ":1.1/node/36",
+             "role": "AXStaticText",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 16,
+              "lines": 1,
+              "selection": null
+             }
+            }
+           ],
+           "frame": [0, 103.03076432658008, 480.12904183967532, 25.666533794250185],
+           "named": true,
+           "path": "0/0/0/0/13",
+           "ref": ":1.1/node/27",
+           "role": "AXGroup",
+           "states": ["enabled"],
+           "subrole": null,
+           "text": {
+            "length": 4,
+            "lines": 1,
+            "selection": null
+           }
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+           "children": [
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [],
+             "frame": [0, 128.69729812083028, 205.18896228126087, 31.440966220598483],
+             "named": true,
+             "path": "0/0/0/0/14/0",
+             "ref": ":1.1/node/37",
+             "role": "AXStaticText",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 7,
+              "lines": 1,
+              "selection": null
+             }
+            },
+            {
+             "actions": ["AXPress"],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXWindow"],
+             "children": [],
+             "frame": [205.18896228126096, 128.69729812083028, 112.17225493699053, 31.440966220598483],
+             "named": true,
+             "path": "0/0/0/0/14/1",
+             "ref": ":1.1/node/38",
+             "role": "AXButton",
+             "states": ["enabled", "focusable"],
+             "subrole": null,
+             "text": null
+            },
+            {
+             "actions": [],
+             "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+             "children": [],
+             "frame": [317.36121721825134, 128.69729812083028, 162.76782462142393, 31.440966220598483],
+             "named": true,
+             "path": "0/0/0/0/14/2",
+             "ref": ":1.1/node/39",
+             "role": "AXStaticText",
+             "states": ["enabled"],
+             "subrole": null,
+             "text": {
+              "length": 16,
+              "lines": 1,
+              "selection": null
+             }
+            }
+           ],
+           "frame": [0, 128.69729812083028, 480.12904183967532, 31.440966220598483],
+           "named": false,
+           "path": "0/0/0/0/14",
+           "ref": ":1.1/node/28",
+           "role": "AXGroup",
+           "states": ["enabled"],
+           "subrole": null,
+           "text": {
+            "length": 15,
+            "lines": 1,
+            "selection": null
+           }
+          },
+          {
+           "actions": [],
+           "attrs": ["AXChildren", "AXDescription", "AXEnabled", "AXFocused", "AXInsertionPointLineNumber", "AXNumberOfCharacters", "AXParent", "AXPosition", "AXRole", "AXRoleDescription", "AXSelected", "AXSelectedText", "AXSelectedTextRange", "AXSize", "AXSubrole", "AXTitle", "AXTopLevelUIElement", "AXValue", "AXVisibleCharacterRange", "AXWindow"],
+           "children": [],
+           "frame": [0, 160.13826434142879, 480.12904183967532, 26.833440965236434],
+           "named": true,
+           "path": "0/0/0/0/15",
+           "ref": ":1.1/node/40",
+           "role": "AXStaticText",
+           "states": ["enabled"],
+           "subrole": null,
+           "text": {
+            "length": 9,
+            "lines": 1,
+            "selection": null
+           }
+          }
+         ],
+         "frame": [0, 0, 480.12904183967532, 186.97170530666523],
+         "named": true,
+         "path": "0/0/0/0",
+         "ref": ":1.1/node/15",
+         "role": "AXScrollArea",
+         "states": ["enabled"],
+         "subrole": null,
+         "text": null
+        }
+       ],
+       "frame": [0, 0, 480.12904183967532, 186.97170530666523],
+       "named": false,
+       "path": "0/0/0",
+       "ref": ":1.1/node/10",
+       "role": "AXGroup",
+       "states": ["enabled"],
+       "subrole": null,
+       "text": null
+      }
+     ],
+     "frame": [0, 0, 480.12904183967532, 600],
+     "named": false,
+     "path": "0/0",
+     "ref": ":1.1/node/9",
+     "role": "AXGroup",
+     "states": ["enabled"],
+     "subrole": null,
+     "text": null
+    }
+   ],
+   "frame": [0, 0, 480.12904183967532, 600],
+   "named": true,
+   "path": "0",
+   "ref": ":1.1/node/8",
+   "role": "AXGroup",
+   "states": ["enabled", "focusable", "focused"],
+   "subrole": null,
+   "text": null
+  }
+ ],
+ "frame": [0, 0, 800, 600],
+ "named": false,
+ "path": "",
+ "ref": ":1.1/node/0",
+ "role": "AXGroup",
+ "states": ["enabled", "focusable"],
+ "subrole": null,
+ "text": null
+}
