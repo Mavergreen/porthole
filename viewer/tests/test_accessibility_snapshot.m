@@ -313,6 +313,35 @@ static void test_the_question_log_keeps_its_own_copy_of_each_name(void) {
     printf("  ok test_the_question_log_keeps_its_own_copy_of_each_name\n");
 }
 
+// AppKit hands a set value in a buffer it reuses, as it hands names: an immutable string whose -copy
+// is itself. The mode kept is the check's own word, never the asker's string.
+@interface PortholeReusedBufferString : NSString {
+@public
+    unichar _chars[16];
+    NSUInteger _length;
+}
+@end
+@implementation PortholeReusedBufferString
+- (NSUInteger)length { return _length; }
+- (unichar)characterAtIndex:(NSUInteger)i { return _chars[i]; }
+- (id)copyWithZone:(NSZone *)zone { (void)zone; return [self retain]; }
+- (void)put:(NSString *)s { _length = s.length; [s getCharacters:_chars range:NSMakeRange(0, _length)]; }
+@end
+
+static void test_the_mode_is_kept_as_the_checks_own_word(void) {
+    buildApp(@[@"t"], @[text(@"t", @"secret")]);
+    Fixture f = served();
+    PortholeReusedBufferString *asked = [[PortholeReusedBufferString alloc] init];
+    [asked put:@"observe"];
+    [f.view accessibilitySetValue:asked forAttribute:@"PortholeCheckMode"];
+    [asked put:@"Portho"];
+    [asked release];
+    assert([[f.view accessibilityAttributeValue:@"PortholeCheckMode"] isEqual:@"observe"]);
+    [f.view accessibilityPerformAction:NSAccessibilityPressAction];
+    assert([jsonOf([f.view accessibilityAttributeValue:@"PortholeCheckStats"])[@"refused"] isEqual:@1]);
+    printf("  ok test_the_mode_is_kept_as_the_checks_own_word\n");
+}
+
 int main(void) {
     [NSApplication sharedApplication];
     @autoreleasepool {
@@ -323,6 +352,7 @@ int main(void) {
         test_observe_refuses_the_ten_ten_way_in_too();
         test_the_question_log_records_shape_never_content();
         test_the_question_log_keeps_its_own_copy_of_each_name();
+        test_the_mode_is_kept_as_the_checks_own_word();
         test_the_linux_snapshot_is_asked_once_and_held_5_seconds();
         test_check_mode_falls_back_to_off_after_10_minutes();
         test_reading_every_listed_attribute_of_the_group_is_cheap();

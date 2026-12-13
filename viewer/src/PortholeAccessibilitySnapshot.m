@@ -66,7 +66,7 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
 }
 
 @implementation PortholeAccessibilityCheck {
-    NSString *_mode;
+    NSString *_mode;           // one of the three constant words: never retained or released
     NSTimeInterval _setAt;     // when the mode was last set
     NSTimeInterval _since;     // when it last left "off"
     NSUInteger _refused;
@@ -84,7 +84,6 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
 }
 
 - (void)dealloc {
-    [_mode release];
     [_log release];
     [_clock release];
     [super dealloc];
@@ -93,15 +92,17 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
 - (NSTimeInterval)now { return _clock ? _clock() : [[NSProcessInfo processInfo] systemUptime]; }
 
 - (NSString *)mode {
-    if (![_mode isEqualToString:@"off"] && [self now] - _setAt >= PortholeCheckModeLasts) {
-        [_mode release];
-        _mode = @"off";
-    }
+    if (![_mode isEqualToString:@"off"] && [self now] - _setAt >= PortholeCheckModeLasts) _mode = @"off";
     return _mode;
 }
 
+// The mode kept is one of the three constants, never the asker's string: AppKit hands a set value in
+// a buffer it reuses, and -copy of an immutable no-copy string is that same string (see c7809f6).
 - (void)setMode:(id)mode {
-    if (![mode isKindOfClass:[NSString class]] || ![@[@"off", @"observe", @"act"] containsObject:mode]) return;
+    NSArray *modes = @[@"off", @"observe", @"act"];
+    NSUInteger i = [mode isKindOfClass:[NSString class]] ? [modes indexOfObject:mode] : NSNotFound;
+    if (i == NSNotFound) return;
+    mode = modes[i];
     NSTimeInterval now = [self now];
     if ([self.mode isEqualToString:@"off"] && ![mode isEqualToString:@"off"]) {
         [_log removeAllObjects];
@@ -109,8 +110,7 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
         _refused = 0;
         _since = now;
     }
-    [_mode release];
-    _mode = [mode copy];
+    _mode = mode;
     _setAt = now;
 }
 
