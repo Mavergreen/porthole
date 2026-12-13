@@ -291,9 +291,12 @@ def cost_figures(walk, before, after):
 
 
 def _walk(node):
-    yield node
-    for c in node['children']:
-        yield from _walk(c)
+    """Every node, depth first in document order, without recursion (a tree may be any depth)."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n['children']))
 
 
 def _index(root):
@@ -423,10 +426,22 @@ def _lines(prefix, d, out):
             out.append('%s%s: %s' % (prefix, k, str(d[k]).lower() if isinstance(d[k], bool) else d[k]))
 
 
+def _finding_ok(f):
+    return (isinstance(f, dict) and set(f) == {'check', 'path', 'detail'}
+            and isinstance(f['check'], str) and f['check'] in CHECK_NAMES
+            and isinstance(f['path'], str) and PATH.match(f['path']) is not None
+            and isinstance(f['detail'], dict) and all(k in DETAIL_KEYS for k in f['detail']))
+
+
 def format_report(meta, findings, extra):
-    """The report as text. meta and extra hold counts and vocabulary words only, else ValueError."""
+    """The report as text. meta, extra and each finding hold counts and vocabulary words only, else
+    ValueError."""
     _plain(meta)
     _plain(extra)
+    for f in findings:
+        if not _finding_ok(f):
+            raise ValueError('finding')
+        _plain(f['detail'])
     out = ['porthole check-a11y']
     _lines('  ', meta, out)
     _lines('  ', extra, out)
@@ -809,10 +824,12 @@ def main(argv, stdin, stdout, stderr):
             findings = run_checks(snap['linux'], snap.get('outside'), snap.get('inside'),
                                   _load('porthole_a11y_known.json'), walk=walk)
         text = format_report(meta, findings, extra)
-    except (ValueError, TypeError, AttributeError, KeyError) as e:
+    except Exception as e:   # anything else (a RecursionError, say) is a bad snapshot too, never findings
         where = e.args[0] if isinstance(e, ValueError) and e.args and re.fullmatch(r'[0-9/]*', str(e.args[0])) else None
-        # The class and message of a shape error name fields and types, never a value from the input.
-        said = '' if where is not None else (': %s' % e if str(e) else '')
+        # The class and message of a shape error name fields and types, never a value from the input;
+        # of any other error, only its class is said.
+        shape = isinstance(e, (ValueError, TypeError, AttributeError, KeyError))
+        said = '' if where is not None or not shape else (': %s' % e if str(e) else '')
         stderr.write('bad snapshot%s: %s%s\n' % (' at path ' + (where or '(window)') if where is not None else '',
                                                  type(e).__name__, said))
         return 2

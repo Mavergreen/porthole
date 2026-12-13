@@ -326,6 +326,38 @@ class Cli(unittest.TestCase):
         r = self.run_cli('not json')
         self.assertRegex(r.stderr, r'^bad snapshot: (JSONDecodeError|ValueError): ')
 
+    def test_a_tree_too_deep_to_recurse_is_checked_or_a_bad_snapshot_never_findings(self):
+        depth = 1200   # past the default recursion limit
+        deep = node('0', 'filler', 2)
+        n = deep
+        for i in range(depth):
+            kid = node('0' + '/0' * (i + 1), 'filler')
+            n['children'] = [kid]
+            n = kid
+        # Walking a deep tree takes no recursion: it is checked like any other.
+        self.assertEqual(len(list(check._walk(tree(deep)))), depth + 2)
+        text = json.dumps(node('0' + '/0' * depth, 'filler'))
+        for i in reversed(range(depth)):
+            text = json.dumps(node('0' + '/0' * i, 'filler', 2 if i == 0 else None)).replace(
+                '"children": []', '"children": [%s]' % text)
+        r = self.run_cli('{"linux": %s}' % json.dumps(tree()).replace('"children": []', '"children": [%s]' % text))
+        self.assertIn(r.returncode, (0, 1, 2), r.stderr)
+        self.assertNotIn('Traceback', r.stderr)
+        # Whatever else goes wrong reading one is a bad snapshot (exit 2), its class named, never
+        # findings (exit 1) or a traceback.
+        r = self.run_cli('[' * 100000 + ']' * 100000)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertRegex(r.stderr, r'^bad snapshot: [A-Za-z]+(: .*)?\n$')
+
+    def test_the_report_prints_only_findings_made_of_vocabulary(self):
+        good = {'check': 'no-press', 'path': '0/1', 'detail': {'role': 'push button', 'window': 0}}
+        self.assertIn('no-press 0/1 role=push button window=0', check.format_report({}, [good], {}))
+        for bad in [dict(good, check='Alice'), dict(good, path='Alice'), dict(good, detail={'role': 'Alice'}),
+                    dict(good, detail={'Alice': 1}), dict(good, extra=1), 'Alice',
+                    {k: v for k, v in good.items() if k != 'detail'}]:
+            with self.assertRaises(ValueError, msg=bad):
+                check.format_report({}, [bad], {})
+
     def test_cli_json_output(self):
         r = self.run_cli(self.snapshot(outside=tree(node('0', 'AXButton', 2), role='AXWindow')), '--json')
         self.assertEqual(r.returncode, 1)
