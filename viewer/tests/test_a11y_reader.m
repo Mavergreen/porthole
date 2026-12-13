@@ -1357,6 +1357,9 @@ static void test_act_walk_presses_types_tabs_and_opens_menus(void) {
         if ([s[@"kind"] isEqual:@"tab"]) [tabSteps addObject:s];
         if ([s[@"kind"] isEqual:@"menu"]) [menuSteps addObject:s];
     }
+    // Typed first, before any press: a press may take the app elsewhere (live, one closed Signal's
+    // open conversation, and its composer with it).
+    assert([kinds indexOfObject:@"keystroke"] < [kinds indexOfObject:@"press"]);
     // Pressed one element of each (role, subrole): Send and Close, NOT Attach or Cancel.
     assert([pressRefs isEqual:(@[R(@"send"), R(@"close")])]);
     // Keystrokes on text field `b`: "a", "b", "c", Left x3, Right x3 = 9 steps. No Shift-Return: in

@@ -614,6 +614,11 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
             NSString *next = PortholeWalkMoveScript;
             NSUInteger moveSteps = 0;
             BOOL voiceOverStopped = !looked;   // a move, look or press it didn't answer: nothing after it will be
+            // Typed first, while the app is as it was left: a press may take it elsewhere (live, one
+            // closed Signal's open conversation, and its composer with it).
+            if (acting && !voiceOverStopped && !PortholeWalkSignal &&
+                !PortholeWalkActTextFields(groups, asker, system, pid, mode, until, &modeSet, steps, windows))
+                voiceOverStopped = YES;
             for (NSUInteger tries = 0; tries < 4 * maxSteps + 8 && moveSteps < maxSteps && !voiceOverStopped; tries++) {
                 if (PortholeWalkSignal || [asker now] >= until) break;
                 NSTimeInterval from = [asker now];
@@ -685,8 +690,7 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
                 if (place && PortholeWalkIsContainer(place)) next = PortholeWalkIntoScript;
             }
             if (acting && !voiceOverStopped && !PortholeWalkSignal && [asker now] < until &&
-                !(PortholeWalkActTextFields(groups, asker, system, pid, mode, until, &modeSet, steps, windows) &&
-                  PortholeWalkActTabs(app, groups, placed, asker, system, pid, mode, until, &modeSet, steps, windows) &&
+                !(PortholeWalkActTabs(app, groups, placed, asker, system, pid, mode, until, &modeSet, steps, windows) &&
                   PortholeWalkActMenus(app, groups, asker, system, pid, mode, until, &modeSet, steps, windows, &menuOpen)))
                 voiceOverStopped = YES;   // a phase VoiceOver stopped answering in (or a signal, told apart below)
             if (voiceOverStopped && !PortholeWalkSignal) ended = @"voiceover-stopped-answering";
