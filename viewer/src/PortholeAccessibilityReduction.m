@@ -25,8 +25,11 @@ BOOL PortholeAccessibilityKnows(NSString *list, id name) {
     return [name isKindOfClass:[NSString class]] && [PortholeVocabulary()[list] containsObject:name];
 }
 
+// The vocabulary's own word, never the caller's string: AppKit can hand a name over in a buffer it
+// reuses for the next request, so a kept name must not be the one it was asked with.
 NSString *PortholeAccessibilityWord(id name, NSString *list) {
-    return PortholeAccessibilityKnows(list, name) ? name : PortholeOther;
+    NSString *word = [name isKindOfClass:[NSString class]] ? [PortholeVocabulary()[list] member:name] : nil;
+    return word ?: PortholeOther;
 }
 
 NSString *PortholeAccessibilityServiceRef(id ref) {

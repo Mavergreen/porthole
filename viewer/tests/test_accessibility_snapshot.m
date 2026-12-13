@@ -292,6 +292,27 @@ static void test_the_linux_record_is_the_held_records_window_first(void) {
     printf("  ok test_the_linux_record_is_the_held_records_window_first\n");
 }
 
+// AppKit hands a question's name over in a string it may reuse for the next request (on 10.9,
+// VoiceOver's names arrived torn: "Portho", "PortholeQuestionLog\\0..."). The log keeps the
+// vocabulary's own word, never the asker's string.
+static void test_the_question_log_keeps_its_own_copy_of_each_name(void) {
+    buildApp(@[@"t"], @[text(@"t", @"secret")]);
+    Fixture f = served();
+    id field = child(f, 0);
+    [f.view accessibilitySetValue:@"act" forAttribute:@"PortholeCheckMode"];
+    NSMutableString *name = [NSMutableString stringWithString:NSAccessibilityValueAttribute];
+    (void)[field accessibilityAttributeValue:name];
+    NSMutableString *action = [NSMutableString stringWithString:NSAccessibilityPressAction];
+    [field accessibilityPerformAction:action];
+    [name setString:@"PortholeQuestionLog"];
+    [action setString:@"Portho"];
+    NSArray *log = jsonOf([f.view accessibilityAttributeValue:@"PortholeQuestionLog"]);
+    assert(log.count == 2);
+    assert([log[0][@"q"] isEqual:@"AXValue"]);
+    assert([log[1][@"q"] isEqual:@"AXPress"]);
+    printf("  ok test_the_question_log_keeps_its_own_copy_of_each_name\n");
+}
+
 int main(void) {
     [NSApplication sharedApplication];
     @autoreleasepool {
@@ -301,6 +322,7 @@ int main(void) {
         test_act_lets_them_through();
         test_observe_refuses_the_ten_ten_way_in_too();
         test_the_question_log_records_shape_never_content();
+        test_the_question_log_keeps_its_own_copy_of_each_name();
         test_the_linux_snapshot_is_asked_once_and_held_5_seconds();
         test_check_mode_falls_back_to_off_after_10_minutes();
         test_reading_every_listed_attribute_of_the_group_is_cheap();
