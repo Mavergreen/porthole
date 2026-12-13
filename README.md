@@ -109,8 +109,8 @@ the guest while still needing a separate check of its Mac menu presentation.
 
 `porthole check-a11y <app>` reports how well VoiceOver can use a running Porthole app, without
 recording any names or text. The app's preset needs `ACCESSIBILITY=yes`, and its image must be
-current (`porthole up --rebuild`). The terminal needs Accessibility permission; on 10.9 a tmux
-session can't be granted it, so run it from a terminal app.
+current (`porthole up --rebuild`). The terminal needs Accessibility permission. On 10.9, a tmux
+session can't be granted Accessibility; run from a terminal app that has it.
 
 ```sh
 porthole check-a11y Signal                       # read the open app's tree and check it
@@ -123,11 +123,14 @@ porthole check-a11y --record DIR Signal          # also write scrambled test fix
   2 when the check couldn't run, 3 when the terminal isn't allowed to use accessibility, 4 when
   the walk couldn't take the screen.
 - `--walk` takes over the screen and VoiceOver for a few minutes, and puts VoiceOver back
-  however it ends. Ctrl-C stops it. Its phrase lengths are measurements, not transcripts.
-- `--act=offline|empty|profile` runs on a throwaway container and volume (labelled
-  `porthole.check=1`, removed afterwards), never your own. `offline` copies the app's data
-  and has no network; the app must be closed. `empty` starts fresh. `profile` keeps a
-  `<slug>-check-profile` volume between runs.
+  when it ends normally, on Ctrl-C or on error, and warns if it may not have. Its phrase lengths are measurements, not transcripts.
+- `--act=offline|empty|profile` runs on a throwaway container, removed in every mode, never your
+  own. `offline` and `empty` use a temporary volume (labelled `porthole.check=1`, removed
+  afterwards). `offline` copies the app's data, has no network, and needs the app closed. `empty`
+  starts fresh. `profile` keeps a `<slug>-check-profile` volume between runs.
+- Plain checks and `--walk` need the app's viewer already open. `--act` needs the installed app
+  bundle with a current launcher (else it says to re-run `porthole materialize`).
+- `--record DIR` needs DIR to exist already; it writes `<slug>-N.json`, one per window.
 
 ## Audio and cameras
 
