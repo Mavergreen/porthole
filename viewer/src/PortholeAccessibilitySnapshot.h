@@ -47,6 +47,8 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute);
 - (void)noteQuestion:(NSString *)question ref:(NSString *)ref param:(NSString *)param answer:(id)answer;
 // The same for an action, answered "refused" or "nil".
 - (void)noteAction:(NSString *)action ref:(NSString *)ref refused:(BOOL)refused;
+// How many entries the log let go, oldest first, to keep within its 50,000 since the mode last left "off".
+@property(readonly) NSUInteger dropped;
 // The entries since the mode last left "off", oldest first, at most 50,000:
 // {"t": ms since then, "ref", "q", "param", "answer": type name, "length": int|null, "empty": bool}.
 - (NSArray *)questionLog;

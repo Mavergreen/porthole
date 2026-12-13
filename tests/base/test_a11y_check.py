@@ -391,6 +391,12 @@ class Cli(unittest.TestCase):
         clean = self.run_cli(self.reader(self.window()), '--from-reader')
         self.assertEqual((clean.returncode, 'no findings' in clean.stdout), (0, True))
 
+    def test_from_reader_says_how_many_questions_the_viewers_log_let_go(self):
+        r = self.run_cli(self.reader(self.window(), log={'log': [], 'stats': {'refused': 0, 'dropped': 3}}),
+                         '--from-reader')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('    dropped: 3\n', r.stdout)
+
     def test_from_reader_json_and_windows_without_a_linux_side(self):
         r = self.run_cli(self.reader(self.window(), self.window(linux=None, partial=True)),
                          '--from-reader', '--json')

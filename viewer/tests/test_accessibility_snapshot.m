@@ -342,6 +342,23 @@ static void test_the_mode_is_kept_as_the_checks_own_word(void) {
     printf("  ok test_the_mode_is_kept_as_the_checks_own_word\n");
 }
 
+// The question log keeps its last 50,000 entries; how many older ones it let go is counted, and told
+// with the stats, so that a walk's cost isn't under-reported unsaid. A new log starts the count again.
+static void test_the_question_log_counts_what_it_dropped(void) {
+    buildApp(@[@"t"], @[text(@"t", @"secret")]);
+    Fixture f = served();
+    PortholeAccessibilityCheck *check = [[[PortholeAccessibilityCheck alloc] init] autorelease];
+    [check setMode:@"observe"];
+    for (NSUInteger i = 0; i < 50003; i++) [check noteQuestion:NSAccessibilityRoleAttribute ref:nil param:nil answer:@"x"];
+    assert([check questionLog].count == 50000 && check.dropped == 3);
+    [check setMode:@"off"];
+    [check setMode:@"observe"];
+    assert(check.dropped == 0);
+    NSDictionary *stats = jsonOf([f.view accessibilityAttributeValue:@"PortholeCheckStats"]);
+    assert([stats[@"dropped"] isEqual:@0]);
+    printf("  ok test_the_question_log_counts_what_it_dropped\n");
+}
+
 int main(void) {
     [NSApplication sharedApplication];
     @autoreleasepool {
@@ -353,6 +370,7 @@ int main(void) {
         test_the_question_log_records_shape_never_content();
         test_the_question_log_keeps_its_own_copy_of_each_name();
         test_the_mode_is_kept_as_the_checks_own_word();
+        test_the_question_log_counts_what_it_dropped();
         test_the_linux_snapshot_is_asked_once_and_held_5_seconds();
         test_check_mode_falls_back_to_off_after_10_minutes();
         test_reading_every_listed_attribute_of_the_group_is_cheap();

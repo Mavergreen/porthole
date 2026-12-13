@@ -70,6 +70,7 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
     NSTimeInterval _setAt;     // when the mode was last set
     NSTimeInterval _since;     // when it last left "off"
     NSUInteger _refused;
+    NSUInteger _dropped;       // entries let go once the log was full
     NSMutableArray *_log;      // a ring once full: _head is the oldest
     NSUInteger _head;
 }
@@ -108,6 +109,7 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
         [_log removeAllObjects];
         _head = 0;
         _refused = 0;
+        _dropped = 0;
         _since = now;
     }
     _mode = mode;
@@ -122,6 +124,8 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
 
 - (NSUInteger)refused { return _refused; }
 
+- (NSUInteger)dropped { return _dropped; }
+
 - (BOOL)logging { return !PortholeSnapshotting && ![self.mode isEqualToString:@"off"]; }
 
 - (void)log:(NSString *)question ref:(NSString *)ref param:(NSString *)param answer:(NSString *)answer
@@ -133,6 +137,7 @@ BOOL PortholeAccessibilityIsActingAttribute(NSString *attribute) {
     if (_log.count < PortholeQuestionLogLimit) { [_log addObject:entry]; return; }
     _log[_head] = entry;
     _head = (_head + 1) % PortholeQuestionLogLimit;
+    _dropped++;
 }
 
 - (void)noteQuestion:(NSString *)question ref:(NSString *)ref param:(NSString *)param answer:(id)answer {
@@ -207,6 +212,7 @@ id PortholeAccessibilityCheckAttributeValue(NSView<PortholeAccessibilityHost> *v
         NSDictionary *counts = [client respondsToSelector:@selector(statsCounts)] ? [client statsCounts] : nil;
         for (NSString *key in counts) stats[key] = @((long long)llround([counts[key] doubleValue]));
         stats[@"refused"] = @([[view a11yCheck] refused]);
+        stats[@"dropped"] = @([[view a11yCheck] dropped]);   // log entries let go: the cost is that much more
         return PortholeJSON(stats);
     }
     return nil;
