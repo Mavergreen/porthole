@@ -519,12 +519,14 @@ static id PortholeAnswer(id value) {
 // Rows aren't selected from the Mac; a check that only looks is still refused it.
 - (void)setAccessibilitySelectedRows:(NSArray *)rows { (void)rows; (void)[self refuses]; }
 
-// The app's answer comes back as events: a refused set leaves the app's value showing.
+// The app's answer comes back as events: a refused set leaves the app's value showing. The text is
+// copied character by character (-mutableCopy always does; -copy of an immutable no-copy string is
+// itself), since AppKit may reuse the buffer behind it before the message is written.
 - (void)putValue:(id)value {
     if (!PortholeString(value)) return;
     [self begin];
     if (PortholeIsEditableRole(PortholeString([self record][@"role"])))
-        [self act:@{@"op": @"set_value", @"text": value}];
+        [self act:@{@"op": @"set_value", @"text": [[value mutableCopy] autorelease]}];
     [self end];
 }
 

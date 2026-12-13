@@ -346,6 +346,37 @@ static void test_text_field_answers_value_and_settable(void) {
     printf("  ok test_text_field_answers_value_and_settable\n");
 }
 
+// AppKit may hand a set value in a buffer it reuses, as it hands names (c7809f6): an immutable string
+// whose -copy is itself. What goes to the app is the text as it was set, sent later or not.
+@interface PortholeReusedValueString : NSString {
+@public
+    unichar _chars[16];
+    NSUInteger _length;
+}
+@end
+@implementation PortholeReusedValueString
+- (NSUInteger)length { return _length; }
+- (unichar)characterAtIndex:(NSUInteger)i { return _chars[i]; }
+- (id)copyWithZone:(NSZone *)zone { (void)zone; return [self retain]; }
+- (void)put:(NSString *)s { _length = s.length; [s getCharacters:_chars range:NSMakeRange(0, _length)]; }
+@end
+
+static void test_a_set_value_is_sent_as_it_was_set(void) {
+    buildApp(@[@"t1"], @[textField(@"t1", @"hello")]);
+    Fixture f = fixture(NO, ^NSDictionary *(NSDictionary *r) { return serve(r); });
+    [f.client serve];
+    id field = firstChild(f.window);
+    PortholeReusedValueString *typed = [[PortholeReusedValueString alloc] init];
+    [typed put:@"bye"];
+    [field accessibilitySetValue:typed forAttribute:NSAccessibilityValueAttribute];
+    [typed put:@"AXRole"];
+    [typed release];
+    NSDictionary *sent = [[f.client sentFor:@"set_value"] lastObject];
+    assert([sent[@"text"] isEqual:@"bye"]);
+    [f.client serve];
+    printf("  ok test_a_set_value_is_sent_as_it_was_set\n");
+}
+
 static NSMutableDictionary *password(void) {
     // Even a service that sends a password field's value (an older or broken image) has it dropped.
     NSMutableDictionary *secret = textField(@"p1", @"hunter22");
@@ -2827,6 +2858,7 @@ int main(void) {
         test_frame_translation_tracks_window_moves();
         test_unknown_window_place_answers_no_frame_and_no_hit();
         test_text_field_answers_value_and_settable();
+        test_a_set_value_is_sent_as_it_was_set();
         test_password_field_reveals_only_count();
         test_non_bmp_range_conversion();
         test_gone_element_answers_empty();
