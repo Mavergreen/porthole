@@ -60,6 +60,10 @@ extern NSString *const PortholeWalkLeftScript;
 extern NSString *const PortholeWalkRightScript;
 extern NSString *const PortholeWalkTabScript;
 extern NSString *const PortholeWalkCloseMenuScript;
+// The menu a walk told to stop left open, closed with a short timeout of its own
+// (PortholeWalkCloseMenuWithin), as part of putting things back.
+extern NSString *const PortholeWalkCloseMenuNowScript;
+extern const NSTimeInterval PortholeWalkCloseMenuWithin;
 // Whether VoiceOver answers its AppleScript at all, with a short timeout of its own (2 s) so that it
 // may be asked again and again while VoiceOver settles.
 extern NSString *const PortholeWalkProbeScript;
@@ -69,11 +73,20 @@ NSString *PortholeWalkKeystrokeScript(NSString *character);
 // VoiceOver, and how long a look that timed out is given when asked again, after a pause.
 extern const NSInteger PortholeWalkTimedOut;
 extern const NSTimeInterval PortholeWalkAnswerWithin, PortholeWalkSlowAnswerWithin, PortholeWalkSlowPause;
+// How long a look waits for VoiceOver to say something, its last phrase still the marker the look
+// before left, in milliseconds: after a keystroke longer than after anything else. A step that says
+// nothing costs this long. Then the marker is output and waited for, up to PortholeWalkMarkerWait.
+extern const NSInteger PortholeWalkSettleSpeech, PortholeWalkSettleKeystroke;
+extern const NSTimeInterval PortholeWalkMarkerWait;
+// Each step of quitting VoiceOver, or of putting the user's own back.
+extern const NSTimeInterval PortholeWalkRestoreStep;
 
 // How long a walk told to stop (SIGINT, SIGTERM, SIGHUP) may take to end, VoiceOver put back, at
-// worst: the AppleScript under way (a slow look asked again: 2 s, then 60 s), quitting VoiceOver (5 s to ask, 5 s to wait, 2 s more after
-// SIGTERM), starting the user's own again (5 s to start, 5 s for it to answer, an answer taking 5 s),
-// with a margin. `porthole check-a11y` waits this long before killing the reader.
+// worst: the AppleScript under way (a slow look asked again: 2 s, then 60 s, with its settle and the
+// marker's wait), a menu left open closed (2 s), quitting VoiceOver (5 s to ask, 5 s to wait, 2 s more
+// after SIGTERM), starting the user's own again (5 s to start, 5 s to finish launching), with a
+// margin. `porthole check-a11y` waits this long before killing the reader (bin/porthole's _cgrace,
+// in 0.2 s ticks: tests/test_check_a11y.bats keeps the two equal).
 extern const NSTimeInterval PortholeWalkStopWithin;
 
 // A VoiceOver just launched times out every AppleEvent sent before it has settled, for long after
@@ -95,9 +108,11 @@ NSDictionary *PortholeWalkPlaceAt(NSArray *placed, NSRect bounds, NSDictionary *
 
 // Walks `app` (process `pid`) with VoiceOver: {"steps": [{"n", "phrase_length", "empty", "new_phrase",
 // "slow", "ref", "questions": [question log entries], "cpu_ms"}], "restored": bool}, and "ended" when
-// VoiceOver cut it short: "voiceover-didnt-start" (it never answered once started) or
+// VoiceOver cut it short: "voiceover-didnt-start" (it never answered once started),
 // "voiceover-stopped-answering" (a look it didn't answer twice, or any other AppleScript it didn't
-// answer but by timing out, or its process gone); the vocabulary's walk_endings.
+// answer but by timing out, or its process gone) or, acting, "lost-the-front" (the app couldn't be
+// brought to the front before a keystroke, Tab or Escape, which would have gone to another app); the
+// vocabulary's walk_endings.
 //
 // new_phrase: VoiceOver said something since the look before, its last phrase no longer the marker
 // that look left (the walk also looks, for no step, after what VoiceOver says between steps: on coming
@@ -105,6 +120,8 @@ NSDictionary *PortholeWalkPlaceAt(NSArray *placed, NSRect bounds, NSDictionary *
 // opened). A step that said exactly what the one before said (an arrow over the character just typed)
 // is a new phrase all the same; one that said nothing is not. phrase_length is the new phrase's
 // length, 0 with none; empty is phrase_length 0.
+// A look waits for late speech (PortholeWalkSettleSpeech, PortholeWalkSettleKeystroke). One whose
+// marker VoiceOver never took leaves the next look unsure what was said since: that step is slow.
 // slow: an AppleScript of the step ran past its 20 s. A look that did is asked again after
 // PortholeWalkSlowPause, given PortholeWalkSlowAnswerWithin; a move, press, keystroke or Tab that did
 // is not sent again (it was delivered, only its answer was late: again would move or type twice), and

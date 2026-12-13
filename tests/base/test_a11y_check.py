@@ -310,9 +310,9 @@ class Cli(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, '%d\n' % check.CHECK_PROTOCOL, ''))
         self.assertIsInstance(check.CHECK_PROTOCOL, int)
 
-    def test_the_protocol_is_the_one_bin_porthole_speaks_and_counts_the_walks_new_phrase_and_slow(self):
-        # 2: each walk step carries new_phrase and slow.
-        self.assertEqual(check.CHECK_PROTOCOL, 2)
+    def test_the_protocol_is_the_one_bin_porthole_speaks_and_knows_a_walk_that_lost_the_front(self):
+        # 2: each walk step carries new_phrase and slow. 3: a walk may end lost-the-front.
+        self.assertEqual(check.CHECK_PROTOCOL, 3)
         porthole = (Path(__file__).resolve().parents[2] / 'bin' / 'porthole').read_text()
         self.assertIn('\nCHECK_PROTOCOL=%d\n' % check.CHECK_PROTOCOL, porthole)
 
@@ -585,8 +585,9 @@ class Walk(unittest.TestCase):
         linux, outside = self.trees()
         self.assertIn('walk-measured-nothing', check.CHECK_NAMES)
         self.assertEqual(set(VOCAB['walk_endings']),
-                         {'no-steps', 'voiceover-didnt-start', 'voiceover-stopped-answering'})
+                         {'lost-the-front', 'no-steps', 'voiceover-didnt-start', 'voiceover-stopped-answering'})
         cases = [(walk(), 'no-steps'),
+                 (dict(walk(step(1, 2)), ended='lost-the-front'), 'lost-the-front'),
                  (dict(walk(), ended='voiceover-didnt-start'), 'voiceover-didnt-start'),
                  (dict(walk(), ended='voiceover-stopped-answering'), 'voiceover-stopped-answering'),
                  (dict(walk(step(1, 2)), ended='voiceover-stopped-answering'), 'voiceover-stopped-answering')]

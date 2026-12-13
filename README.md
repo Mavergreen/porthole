@@ -127,7 +127,10 @@ porthole check-a11y --record DIR Signal          # also write scrambled test fix
 - `--act=offline|empty|profile` runs on a throwaway container, removed in every mode, never your
   own. `offline` and `empty` use a temporary volume (labelled `porthole.check=1`, removed
   afterwards). `offline` copies the app's data, has no network, and needs the app closed. `empty`
-  starts fresh. `profile` keeps a `<slug>-check-profile` volume between runs.
+  starts fresh. `profile` keeps a `<slug>-check-profile` volume between runs. The throwaway sees
+  your Mac's files read-only and gets none of the app's host mounts. With `--walk` it types and
+  presses only while the throwaway is in front; if something else takes the front, the walk stops
+  and says so.
 - Plain checks and `--walk` need the app's viewer already open. `--act` needs the installed app
   bundle with a current launcher (else it says to re-run `porthole materialize`).
 - `--record DIR` needs DIR to exist already; it writes `<slug>-N.json`, one per window.

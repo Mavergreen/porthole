@@ -72,7 +72,8 @@ WORDS = frozenset(w for v in VOCAB.values() for w in v)
 # Bump both whenever what the reader sends in (--from-reader's input) or what this module prints
 # changes shape, so an image that predates the change is told to rebuild, not walked for minutes.
 # 2: each walk step says whether VoiceOver had a new phrase (new_phrase) and whether it was slow.
-CHECK_PROTOCOL = 2
+# 3: a walk may end lost-the-front (the act walk couldn't keep the app in front to type into it).
+CHECK_PROTOCOL = 3
 
 CHECK_NAMES = ('no-press', 'unnamed-control', 'empty-table', 'dimmed-container', 'value-length-mismatch',
                'nested-text-field', 'blank-action-name', 'unmatched-linux', 'unmatched-mac',
@@ -91,7 +92,7 @@ STEP_KEYS = frozenset(('n', 'phrase_length', 'empty', 'new_phrase', 'slow', 'ref
 OPTIONAL_STEP_KEYS = frozenset(('kind',))
 STEP_KINDS = frozenset(VOCAB['step_kinds'])
 # Why a walk measured nothing (walk-measured-nothing): the reader's own "ended" (VoiceOver didn't
-# start, or stopped answering), else no-steps.
+# start, or stopped answering; or, acting, the app couldn't be kept in front), else no-steps.
 WALK_ENDINGS = frozenset(VOCAB['walk_endings'])
 READER_WALK_ENDINGS = WALK_ENDINGS - {'no-steps'}
 QUESTION_KEYS = frozenset(('t', 'ref', 'q', 'param', 'answer', 'length', 'empty'))

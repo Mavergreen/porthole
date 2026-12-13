@@ -114,7 +114,7 @@ case "$*" in
     [ -f "$STUB_DIR/old-image" ] && exit 1   # no module in the image
     [ -f "$STUB_DIR/no-protocol" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
     [ -f "$STUB_DIR/other-protocol" ] && { echo 99; exit 0; }
-    echo 2 ;;
+    echo 3 ;;
   *"test -S /run/user/1000/porthole-a11y.sock") [ -f "$STUB_DIR/no-a11y-service" ] && exit 1; exit 0 ;;
   *"porthole_a11y_check.py --scramble")
     cat > "$STUB_DIR/raw"
@@ -429,6 +429,13 @@ reader mode off" ]
   ! grep -q '^reader walk --pid 4242 --mode' "$STUB_LOG" || false
   [ "$(readerlog | tail -1)" = "reader mode off" ]
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
+}
+
+@test "a walk told to stop is waited for exactly as long as the walk may take to put VoiceOver back" {
+  _stop=$(sed -n 's/^const NSTimeInterval PortholeWalkStopWithin = \([0-9][0-9]*\);.*/\1/p' "$REPO/viewer/src/PortholeAccessibilityWalk.m")
+  _grace=$(sed -n 's/^ *_cgrace=\([0-9][0-9]*\)$/\1/p' "$REPO/bin/porthole")
+  [ -n "$_stop" ] && [ -n "$_grace" ] || { echo "stop=$_stop grace=$_grace"; return 1; }
+  [ "$_grace" -eq $(( _stop * 5 )) ] || { echo "stop=$_stop grace=$_grace"; return 1; }
 }
 
 @test "Ctrl-C mid-walk waits for VoiceOver to be put back, then sets off" {
