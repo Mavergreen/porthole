@@ -118,6 +118,8 @@ case "$*" in
   *"test -S /run/user/1000/porthole-a11y.sock") [ -f "$STUB_DIR/no-a11y-service" ] && exit 1; exit 0 ;;
   *"porthole_a11y_check.py --scramble")
     cat > "$STUB_DIR/raw"
+    # The raw records hold names and text: none may sit in a file of the run's while they're scrambled.
+    find "$TMPDIR" -path '*porthole-check.*' -type f -exec grep -l 'Secret Name' {} + >> "$STUB_DIR/raw-on-disk" 2>/dev/null
     [ -f "$STUB_DIR/old-scramble" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
     echo '{"records":[{"label":"xxx","ref":":1.1/node/0"}],"window":{"size":[800,600]}}'
     echo '{"records":[{"label":"xx","ref":":1.1/node/0"}],"window":{"size":[10,10]}}' ;;
@@ -355,6 +357,7 @@ reader mode off" ]
   [ "$(cat "$WORK/fixtures/demo-1.json")" = '{"records":[{"label":"xx","ref":":1.1/node/0"}],"window":{"size":[10,10]}}' ]
   [[ "$output" == *"recorded $WORK/fixtures/demo-0.json"* ]] || false
   ! grep -rq 'Secret Name' "$WORK/fixtures" || false
+  [ ! -s "$STUB_DIR/raw-on-disk" ] || { cat "$STUB_DIR/raw-on-disk"; return 1; }
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
   # the check still ran, after off
   grep -q 'porthole_a11y_check.py --from-reader$' "$STUB_LOG" || false
@@ -375,6 +378,17 @@ reader mode off" ]
   [[ "$output" == *"rebuild with: porthole up --rebuild"* ]] || false
   [ -z "$(ls "$WORK/fixtures")" ]
   [ "$(readerlog | tail -1)" = "reader mode off" ]
+  [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
+}
+
+@test "--record whose reader fails writes nothing, exits 2, and sets off" {
+  mkdir "$WORK/fixtures"
+  echo 2 > "$STUB_DIR/reader-exit.record"
+  run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [ -z "$(ls "$WORK/fixtures")" ]
+  [ "$(readerlog | tail -1)" = "reader mode off" ]
+  ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ]
 }
 
