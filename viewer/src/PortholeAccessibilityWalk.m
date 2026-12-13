@@ -314,15 +314,17 @@ static BOOL PortholeWalkIsContainer(NSDictionary *place) {
     return NO;
 }
 
-// {length, changed, {x1, y1, x2, y2}} from a look, else NO.
+// {length, changed, {x1, y1, x2, y2}} from a look, else NO. Bounds VoiceOver has none for (missing
+// value: live, its cursor on part of Signal's open conversation) are NSZeroRect: it still answered.
 static BOOL PortholeWalkLooked(NSAppleEventDescriptor *d, NSInteger *length, BOOL *changed, NSRect *bounds) {
     if (!d || [d numberOfItems] != 3) return NO;
     NSAppleEventDescriptor *b = [d descriptorAtIndex:3];
-    if ([b numberOfItems] != 4) return NO;
-    double e[4];
-    for (NSInteger i = 0; i < 4; i++) e[i] = [[[b descriptorAtIndex:i + 1] stringValue] doubleValue];
     *length = [[[d descriptorAtIndex:1] stringValue] integerValue];
     *changed = [[d descriptorAtIndex:2] booleanValue];
+    *bounds = NSZeroRect;
+    if ([b numberOfItems] != 4) return YES;
+    double e[4];
+    for (NSInteger i = 0; i < 4; i++) e[i] = [[[b descriptorAtIndex:i + 1] stringValue] doubleValue];
     *bounds = NSMakeRect(e[0], e[1], e[2] - e[0], e[3] - e[1]);
     return YES;
 }
@@ -652,8 +654,10 @@ NSDictionary *PortholeReaderWalk(id app, pid_t pid, id<PortholeReaderAsking> ask
                     // Refused to enter: bounds stayed on `at` and no child below `at` has those exact bounds.
                     if (NSEqualRects(bounds, last) && !exactChild) continue;
                     [inside addObject:@{@"place": at ?: (id)[NSNull null], @"bounds": [NSValue valueWithRect:last]}];
-                } else if (moveSteps && NSEqualRects(bounds, last) && (place == at || [place[@"ref"] isEqual:at[@"ref"]])) {
-                    // It went nowhere: the end of a row, so out of it; the top row's end is the walk's.
+                } else if (moveSteps && NSEqualRects(bounds, last) && (place == at || [place[@"ref"] isEqual:at[@"ref"]]) &&
+                           (!NSIsEmptyRect(bounds) || !sight.changed)) {
+                    // It went nowhere: the end of a row, so out of it; the top row's end is the walk's. On
+                    // a cursor with no bounds, told by VoiceOver saying nothing new.
                     if (!inside.count) break;
                     next = PortholeWalkOutScript;
                     continue;

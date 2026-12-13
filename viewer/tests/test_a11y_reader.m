@@ -397,6 +397,7 @@ static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r);
 // VoiceOver's last phrase after a call, as an opaque token; by default one for each element and act.
 @property(copy) id (^phraseOf)(NSString *lastCall, id element, NSUInteger actIndex);
 @property(readonly) NSMutableArray *lookTimeouts;   // each look's timeout, in seconds
+@property(assign) BOOL unbounded;   // its cursor has no bounds: a look answers them as missing value
 @end
 @implementation FakeVoiceOver {
     NSMutableArray *_rows, *_at;   // the rows interacted into, and the index in each
@@ -525,6 +526,7 @@ static NSAppleEventDescriptor *look(SInt32 length, BOOL changed, NSRect r);
         [_prev release];
         _prev = [phrase retain];
         answer = look((SInt32)len, changed, r);
+        if (_unbounded) [answer insertDescriptor:[NSAppleEventDescriptor descriptorWithTypeCode:'msng'] atIndex:3];
     } else if (![call isEqual:@"script"]) {
         NSInteger i = [[_at lastObject] integerValue];
         if ([call isEqual:@"move"] && i + 1 < (NSInteger)[[_rows lastObject] count]) [_at replaceObjectAtIndex:_at.count - 1 withObject:@(i + 1)];
@@ -860,6 +862,20 @@ static void test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answer
     walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 400, &refusal, &signalled);
     assert([walk[@"steps"] count] == 0 && vo.moves == 0 && [walk[@"restored"] isEqual:@YES] && !vo.running);   // not even its first look
     printf("  ok test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering\n");
+}
+
+// VoiceOver's cursor on something with no bounds (live, on Signal's open conversation) answers them as
+// missing value: VoiceOver is still answering, and the walk goes on, the step placed nowhere.
+static void test_a_cursor_with_no_bounds_does_not_end_the_walk(void) {
+    Fixture f = walkable();
+    InProcessAsker *asker = askerFor(f);
+    FakeVoiceOver *vo = voiceOverOver(f, asker);
+    vo.unbounded = YES;
+    NSString *refusal = nil;
+    int signalled = 0;
+    NSDictionary *walk = PortholeReaderWalk(applicationOf(f), 4242, asker, vo, @"observe", 3, &refusal, &signalled);
+    assert([walk[@"steps"] count] == 3 && vo.moves == 3 && !walk[@"ended"]);
+    printf("  ok test_a_cursor_with_no_bounds_does_not_end_the_walk\n");
 }
 
 // A freshly launched VoiceOver times out every AppleEvent until it has settled, even ones sent later
@@ -1463,6 +1479,7 @@ int main(int argc, char *argv[]) {
         test_sigint_stops_the_walk_within_its_move_and_puts_voiceover_back();
         test_a_slow_voiceover_is_put_back_within_the_time_allowed();
         test_the_walk_stops_at_its_step_limit_or_when_voiceover_stops_answering();
+        test_a_cursor_with_no_bounds_does_not_end_the_walk();
         test_voiceover_is_left_to_settle_before_it_is_probed();
         test_a_voiceover_that_never_answers_ends_the_walk_saying_so();
         test_a_step_where_voiceover_said_nothing_new_is_told_apart();
