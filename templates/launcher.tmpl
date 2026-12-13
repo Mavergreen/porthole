@@ -357,6 +357,8 @@ if docker exec "$CONTAINER" test -f /usr/local/lib/porthole_a11y.py; then
       docker exec -i "$CONTAINER" s6-ipcclient /run/user/1000/porthole-a11y.sock s6-ioconnect) </dev/null >/dev/null 7>&- &
     echo $! > "$A11Y_TUNNEL_PID"
   fi
+  # Another instance's viewer dials its own bridge: the default would be the app's.
+  [ "$CONTAINER" = "@CONTAINER@" ] || { PORTHOLE_A11Y_SOCK="$A11Y_SOCK"; export PORTHOLE_A11Y_SOCK; }
 fi
 #@ENDIF
 say_mark "bridges: up"

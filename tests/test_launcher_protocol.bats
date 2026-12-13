@@ -202,6 +202,24 @@ SH
   ! grep -q '^FOLLOW ' "$STUB_LOG" || false
 }
 
+@test "a second instance's viewer dials its own accessibility bridge, never the app's" {
+  a11y_app
+  cat > "$WORK/viewer" <<'SH'
+#!/bin/sh
+printf 'VIEWER args=%s a11y=%s\n' "$*" "${PORTHOLE_A11Y_SOCK:-}" >> "$STUB_LOG"
+SH
+  cp "$PORTHOLE_BIN" "$WORK/porthole"; cp "$(command -v s6-ipcserver)" "$WORK/s6-ipcserver"
+  chmod +x "$WORK/viewer" "$WORK/porthole" "$WORK/s6-ipcserver"
+  run env -u PORTHOLE_A11Y_SOCK S6_STUB_SLEEP=1 DOCKER_HOST=tcp://192.0.2.1:2376 TMPDIR="$WORK" \
+      DEMO_NO_RECOVER=1 PORTHOLE_READY_TRIES=1 PORTHOLE_BIN="$WORK/porthole" \
+      DEMO_VIEWER_BIN="$WORK/viewer" DEMO_CONTAINER=demo-gui-check DEMO_VOLUME=demo-check-profile \
+      "$R/bin/demo" </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _sd="$WORK/ph-$(printf '%s' demo-gui-check | cksum | cut -d' ' -f1)"
+  grep -qF "s6-ipcserver -a 0600 $_sd/demo-a11y.sock docker exec -i demo-gui-check" "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qF "VIEWER args=$_sd/demo-xpra.sock a11y=$_sd/demo-a11y.sock" "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+}
+
 @test "a throwaway instance's sockets fit macOS's 104-byte socket path under a standard TMPDIR" {
   _g="$WORK/gen"; mkdir -p "$_g"
   printf 'APP="LibreOffice Writer"\nAPT_PKGS=demo-pkg\nUPDATE=float\nLIFECYCLE=ondemand\nDATADIR=/home/demo/.config/Demo\nUSER=demo\nACCESSIBILITY=yes\nAUDIO=yes\nCAMERA=yes\n' > "$_g/libreoffice-writer.conf"
