@@ -6,7 +6,7 @@ name: release
 # push/PR to main build + test only; a manual
 # workflow_dispatch cuts + publishes a release. Build -> signed .pkg +
 # Sparkle appcast -> the shared publish-release.yml (which mints the tag, checksums, notes body).
-# Built on Linux; installed and tested on Mac OS X 10.9 in a VM (vm-test).
+# Built on Linux; installed and tested on Mac OS X 10.9 in a VM (on-mavericks).
 
 on:
   push:
@@ -74,7 +74,7 @@ jobs:
     needs: version-check
     # Linux, like most of the family: the pinned clang22 cross-builds every Mac binary against the 10.9
     # SDK, the llvm-* readers measure them, and shipyard's stevedore seams make the pkg. What needs a
-    # Mac to RUN -- the macOS-only tests and the transport's real relay -- runs on 10.9 in vm-test.
+    # Mac to RUN -- the macOS-only tests and the transport's real relay -- runs on 10.9 in on-mavericks.
     runs-on: ubuntu-latest
     # A hang must cost minutes, not the 6-hour default. From 2026-08-04 to 2026-09-09 every run here
     # blocked on the launcher's modal die() dialog and was killed at the 360-minute limit -- three
@@ -119,7 +119,7 @@ jobs:
           path: ~/.cache/mavergreen-clang22
           key: clang22-${{ runner.os }}-${{ hashFiles('components/clang22/version') }}
 
-      # Every host-agnostic test runs here and none may skip; the macOS-only ones run in vm-test.
+      # Every host-agnostic test runs here and none may skip; the macOS-only ones run in on-mavericks.
       - name: Run the repo's tests
         run: sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" --strict-host
 
@@ -132,7 +132,7 @@ jobs:
       # Compiled by the pinned clang22, as on a developer's Mac or 10.9 box -- never a runner's own
       # compiler. There is no shipyard-cmake off macOS: install@v1 points find_package at shipyard via
       # MavericksShipyard_DIR, so the runner's cmake configures. The transport can't be run here
-      # (CHECK_TRANSPORT_RUN=elsewhere): vm-test runs it on 10.9 from the installed pkg.
+      # (CHECK_TRANSPORT_RUN=elsewhere): on-mavericks runs it on 10.9 from the installed pkg.
       - name: Build Porthole.app + the Sparkle updater (x86_64 / min-10.9)
         env:
           CHECK_TRANSPORT_RUN: elsewhere
@@ -209,7 +209,7 @@ jobs:
   # macOS-only test (the ones the Linux build can't). bats comes from the runner's apt (Debian's
   # bats-core, unpacked, not installed; it runs on 10.9's bash 3.2); Longboat (for clang22's SDK), clang22,
   # cmake and shipyard are the family's own pkgs, for the tests that compile or configure.
-  vm-test:
+  on-mavericks:
     needs: [version-check, build]
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -348,7 +348,7 @@ jobs:
 
   # A Porthole whose base image is missing can build no app at all (20260802.5 shipped that way).
   publish:
-    needs: [version-check, build, vm-test, scan, base-image]
+    needs: [version-check, build, on-mavericks, scan, base-image]
     if: needs.version-check.outputs.publish == 'yes'
     permissions:
       contents: write
