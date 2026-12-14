@@ -117,7 +117,10 @@ case "$*" in
     echo 3 ;;
   *"test -S /run/user/1000/porthole-a11y.sock") [ -f "$STUB_DIR/no-a11y-service" ] && exit 1; exit 0 ;;
   *"porthole_a11y_check.py --scramble")
+    # Dying before it reads anything: the reader then can't write the records.
+    [ -f "$STUB_DIR/scramble-dies" ] && { echo "python3: can't open file" >&2; exit 2; }
     cat > "$STUB_DIR/raw"
+    [ -f "$STUB_DIR/scramble-slow" ] && { /bin/sleep 1; echo "scramble done" >> "$STUB_LOG"; }
     # The raw records hold names and text: none may sit in a file of the run's while they're scrambled.
     find "$TMPDIR" -path '*porthole-check.*' -type f -exec grep -l 'Secret Name' {} + >> "$STUB_DIR/raw-on-disk" 2>/dev/null
     [ -f "$STUB_DIR/old-scramble" ] && { echo "usage: porthole_a11y_check.py" >&2; exit 2; }
@@ -410,6 +413,27 @@ reader mode off" ] || false
   [ "$(readerlog | tail -1)" = "reader mode off" ] || false
   ! grep -q 'python3 .*--from-reader' "$STUB_LOG" || false
   [ -z "$(ls -d "$WORK"/porthole-check.* 2>/dev/null)" ] || false
+}
+
+@test "--record whose scrambler dies first says to rebuild, not that the reader failed" {
+  mkdir "$WORK/fixtures"
+  : > "$STUB_DIR/scramble-dies"
+  echo 2 > "$STUB_DIR/reader-exit.record"   # as the real one does when nothing reads what it writes
+  run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"rebuild with: porthole up --rebuild"* ]] || { echo "$output"; return 1; }
+  [ -z "$(ls "$WORK/fixtures")" ] || false
+  [ "$(readerlog | tail -1)" = "reader mode off" ] || false
+}
+
+@test "--record sets off as soon as the reader is done, before the scrambler ends" {
+  mkdir "$WORK/fixtures"
+  : > "$STUB_DIR/scramble-slow"
+  run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(grep -nE '^reader mode .* off$|^scramble done' "$STUB_LOG" | head -1 | cut -d: -f2-)" = "reader mode --pid 4242 off" ] || { cat "$STUB_LOG"; return 1; }
+  [ "$(readerlog | grep -c 'mode off')" -eq 1 ] || false
+  [ -f "$WORK/fixtures/demo-0.json" ] || false
 }
 
 @test "--walk announces first, waits, walks after the dump's log is emptied, and passes on the walk and its cost" {

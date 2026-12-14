@@ -809,13 +809,19 @@ check_record() {
     < "$_check_tmp/record" > "$_check_tmp/fixtures" &
   _check_scramble_pid=$!
   _rrc=0; check_reader "$_cdt" "$_check_tmp/record" record --pid "$_check_viewer" || _rrc=$?
+  # The viewer has nothing more to answer: off now, not after the scrambler (up to its own limit).
+  check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" off
+  _check_mode=
+  # A scrambler already gone, and not through us, failed on its own: when the reader failed too, it
+  # was for want of anything reading what it wrote, and the image is what's wrong.
+  _cgone=; kill -0 "$_check_scramble_pid" 2>/dev/null || _cgone=1
   _ci=0
   while kill -0 "$_check_scramble_pid" 2>/dev/null && [ "$_ci" -lt $(( _cdt * 5 )) ]; do sleep 0.2; _ci=$((_ci + 1)); done
   kill "$_check_scramble_pid" 2>/dev/null || true
   _src=0; wait "$_check_scramble_pid" 2>/dev/null || _src=$?
   _check_scramble_pid=
   rm -f "$_check_tmp/record"
-  if [ "$_rrc" -ne 0 ]; then rm -f "$_check_tmp/fixtures"; check_failed "$_rrc"; fi
+  if [ "$_rrc" -ne 0 ] && ! { [ -n "$_cgone" ] && [ "$_src" -ne 0 ]; }; then rm -f "$_check_tmp/fixtures"; check_failed "$_rrc"; fi
   [ "$_src" -eq 0 ] || { rm -f "$_check_tmp/fixtures"; echo "$_who's container can't scramble a recording; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
   _cn=0
   while IFS= read -r _cline; do
@@ -1049,9 +1055,12 @@ cmd_check_a11y() {
   check_step "$_ct" "$_check_tmp/log" log --pid "$_check_viewer"
   # The records as the viewer holds them, after the dump had it fetch the whole window: names and text
   # and all, so they go only to the container, which scrambles them, through a pipe.
-  [ -z "$_crecord" ] || check_record
-  check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" off
-  _check_mode=
+  if [ -n "$_crecord" ]; then
+    check_record   # sets off itself, as soon as the reader is done
+  else
+    check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" off
+    _check_mode=
+  fi
   {
     printf '{"meta":%s,"dump":' "$_cmeta"; cat "$_check_tmp/dump"
     printf ',"log":'; cat "$_check_tmp/log"
