@@ -25,6 +25,7 @@ class Fake:
         self.caret = kw.get('caret')
         self.selection = kw.get('selection')
         self.value = kw.get('value')
+        self.landmark = kw.get('landmark')
         self.calls = []
 
     def extents(self):
@@ -87,6 +88,19 @@ def password():
 
 
 class RoleMapTests(unittest.TestCase):
+    def test_a_landmark_is_a_group_with_webkits_landmark_subrole(self):
+        for kind, subrole in (('main', 'AXLandmarkMain'), ('navigation', 'AXLandmarkNavigation'),
+                              ('banner', 'AXLandmarkBanner'), ('complementary', 'AXLandmarkComplementary'),
+                              ('contentinfo', 'AXLandmarkContentInfo'), ('search', 'AXLandmarkSearch'),
+                              ('application', 'AXLandmarkApplication'), ('main navigation', 'AXLandmarkMain')):
+            r = a11y.record(Fake(role_name='landmark', landmark=kind))
+            self.assertEqual((r['role'], r['subrole']), ('AXGroup', subrole), kind)
+
+    def test_a_landmark_of_no_kind_10_9_knows_is_a_plain_group(self):
+        for kind in (None, '', 'region', 'form', 'mystery'):
+            r = a11y.record(Fake(role_name='landmark', landmark=kind))
+            self.assertEqual((r['role'], r['subrole']), ('AXGroup', None), kind)
+
     def test_role_map_entry_password_textarea(self):
         self.assertEqual(a11y.record(Fake(role_name='entry'))['role'], 'AXTextField')
         pw = a11y.record(password())

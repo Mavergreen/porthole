@@ -1700,6 +1700,40 @@ static void test_every_element_has_a_role_description(void) {
     printf("  ok test_every_element_has_a_role_description\n");
 }
 
+// A landmark (Signal's conversation list, its open chat) holds nothing a group would be kept for,
+// yet it is what VoiceOver's Landmarks rotor lists: kept, and said as WebKit on 10.9 says it. One of
+// no kind 10.9 knows stays a group that holds nothing, passed over.
+static void test_a_landmark_is_kept_and_said_as_webkit_says_it(void) {
+    NSArray *kinds = @[@[@"AXLandmarkMain", @"main"], @[@"AXLandmarkNavigation", @"navigation"],
+                       @[@"AXLandmarkBanner", @"banner"], @[@"AXLandmarkComplementary", @"complementary"],
+                       @[@"AXLandmarkContentInfo", @"content information"], @[@"AXLandmarkSearch", @"search"],
+                       @[@"AXLandmarkApplication", @"application"]];
+    NSMutableArray *top = [NSMutableArray array], *records = [NSMutableArray array];
+    for (NSUInteger i = 0; i <= kinds.count; i++) {
+        NSString *ref = [NSString stringWithFormat:@"m%lu", (unsigned long)i], *kid = [ref stringByAppendingString:@"b"];
+        NSMutableDictionary *r = atspi(node(ref, @"AXGroup", nil, @[@0, @0, @10, @10], @[kid]), @"landmark",
+                                       @[@"enabled", @"sensitive", @"showing"]);
+        if (i < kinds.count) r[@"subrole"] = kinds[i][0];
+        r[@"actions"] = @[@"clickAncestor", @"showContextMenu"];
+        [top addObject:ref];
+        [records addObject:r];
+        [records addObject:node(kid, @"AXButton", @"Go", @[@0, @0, @10, @10], @[])];
+    }
+    buildApp(top, records);
+    Fixture f = served();
+    NSView *view = viewOf(f.window);
+    for (NSUInteger i = 0; i <= kinds.count; i++) {
+        PortholeAccessibilityElement *e = [PortholeAccessibilityElement elementForRef:[NSString stringWithFormat:@"m%lu", (unsigned long)i] view:(id)view];
+        if (i == kinds.count) { assert([e accessibilityIsIgnored]); continue; }
+        assert(![e accessibilityIsIgnored]);
+        assert([[e accessibilityAttributeValue:NSAccessibilitySubroleAttribute] isEqual:kinds[i][0]]);
+        NSString *said = [e accessibilityAttributeValue:NSAccessibilityRoleDescriptionAttribute];
+        if (![said isEqual:kinds[i][1]]) { fprintf(stderr, "%s said \"%s\"\n", [kinds[i][0] UTF8String], [said UTF8String]); assert(!"WebKit's words"); }
+    }
+    assert(f.client.depth == 0);
+    printf("  ok test_a_landmark_is_kept_and_said_as_webkit_says_it\n");
+}
+
 static NSArray *elementsOf(id element, NSString *attribute) {
     id value = [element accessibilityAttributeValue:attribute];
     assert([value isKindOfClass:[NSArray class]]);
@@ -2891,6 +2925,7 @@ int main(void) {
         test_no_element_is_a_web_area();
         test_unknown_questions_answer_nil_and_send_nothing();
         test_every_element_has_a_role_description();
+        test_a_landmark_is_kept_and_said_as_webkit_says_it();
         test_appkit_names_an_element_by_identity_not_its_place();
         test_pointless_wrappers_are_ignored_the_appkit_way();
         test_children_and_their_places_are_kept();

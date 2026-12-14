@@ -185,6 +185,7 @@ class Node:
         self.toolkit = None
         self.points_to = None   # a Node GetAccessibleAtPoint answers instead of a child (Chromium)
         self.relations = []     # [(AT-SPI relation type, [Nodes])]
+        self.attributes = {}    # GetAttributes' answer
         self.takes_focus = True
         self.log = []
         self.late = set()     # methods (or properties) that miss the deadline
@@ -284,6 +285,9 @@ class FakeBus(a11y.GioBus):
 
     def Accessible_GetRelationSet(self, node):
         return ([(kind, [t.key for t in targets]) for kind, targets in node.relations],)
+
+    def Accessible_GetAttributes(self, node):
+        return (dict(node.attributes),)
 
     def Accessible_GetChildren(self, node):
         return ([k.key for k in node.kids],)
@@ -1154,6 +1158,20 @@ class BatchTests(unittest.TestCase):
         self.assertLessEqual(len(self.bus.rounds), 4)   # as without relations
         asked = [m for r in self.bus.rounds for m in r]
         self.assertEqual(asked.count('GetRelationSet'), 2)   # the labels only
+
+    def test_subtree_landmark_says_its_kind_in_the_same_rounds(self):
+        ad = self.tree()
+        main = Node('landmark', states={'showing'}, children=[])
+        main.attributes = {'xml-roles': 'main', 'display': 'block'}
+        self.panel.kids.append(main)
+        main.parent = self.panel
+        self.bus._add(main)
+        out = self.ask(ad, op='subtree', ref=ref(self.frame), limit=100)
+        by = {r['ref']: r for r in out['records']}
+        self.assertEqual((by[ref(main)]['role'], by[ref(main)]['subrole']), ('AXGroup', 'AXLandmarkMain'))
+        self.assertLessEqual(len(self.bus.rounds), 4)
+        asked = [m for r in self.bus.rounds for m in r]
+        self.assertEqual(asked.count('GetAttributes'), 1)   # the landmark only
 
     def test_subtree_truncated_rounds_stop_at_the_limit(self):
         out = self.ask(self.tree(), op='subtree', ref=ref(self.frame), limit=3)

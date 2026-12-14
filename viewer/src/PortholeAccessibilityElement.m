@@ -446,11 +446,19 @@ static id PortholeAnswer(id value) {
 }
 
 // AppKit's words for the role, as its own elements say them. A role AppKit has no words for comes
-// back as itself ("AXSomethingNew"), which a reader would speak: that is said as a group.
+// back as itself ("AXSomethingNew"), which a reader would speak: that is said as a group. A landmark
+// is said as WebKit on 10.9 says it: AppKit has no words for those.
 - (NSString *)accessibilityRoleDescription {
+    static NSDictionary *landmarks;
+    if (!landmarks)
+        landmarks = [@{@"AXLandmarkMain": @"main", @"AXLandmarkNavigation": @"navigation",
+                       @"AXLandmarkBanner": @"banner", @"AXLandmarkComplementary": @"complementary",
+                       @"AXLandmarkContentInfo": @"content information", @"AXLandmarkSearch": @"search",
+                       @"AXLandmarkApplication": @"application"} retain];
     [self begin];
-    NSString *role = [self role];
-    NSString *description = NSAccessibilityRoleDescription(role, [self accessibilitySubrole]);
+    NSString *role = [self role], *subrole = [self accessibilitySubrole];
+    NSString *description = subrole ? landmarks[subrole] : nil;
+    if (!description) description = NSAccessibilityRoleDescription(role, subrole);
     if (!description.length || [description isEqualToString:role])
         description = NSAccessibilityRoleDescription(NSAccessibilityGroupRole, nil);
     [self end];
@@ -583,6 +591,7 @@ static id PortholeAnswer(id value) {
     if (!PortholeHasState(record, @"focusable") && !PortholeHasState(record, @"focused") && [self isInsideEditable])
         return YES;
     if (![[self roleFrom:record] isEqualToString:NSAccessibilityGroupRole]) return NO;
+    if ([PortholeString(record[@"subrole"]) hasPrefix:@"AXLandmark"]) return NO;   // VoiceOver's Landmarks rotor
     if (PortholeString(record[@"label"]).length || PortholeString(record[@"description"]).length) return NO;
     if (PortholeHasState(record, @"focusable") || PortholeCanPress(record) || PortholeIsText(record)) return NO;
     NSString *atspi = PortholeString(record[@"atspi_role"]) ?: @"";

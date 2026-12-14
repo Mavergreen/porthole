@@ -42,6 +42,7 @@ Adapter:
 Accessible (attributes unless marked as a call):
     ref, role_name, name, description, states: set[str], child_count, actions: list[str],
     caret: int | None, selection: (int, int) | None, value: float | None, alive: bool,
+    landmark: str | None                    a landmark's kind (its ARIA role), else None,
     parent: Accessible | None
     extents() -> (x, y, w, h)               root coordinates
     children() -> list[Accessible]
@@ -151,6 +152,12 @@ ROLE_MAP = {
     'radio menu item': 'AXMenuItem',
 }
 SUBROLE_MAP = {'password text': 'AXSecureTextField', 'page tab': 'AXTabButton'}
+# A landmark's kind (its ARIA role, Chromium's xml-roles attribute) as WebKit on 10.9 gives it, so
+# VoiceOver lists it in its Landmarks rotor. Kinds 10.9 has no subrole for (region, form) stay groups.
+LANDMARK_SUBROLES = {'main': 'AXLandmarkMain', 'navigation': 'AXLandmarkNavigation',
+                     'banner': 'AXLandmarkBanner', 'complementary': 'AXLandmarkComplementary',
+                     'contentinfo': 'AXLandmarkContentInfo', 'search': 'AXLandmarkSearch',
+                     'application': 'AXLandmarkApplication'}
 TEXT_ROLES = frozenset(('entry', 'password text', 'text', 'label', 'static', 'terminal',
                         'paragraph', 'heading', 'caption'))
 TOGGLE_ROLES = ('check box', 'radio button', 'toggle button', 'check menu item', 'radio menu item')
@@ -261,6 +268,9 @@ def mac_role(acc):
         parent = _known_parent(acc)
         if parent is not None and ROLE_MAP.get(_known(parent, 'role_name')) in ROW_PARENTS:
             return 'AXRow', None
+    if role == 'landmark':
+        kind = (acc.landmark or '').split()
+        return 'AXGroup', LANDMARK_SUBROLES.get(kind[0]) if kind else None
     return ROLE_MAP.get(role, 'AXGroup'), SUBROLE_MAP.get(role)
 
 
@@ -1274,6 +1284,7 @@ TEXT_FIELDS = (('text', (TEXT, 'GetText', '(ii)', (0, -1))), ('caret', _prop(TEX
                ('selection', (TEXT, 'GetSelection', '(i)', (0,))))
 VALUE_FIELDS = (('value', _prop(VALUE, 'CurrentValue')),)
 RELATIONS = ('relations', (ACCESSIBLE, 'GetRelationSet', None, None))
+ATTRIBUTES = ('attributes', (ACCESSIBLE, 'GetAttributes', None, None))
 RELATION_LABEL_FOR = 1   # ATSPI_RELATION_LABEL_FOR
 # Chromium answers GetActions with every name empty: then each name, one by one. GetActions lists
 # one entry an action, so NActions would say nothing more.
@@ -1439,6 +1450,8 @@ class Element:
                       else VALUE_FIELDS if role in VALUE_ROLES else ())
             if role == 'label':   # what it labels decides whether its text may be saved
                 fields += (RELATIONS,)
+            if role == 'landmark':   # which kind
+                fields += (ATTRIBUTES,)
             fields += tuple(self._names_plan())
         else:
             fields = {'full': FULL, 'frame': FRAME, 'alive': ALIVE}.get(kind, BRIEF)
@@ -1559,6 +1572,15 @@ class Element:
     @property
     def value(self):
         return self._field('value', 'detail') if self.role_name in VALUE_ROLES else None
+
+    @property
+    def landmark(self):
+        """A landmark's kind, its xml-roles (Chromium's ARIA role), None for none."""
+        if self.role_name != 'landmark':
+            return None
+        attributes = self._field('attributes', 'detail')
+        kind = attributes.get('xml-roles') if isinstance(attributes, dict) else None
+        return kind if isinstance(kind, str) else None
 
     @property
     def label_for(self):
