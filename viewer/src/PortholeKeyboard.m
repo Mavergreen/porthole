@@ -158,17 +158,21 @@ NSArray *PortholeCommittedKeys(NSString *text) {
     return keys;
 }
 
-NSDictionary *PortholeKeyboardOptions(void) {
-    static NSDictionary *options;
+NSDictionary *PortholeMenuManifest(void) {
+    static NSDictionary *manifest;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSString *path = [[NSBundle mainBundle] pathForResource:@"menu" ofType:@"json"];
         NSData *data = path ? [NSData dataWithContentsOfFile:path] : nil;
-        id manifest = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
-        id keyboard = [manifest isKindOfClass:[NSDictionary class]] ? manifest[@"keyboard"] : nil;
-        options = [keyboard isKindOfClass:[NSDictionary class]] ? [keyboard copy] : [[NSDictionary alloc] init];
+        id read = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        manifest = [read isKindOfClass:[NSDictionary class]] ? [read copy] : [[NSDictionary alloc] init];
     });
-    return options;
+    return manifest;
+}
+
+NSDictionary *PortholeKeyboardOptions(void) {
+    id keyboard = PortholeMenuManifest()[@"keyboard"];
+    return [keyboard isKindOfClass:[NSDictionary class]] ? keyboard : @{};
 }
 
 BOOL PortholeUsesMacTextNavigation(void) {

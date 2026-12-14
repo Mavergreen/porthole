@@ -121,6 +121,7 @@ set(PORTHOLE_VIEWER_SOURCES
   src/PortholeKeyboard.m
   src/PortholeGlobalHotkeys.m
   src/PortholeHotkeyRun.m
+  src/PortholeTrayMenuSpec.m
   src/PortholeBadgeMonitor.m
   src/PortholeAudioPlayer.m
   src/PortholeDeviceInventory.m
@@ -400,6 +401,11 @@ add_executable(test_hotkey_run tests/test_hotkey_run.m src/PortholeHotkeyRun.m)
 target_include_directories(test_hotkey_run PRIVATE src)
 target_link_libraries(test_hotkey_run PRIVATE ${COCOA_LIBRARY})
 add_test(NAME hotkey_run COMMAND test_hotkey_run)
+
+add_executable(test_tray_menu_spec tests/test_tray_menu_spec.m src/PortholeTrayMenuSpec.m)
+target_include_directories(test_tray_menu_spec PRIVATE src)
+target_link_libraries(test_tray_menu_spec PRIVATE ${COCOA_LIBRARY})
+add_test(NAME tray_menu_spec COMMAND test_tray_menu_spec)
 
 add_executable(test_keyboard tests/test_keyboard.m src/PortholeKeyboard.m)
 target_include_directories(test_keyboard PRIVATE src)

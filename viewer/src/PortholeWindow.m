@@ -701,7 +701,7 @@ BOOL PortholeIsGuestWindow(NSWindow *window) {
         // Borderless popups ignore the title.
         if (!overrideRedirect) {
             NSString *appName = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"];
-            if (!appName.length) appName = @"1Password";
+            if (!appName.length) appName = [[NSProcessInfo processInfo] processName];
             BOOL isMain = isnan(parentTopLeft.x);
             [_window setTitle:((!isMain && title.length) ? title : appName)];
             if (isMain) {

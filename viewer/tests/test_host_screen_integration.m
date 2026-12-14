@@ -93,8 +93,8 @@ static void checkAppMenus(void) {
         assert(![appMenu itemWithTitle:@"Forward Mac Cameras"]);
         NSMenu *tray = [d buildTrayMenu];
         assert(![tray itemWithTitle:@"Notifications"]);
-        if ([slug isEqualToString:@"1password"])
-            assert([tray indexOfItemWithTarget:d andAction:@selector(menuQuickAccess:)] >= 0);
+        // Whatever the app, its menu-bar items come only from its manifest (none here): no slug is special.
+        assert([tray indexOfItemWithTarget:d andAction:@selector(menuTrayItem:)] < 0);
     }
 }
 

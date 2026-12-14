@@ -10,18 +10,28 @@ int main(void) {
         assert(PortholeTitleFromMetadata(@{@"size-constraints": @{}}) == nil);
         assert(PortholeTitleFromMetadata(@[@"not a dict"]) == nil);
 
-        assert(PortholeOnePasswordLockState(@[@"Lock Screen — 1Password"]) == 1);
-        assert(PortholeOnePasswordLockState(@[@"1Password", @"Lock Screen — 1Password"]) == 1);
-        assert(PortholeOnePasswordLockState(@[@"All Items — 1Password"]) == 0);
-        assert(PortholeOnePasswordLockState(@[]) == -1);
+        // An app's states, as its manifest reads them from its windows' titles.
+        NSDictionary *states = @{@"locked": @{@"titlePrefix": @"Lock Screen"}};
+        assert(PortholeTitlesSayState(@[@"Lock Screen — 1Password"], states, @"locked"));
+        assert(PortholeTitlesSayState(@[@"1Password", @"Lock Screen — 1Password"], states, @"locked"));
+        assert(!PortholeTitlesSayState(@[@"All Items — 1Password"], states, @"locked"));
+        assert(!PortholeTitlesSayState(@[], states, @"locked"));
+        assert(!PortholeTitlesSayState(@[@"Lock Screen — 1Password"], nil, @"locked"));      // no states declared
+        assert(!PortholeTitlesSayState(@[@"Lock Screen — 1Password"], states, @"muted"));    // not a declared state
+        assert(!PortholeTitlesSayState(@[@"Lock Screen"], @{@"locked": @"Lock Screen"}, @"locked"));   // malformed
         assert([PortholeTrackedTitle(NO, nil) isEqualToString:@""]);            // an untitled window is still tracked
         assert([PortholeTrackedTitle(NO, @"Settings") isEqualToString:@"Settings"]);
         assert(PortholeTrackedTitle(YES, @"popup") == nil);                        // popups never are
         // Lock always reads Lock, as on a modern Mac; it grays out only while the app is locked.
-        assert(!PortholeLockItemEnabled(@[@"Lock Screen — 1Password"]));
-        assert(PortholeLockItemEnabled(@[@"All Items — 1Password"]));
-        assert(PortholeLockItemEnabled(@[]));                                      // unknown -> offered
-        assert(PortholeLockItemEnabled(@[@""]));
+        assert(!PortholeEnabledWhen(@"unlocked", @[@"Lock Screen — 1Password"], states));
+        assert(PortholeEnabledWhen(@"unlocked", @[@"All Items — 1Password"], states));
+        assert(PortholeEnabledWhen(@"unlocked", @[], states));                         // unknown -> offered
+        assert(PortholeEnabledWhen(@"unlocked", @[@""], states));
+        assert(!PortholeEnabledWhen(@"not:locked", @[@"Lock Screen — X"], states));
+        assert(PortholeEnabledWhen(@"locked", @[@"Lock Screen — X"], states));
+        assert(!PortholeEnabledWhen(@"locked", @[@"All Items"], states));
+        assert(PortholeEnabledWhen(nil, @[@"Lock Screen — X"], states));               // no condition
+        assert(PortholeEnabledWhen(@"frobbed", @[@"Lock Screen — X"], states));        // unknown condition
         assert(PortholeWantsDockIcon(YES, 1, NO));
         assert(!PortholeWantsDockIcon(NO, 1, NO));                                     // tray only: menu bar
         assert(PortholeWantsDockIcon(NO, 0, NO));                                      // nothing left: the Dock
