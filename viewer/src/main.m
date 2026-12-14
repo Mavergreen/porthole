@@ -562,8 +562,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)titlesChanged {
     [_staticMenu setAppLocked:PortholeTitlesSayState([_titles allValues], [self manifestStates], @"locked")];
 }
+- (NSDictionary *)menuManifest { return PortholeMenuManifest(); }
 - (NSDictionary *)manifestStates {
-    id states = PortholeMenuManifest()[@"states"];
+    id states = [self menuManifest][@"states"];
     return [states isKindOfClass:[NSDictionary class]] ? states : nil;
 }
 - (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent xid:(long)xid {
@@ -1050,7 +1051,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     // equivalents right-align in a column, like modern macOS. Use the menu's OWN font.
     NSFont *mfont = [m font] ?: [NSFont menuFontOfSize:0];
     NSDictionary *fa = @{NSFontAttributeName: mfont};
-    NSArray *declared = PortholeTrayMenuItemsFromManifest(PortholeMenuManifest());
+    NSArray *declared = PortholeTrayMenuItemsFromManifest([self menuManifest]);
     CGFloat widest = 0, widestLabel = 0;
     for (PortholeTrayMenuItem *it in declared) {
         widest = MAX(widest, [it.title ?: @"" sizeWithAttributes:fa].width);
@@ -1063,16 +1064,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     // The app's own items (its manifest's trayMenu): each sends its combo, as a menu item's send does.
     [_trayItems release];
     _trayItems = [declared retain];
-    BOOL lastWasSeparator = NO;
+    // Declared items sit between Open and Quit exactly as declared; with none, a separator does.
     for (NSUInteger i = 0; i < declared.count; i++) {
         PortholeTrayMenuItem *it = declared[i];
-        if (it.separator) { [m addItem:[NSMenuItem separatorItem]]; lastWasSeparator = YES; continue; }
+        if (it.separator) { [m addItem:[NSMenuItem separatorItem]]; continue; }
         NSMenuItem *item = [self addItemTo:m title:it.title shortcut:it.shortcutLabel
                                     action:@selector(menuTrayItem:) tabLoc:tabLoc];
         [item setRepresentedObject:@(i)];
-        lastWasSeparator = NO;
     }
-    if (!lastWasSeparator) [m addItem:[NSMenuItem separatorItem]];
+    if (!declared.count) [m addItem:[NSMenuItem separatorItem]];
     [self addItemTo:m title:@"Quit" shortcut:nil action:@selector(menuQuit:) tabLoc:tabLoc];
     return m;
 }
@@ -1227,7 +1227,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)menuQuitShortcut:(id)sender {
     // An app whose manifest says so stays resident on ⌘Q, as 1Password for Mac does, so its global
     // hotkeys still answer.
-    id closes = PortholeMenuManifest()[@"commandQClosesWindow"];
+    id closes = [self menuManifest][@"commandQClosesWindow"];
     if ([closes isKindOfClass:[NSNumber class]] && [closes boolValue]) [[NSApp keyWindow] performClose:nil];
     else [NSApp terminate:sender];
 }
