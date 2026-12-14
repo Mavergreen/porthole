@@ -80,7 +80,7 @@ test to catch a regression.
 
 ## Trust
 
-- trust: deviates: container apps trust Debian ca-certificates only (QUEUE NEW)
+- trust: deviates: QUEUE 286: container apps trust Debian ca-certificates only
 
 ## Conformance deviations
 
