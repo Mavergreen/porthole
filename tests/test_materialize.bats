@@ -320,6 +320,34 @@ about_conf() {
   [ ! -e "$APPS/lsreg" ]
 }
 
+# A preset's websites go into its app, so anything that fills or routes by site can read them unlaunched.
+@test "materialize writes a preset's websites into its Info.plist" {
+  cp "$ENGINE/examples/thunderbird.conf" "$APPS/thunderbird.conf"
+  printf "WEBSITES='zoom.us zoom.com'\n" >> "$APPS/thunderbird.conf"
+  run "$ENGINE/bin/porthole" materialize "$APPS/thunderbird.conf" --apps-dir "$APPS"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  P="$APPS/Linux Thunderbird.app/Contents/Info.plist"
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :PortholeWebsites:0' "$P")" = zoom.us ]
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :PortholeWebsites:1' "$P")" = zoom.com ]
+  ! /usr/libexec/PlistBuddy -c 'Print :PortholeWebsites:2' "$P" >/dev/null 2>&1 || false
+}
+
+@test "an app without websites declares none" {
+  "$ENGINE/bin/porthole" materialize "$ENGINE/examples/thunderbird.conf" --apps-dir "$APPS" >/dev/null
+  ! /usr/libexec/PlistBuddy -c 'Print :PortholeWebsites' "$APPS/Linux Thunderbird.app/Contents/Info.plist" >/dev/null 2>&1 || false
+}
+
+@test "a website with a scheme or a path is refused, naming the key" {
+  for _w in https://zoom.us zoom.us/join localhost 'zoom.us<x>'; do
+    rm -rf "$APPS/Linux Thunderbird.app"
+    cp "$ENGINE/examples/thunderbird.conf" "$APPS/bad.conf"
+    printf "WEBSITES='%s'\n" "$_w" >> "$APPS/bad.conf"
+    run "$ENGINE/bin/porthole" materialize "$APPS/bad.conf" --apps-dir "$APPS"
+    [ "$status" -ne 0 ] || { echo "accepted $_w: $output"; return 1; }
+    [[ "$output" == *WEBSITES* ]] || { echo "$output"; return 1; }
+  done
+}
+
 @test "badge opt-in reaches the native-first viewer through bundle metadata" {
   cp "$ENGINE/examples/thunderbird.conf" "$APPS/badge.conf"
   printf '\nBADGES=yes\n' >> "$APPS/badge.conf"

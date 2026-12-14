@@ -24,6 +24,9 @@ the next app gets it for free.
       relaunch, and a recreated container (the data directory is the volume).
 - [ ] **Opens its links.** URLs in the preset's `URL_SCHEMES` open the app from
       Safari and from `open`.
+- [ ] **Says its site.** A preset for an app that is also a website sets
+      `WEBSITES` (bare hosts, such as `zoom.us`), so a password manager can match
+      its logins to it.
 
 ## Window chrome
 
