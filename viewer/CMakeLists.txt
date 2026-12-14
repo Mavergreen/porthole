@@ -119,6 +119,7 @@ set(PORTHOLE_VIEWER_SOURCES
   src/PortholeNotifications.m
   src/PortholeWindow.m
   src/PortholeKeyboard.m
+  src/PortholeGlobalHotkeys.m
   src/PortholeBadgeMonitor.m
   src/PortholeAudioPlayer.m
   src/PortholeDeviceInventory.m
@@ -388,6 +389,11 @@ add_executable(test_tray_input tests/test_tray_input.m ${RDS_XPRA_SOURCES})
 target_include_directories(test_tray_input PRIVATE src)
 target_link_libraries(test_tray_input PRIVATE ${COCOA_LIBRARY})
 add_test(NAME tray_input COMMAND test_tray_input)
+
+add_executable(test_global_hotkeys tests/test_global_hotkeys.m src/PortholeGlobalHotkeys.m)
+target_include_directories(test_global_hotkeys PRIVATE src)
+target_link_libraries(test_global_hotkeys PRIVATE ${COCOA_LIBRARY} ${CARBON_LIBRARY})
+add_test(NAME global_hotkeys COMMAND test_global_hotkeys)
 
 add_executable(test_keyboard tests/test_keyboard.m src/PortholeKeyboard.m)
 target_include_directories(test_keyboard PRIVATE src)
