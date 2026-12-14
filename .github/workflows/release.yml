@@ -231,20 +231,12 @@ jobs:
       - name: Stage bats, Longboat, Container Tools, clang22, make, cmake, shipyard and the 10.9 SDK
         run: |
           set -eu
-          mkdir -p deps
-          fetch() { sh "$SHIPYARD_SCRIPTS/fetch-release-pkg.sh" "$@" deps; }
-          lb="$(tr -d '[:space:]' < components/longboat/version)"
-          fetch longboat "$lb" "longboat-$lb.pkg"
-          ct="$(tr -d '[:space:]' < components/container-tools/version)"
-          fetch container-tools "$ct" "container-tools-$ct.pkg"
-          c="$(tr -d '[:space:]' < components/clang22/version)"
-          fetch clang-22 "$c" "mavericks-clang-22-native-$c.pkg"
+          pin() { tr -d '[:space:]' < "components/$1/version"; }
           cm="$(tr -d '[:space:]' < "$SHIPYARD_SCRIPTS/../components/cmake/version")"
-          fetch cmake "$cm" "cmake-$cm.pkg"
-          mk="$(tr -d '[:space:]' < components/make/version)"
-          fetch make "$mk" "make-$mk.pkg"
           sv="${SHIPYARD_VERSION:?install@v1 named no shipyard release}"
-          fetch shipyard "v$sv" "mavericks-shipyard-$sv.pkg"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "cmake@$cm" \
+            "longboat@$(pin longboat)" "clang22@$(pin clang22)" "make@$(pin make)" "shipyard@v$sv" \
+            "container-tools@$(pin container-tools)"
           MAVERICKS_SDK_CACHE="$PWD/deps/mavericks-sdk" sh "$SHIPYARD_SCRIPTS/fetch_sdk.sh" --arch x86_64
           (cd "$RUNNER_TEMP" && apt-get download bats)
           dpkg-deb -x "$RUNNER_TEMP"/bats_*.deb deps/bats
@@ -259,14 +251,9 @@ jobs:
             set -eu
             sw_vers
             sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
-            # clang22's pkg requires the 10.9 SDK that Longboat installs (its --requires sdk10-9).
-            for p in deps/longboat-*.pkg; do sudo installer -pkg "$p" -target /; done
-            sudo /usr/local/mavergreen/longboat/bin/longboat sdk install 10.9
-            for p in deps/mavericks-clang-22-native-*.pkg deps/make-*.pkg deps/cmake-*.pkg deps/mavericks-shipyard-*.pkg; do
-              sudo installer -pkg "$p" -target /
-            done
-            # Porthole's pkg requires Container Tools (--requires container-tools), as a user's Mac has it.
-            for p in deps/container-tools-*.pkg; do sudo installer -pkg "$p" -target /; done
+            # The closure, requires first: Longboat provisions the 10.9 SDK clang22 requires, and Container
+            # Tools is there before Porthole's pkg, which requires it, as on a user's Mac.
+            sh deps/install.sh || exit 1
             V='${{ needs.version-check.outputs.tag }}'
             sudo installer -pkg "dist/porthole-$V.pkg" -target /
             sh build/check-transport.sh --run-only /Applications/Porthole.app/Contents/Resources/engine/bin
