@@ -32,14 +32,6 @@
   "path": "0/0/0/0/20/0"
  },
  {
-  "check": "dimmed-container",
-  "detail": {
-   "role": "table",
-   "side": "linux"
-  },
-  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0/4/3/0/0"
- },
- {
   "check": "unmatched-linux",
   "detail": {
    "role": "landmark"
@@ -56,22 +48,8 @@
  {
   "check": "unmatched-linux",
   "detail": {
-   "role": "table row"
-  },
-  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0/4/3/0/0/0"
- },
- {
-  "check": "unmatched-linux",
-  "detail": {
    "role": "landmark"
   },
   "path": "0/0/0/0/0/0/0/0/0/0/0/0/1/0/0/0/4/0/0/1"
- },
- {
-  "check": "unmatched-linux",
-  "detail": {
-   "role": "static"
-  },
-  "path": "0/0/0/0/0/0/0/0/0/0/0/0/1/0/0/0/4/1/0/2/0/0/0/0/0"
  }
 ]

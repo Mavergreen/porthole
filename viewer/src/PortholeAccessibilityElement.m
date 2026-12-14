@@ -571,7 +571,8 @@ static id PortholeAnswer(id value) {
 // A group with nothing to say: no name, description or label, no focus, no activation, no text, and
 // not a row, table, list or outline (by its AT-SPI role either), nor the window's root; or anything
 // inside an editable region that doesn't take focus. A reader is shown its children in its place. A
-// node not held yet isn't: nothing says what it is.
+// node not held yet isn't: nothing says what it is. porthole_a11y_check.py's _carries_something mirrors
+// this, so a check doesn't count what's folded here as lost: change the two together.
 - (BOOL)isPointless {
     PortholeAccessibilityMirror *mirror = [self mirror];
     NSDictionary *record = PortholeDictionary([mirror heldRecordFor:_ref]);   // not a reader's question

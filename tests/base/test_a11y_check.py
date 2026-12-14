@@ -104,12 +104,54 @@ class Findings(unittest.TestCase):
         self.assertNotIn('empty-table', names(check.run_checks(linux, outside, None, NO_KNOWN)))
 
     def test_only_controls_may_be_dimmed(self):
-        linux = tree(node('0', 'panel', 2, states=['showing']),
-                     node('1', 'push button', 3, states=['showing']),
-                     node('2', 'panel', 4, states=['enabled', 'showing']),
-                     node('3', 'panel', 5))
-        found = check.run_checks(linux, None, None, NO_KNOWN)
-        self.assertEqual([(f['check'], f['path']) for f in found], [('dimmed-container', '0')])
+        outside = tree(node('0', 'AXGroup', 2, states=['focusable']),
+                       node('1', 'AXButton', 3, states=['focusable']),
+                       node('2', 'AXGroup', 4, states=['enabled']),
+                       node('3', 'AXGroup', 5), role='AXWindow')
+        found = check.run_checks(tree(), outside, None, NO_KNOWN)
+        self.assertEqual([(f['check'], f['path'], f['detail']['side']) for f in found
+                          if f['check'] == 'dimmed-container'], [('dimmed-container', '0', 'mac')])
+
+    def test_dimmed_container_is_what_voiceover_sees_not_the_apps_raw_state(self):
+        # Chromium gives a read-only grid neither enabled nor sensitive; the viewer doesn't dim it.
+        linux = tree(node('0', 'table', 2, states=['focusable', 'showing']))
+        outside = tree(node('0', 'AXTable', 2, states=['enabled', 'focusable']), role='AXWindow')
+        self.assertNotIn('dimmed-container', names(check.run_checks(linux, outside, None, NO_KNOWN)))
+        self.assertNotIn('dimmed-container', names(check.run_checks(linux, None, None, NO_KNOWN)))
+
+    def test_unmatched_linux_skips_what_carries_nothing(self):
+        # What the viewer folds on purpose (isPointless), its children shown in its place.
+        linux = tree(
+            node('0', 'section', 2, named=False, states=['enabled'], actions=['showcontextmenu']),
+            node('1', 'table', 3, children=[node('1/0', 'table row', 4, named=False, children=[
+                node('1/0/0', 'table row', 5)])]),
+            node('2', 'entry', 6, states=['editable', 'focusable'], children=[
+                node('2/0', 'section', 7, named=False, states=['editable'], children=[
+                    node('2/0/0', 'static', 8, states=['editable'],
+                         text={'length': 3, 'selection': None, 'lines': 1})])]))
+        outside = tree(node('0', 'AXTable', 3, children=[node('0/0', 'AXRow', 5)]),
+                       node('1', 'AXTextArea', 6), role='AXWindow')
+        self.assertEqual([f for f in check.run_checks(linux, outside, None, NO_KNOWN)
+                          if f['check'] == 'unmatched-linux'], [])
+
+    def test_unmatched_linux_reports_what_carries_something(self):
+        linux = tree(node('0', 'section', 2),                                    # named
+                     node('1', 'section', 3, named=False, states=['focusable']),
+                     node('2', 'section', 4, named=False, actions=['click']),
+                     node('3', 'landmark', 5, named=False),
+                     node('4', 'static', 6, named=False,
+                          text={'length': 3, 'selection': None, 'lines': 1}),
+                     node('5', 'push button', 7, named=False),
+                     node('6', 'table row', 8, named=False))                    # a row of cells
+        outside = tree(role='AXWindow')
+        found = [f['path'] for f in check.run_checks(linux, outside, None, NO_KNOWN)
+                 if f['check'] == 'unmatched-linux']
+        self.assertEqual(found, ['0', '1', '2', '3', '4', '5', '6'])
+
+    def test_the_non_group_roles_are_the_services(self):
+        service = _service()
+        self.assertEqual(check.LINUX_NON_GROUPS,
+                         frozenset(r for r, m in service.ROLE_MAP.items() if m != 'AXGroup'))
 
     def test_an_editable_whose_length_differs_from_its_parts_total(self):
         def field(length):

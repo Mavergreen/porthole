@@ -114,6 +114,15 @@ LINUX_ROWS = frozenset(('list item', 'table row', 'tree item'))
 MAC_LISTS = frozenset(('AXList', 'AXTable', 'AXOutline'))
 LINUX_FIELDS = frozenset(('entry', 'text', 'password text'))
 MAC_FIELDS = frozenset(('AXTextField', 'AXTextArea'))
+# porthole_a11y.ROLE_MAP's roles that aren't AXGroup: the rest the viewer shows as groups.
+LINUX_NON_GROUPS = frozenset((
+    'entry', 'password text', 'text', 'push button', 'button', 'check box', 'radio button', 'combo box',
+    'link', 'label', 'static', 'image', 'list', 'list box', 'table', 'table row', 'tree', 'tree table',
+    'tree item', 'table cell', 'page tab', 'page tab list', 'slider', 'scroll pane', 'menu bar', 'menu',
+    'popup menu', 'menu item', 'check menu item', 'radio menu item'))
+# Groups the viewer keeps for their AT-SPI role alone; a landmark too, which is what it is.
+LINUX_KEPT_GROUPS = frozenset(('table', 'list', 'list box', 'list item', 'tree', 'tree table', 'tree item',
+                               'table cell', 'landmark'))
 PRESS_ACTIONS = frozenset(('click', 'press', 'activate', 'jump', 'toggle', 'open', 'expand', 'collapse',
                            'check', 'uncheck', 'select'))   # as porthole_a11y.PRESS_ACTIONS
 
@@ -308,6 +317,33 @@ def _index(root):
     return found
 
 
+def _carries_something(n, in_editable):
+    """Whether a Linux node holds anything a reader could use, so that having no Mac element loses
+    it. Mirrors the viewer's isPointless (PortholeAccessibilityElement.m), which shows a node that
+    holds nothing as its children, in its place: anything inside an editable region that doesn't
+    take focus (its text is the region's); a group with no name, focus, press or text that isn't a
+    list's, table's or outline's part or a landmark; and a table row that only groups rows."""
+    focus = 'focusable' in n['states'] or 'focused' in n['states']
+    if in_editable and not focus:
+        return False
+    if n['role'] == 'table row':
+        return not n['children'] or not all(c['role'] == 'table row' for c in n['children'])
+    if n['role'] in LINUX_NON_GROUPS or n['role'] in LINUX_KEPT_GROUPS:
+        return True
+    return (n['named'] or focus or bool(PRESS_ACTIONS.intersection(n['actions']))
+            or n['text'] is not None)
+
+
+def _walk_editable(root):
+    """(node, whether a node holding it is editable), every node, as _walk."""
+    stack = [(root, False)]
+    while stack:
+        n, inside = stack.pop()
+        yield n, inside
+        below = inside or 'editable' in n['states']
+        stack.extend((c, below) for c in reversed(n['children']))
+
+
 def _finding(check, node, **detail):
     return {'check': check, 'path': node['path'], 'detail': detail}
 
@@ -320,8 +356,8 @@ def _side_checks(root, side, controls, fields, lists_rows=None):
         role = n['role']
         if role in controls and not n['named']:
             out['unnamed-control'].append(_finding('unnamed-control', n, side=side, role=role))
-        if (role not in controls and n['states'] and 'enabled' not in n['states']
-                and 'sensitive' not in n['states']):
+        # What VoiceOver says, not the app's raw state: the viewer never dims a container.
+        if (side == 'mac' and role not in controls and n['states'] and 'enabled' not in n['states']):
             out['dimmed-container'].append(_finding('dimmed-container', n, side=side, role=role))
         if '' in n['actions']:
             out['blank-action-name'].append(_finding('blank-action-name', n, side=side, role=role))
@@ -366,10 +402,10 @@ def run_checks(linux, outside, inside, known, walk=None):
 
     if mac is not None:
         theirs, ours = _index(mac), _index(linux)
-        for n in _walk(linux):
+        for n, in_editable in _walk_editable(linux):
             m = theirs.get(n['ref']) if n['ref'] is not None else None
             if m is None:
-                if n['ref'] is not None and n['role'] not in passed:
+                if n['ref'] is not None and n['role'] not in passed and _carries_something(n, in_editable):
                     by_check['unmatched-linux'].append(_finding('unmatched-linux', n, role=n['role']))
                 continue
             if PRESS_ACTIONS.intersection(n['actions']) and 'AXPress' not in m['actions']:
