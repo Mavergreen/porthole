@@ -1,6 +1,8 @@
 #import <Cocoa/Cocoa.h>
 #include <signal.h>
-#import <Carbon/Carbon.h>   // RegisterEventHotKey (global Quick Access hotkey)
+#import <Carbon/Carbon.h>   // RegisterEventHotKey (an app's declared global hotkeys)
+#import "PortholeGlobalHotkeys.h"
+#import "PortholeHotkeyRun.h"
 #import "remote_display.h"
 #import "PortholeWindow.h"
 #import "PortholeAccessibilityClient.h"
@@ -88,8 +90,7 @@ static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication
 - (void)resetCursor;
 - (void)newTrayWid:(long)wid w:(int)w h:(int)h;
 - (NSImage *)imageFromCoding:(NSString *)coding pixels:(NSData *)pixels w:(int)w h:(int)h stride:(int)stride;
-- (void)quickAccessHotKey;
-- (void)lockHotKey;
+- (void)globalHotkeyPressed:(UInt32)index;
 - (void)sessionDisconnected;
 - (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held
                    hostScreenState:(PortholeHostScreenState *)hostScreenState;
@@ -115,8 +116,8 @@ static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication
     NSInteger _mainWid;        // first normal window; popups position relative to it
     NSInteger _pbChangeCount;  // last-seen local pasteboard changeCount (loop guard)
     NSTimer *_pbTimer;         // polls the local clipboard for user copies
-    EventHotKeyRef _hotKeyRef;     // global Quick Access hotkey (Cmd-Shift-Space)
-    EventHotKeyRef _lockHotKeyRef; // global Lock hotkey (Cmd-Shift-L)
+    NSArray *_globalHotkeys;       // PortholeGlobalHotkey*, the app's manifest's; index+1 is its Carbon id
+    EventHotKeyRef *_globalHotkeyRefs;
     NSTimer *_outputRouteTimer;
     PortholeDeviceBridge *_deviceBridge;
     PortholeDeviceBridge *_cameraBridge;
@@ -264,14 +265,12 @@ static void cb_audio_out(void *ctx, const char *codec, const void *data, size_t 
 }
 static void cb_disconnected(void *ctx) { [(PortholeAppDelegate *)ctx sessionDisconnected]; }
 
-// Carbon global-hotkey handler: forwards Cmd-Shift-Space to the delegate.
+// Carbon global-hotkey handler: hands the pressed hotkey (its id is its index + 1) to the delegate.
 static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event, void *userData) {
     (void)next;
     EventHotKeyID hkID = {0, 0};
     GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(hkID), NULL, &hkID);
-    PortholeAppDelegate *d = (PortholeAppDelegate *)userData;
-    if (hkID.id == 1)      [d quickAccessHotKey];   // Cmd-Shift-Space
-    else if (hkID.id == 2) [d lockHotKey];          // Cmd-Shift-L
+    if (hkID.signature == 'PHGK' && hkID.id > 0) [(PortholeAppDelegate *)userData globalHotkeyPressed:hkID.id - 1];
     return noErr;
 }
 
@@ -510,20 +509,23 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     _pbTimer = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(pollPasteboard) userInfo:nil repeats:YES];
     [[NSRunLoop currentRunLoop] addTimer:_pbTimer forMode:NSRunLoopCommonModes];
 
-    // Global hotkeys, the combos modern 1Password users expect: Cmd-Shift-Space ->
-    // Quick Access, Cmd-Shift-L -> Lock. Carbon's RegisterEventHotKey works app-wide
-    // (no Accessibility permission needed), which is what a menu-bar app wants. These
-    // are 1Password-specific -- other viewers (Signal) register none.
-    id globalHotkeys = PortholeKeyboardOptions()[@"globalHotkeys"];
-    if ([self isOnePassword] && (![globalHotkeys isKindOfClass:[NSNumber class]] || [globalHotkeys boolValue])) {
+    // Global hotkeys the app's manifest declares (keyboard.globalHotkeys). Carbon's RegisterEventHotKey
+    // works app-wide with no Accessibility permission, which is what a menu-bar app wants. A chord
+    // another app already holds is said and skipped; the rest still register.
+    _globalHotkeys = [PortholeGlobalHotkeysFromOptions(PortholeKeyboardOptions()) retain];
+    if (_globalHotkeys.count) {
+        _globalHotkeyRefs = calloc(_globalHotkeys.count, sizeof(EventHotKeyRef));
         EventTypeSpec hkType = { kEventClassKeyboard, kEventHotKeyPressed };
         InstallApplicationEventHandler(&porthole_hotkey_handler, 1, &hkType, self, NULL);
-        EventHotKeyID qaID = { 'OPQA', 1 };
-        RegisterEventHotKey(kVK_Space, cmdKey | shiftKey, qaID,
-                            GetApplicationEventTarget(), 0, &_hotKeyRef);
-        EventHotKeyID lkID = { 'OPLK', 2 };
-        RegisterEventHotKey(kVK_ANSI_L, cmdKey | shiftKey, lkID,
-                            GetApplicationEventTarget(), 0, &_lockHotKeyRef);
+        for (NSUInteger i = 0; i < _globalHotkeys.count; i++) {
+            PortholeGlobalHotkey *k = _globalHotkeys[i];
+            EventHotKeyID hkID = { 'PHGK', (UInt32)(i + 1) };
+            if (RegisterEventHotKey(k.keyCode, k.carbonModifiers, hkID, GetApplicationEventTarget(), 0,
+                                    &_globalHotkeyRefs[i]) != noErr) {
+                fprintf(stderr, "porthole: global hotkey %s is taken\n", [k.chord UTF8String]);
+                _globalHotkeyRefs[i] = NULL;
+            }
+        }
     }
 
     // Menu-bar-resident Dock behavior: keep a Dock icon only while a real (titled) window
@@ -537,11 +539,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 
 }
 
-// Cmd-Shift-Space: summon Quick Access directly (native 1Password's hotkey opens
-// the panel, not the menu). No tray yet -> nothing to summon.
-- (void)quickAccessHotKey { [self summonQuickAccess]; }
-// Cmd-Shift-L: lock (the native macOS 1Password lock shortcut).
-- (void)lockHotKey { [self focusMainThenShortcut:@"l" keyval:'l' shift:YES]; }
+// A declared global hotkey: a combo for the app (its next popup brought forward centred, or its main
+// window shown first), or a program the preset ships, told the app in front at the press.
+- (void)globalHotkeyPressed:(UInt32)index {
+    if (index >= _globalHotkeys.count) return;
+    PortholeGlobalHotkey *k = _globalHotkeys[index];
+    if (k.run) PortholeHotkeyRun(k.run, [[NSWorkspace sharedWorkspace] frontmostApplication]);
+    else if (k.popup) [self summonPopupWithSend:k.send];
+    else [self focusMainThenSend:k.send];
+}
 
 - (void)windowWid:(long)wid resizedTo:(NSSize)size { [_windows[@(wid)] appResizedTo:size]; }
 
@@ -1223,6 +1229,11 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         else if ([send isEqualToString:@"@quit"])     [NSApp terminate:nil];
         return;
     }
+    [self sendString:send toWindow:[self keyOPWindow]];
+}
+// A combo such as "ctrl+shift+l" to `window`, as the app's key bindings take it.
+- (void)sendString:(NSString *)send toWindow:(PortholeWindow *)window {
+    if (![send isKindOfClass:[NSString class]] || !send.length || [send hasPrefix:@"@"]) return;
     NSArray *parts = [send componentsSeparatedByString:@"+"];
     NSMutableArray *mods = [NSMutableArray array];
     for (NSUInteger i = 0; i + 1 < parts.count; i++) {
@@ -1240,7 +1251,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     else if ([key isEqualToString:@"period"]) keyval = '.';
     else if ([key isEqualToString:@"space"])  keyval = ' ';
     else if (key.length == 1)                 keyval = [key characterAtIndex:0];
-    [[self keyOPWindow] sendCombo:mods keyname:key keyval:keyval];
+    [window sendCombo:mods keyname:key keyval:keyval];
 }
 - (void)portholeUnmatchedShortcut:(NSEvent *)event {
     if (![self keyOPWindow]) return;
@@ -1332,10 +1343,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 
     [_menuController useStaticProducer:_staticMenu remoteProducer:_remoteMenu];
 }
-// Summon Quick Access: 1Password's shortcut is Ctrl+Shift+Space, sent to the
-// focused main window (verified: a tray left-click merely toggles the main window,
-// it does NOT open Quick Access). Flag the next OR window to be centered.
-- (void)summonQuickAccess {
+// Summon a popup the app opens on a combo (as 1Password's Quick Access on Ctrl+Shift+Space), sent to
+// the focused main window. Flag the next OR window to be centered.
+- (void)summonPopupWithSend:(NSString *)send {
     PortholeWindow *mainWin = _mainWid ? _windows[@(_mainWid)] : nil;
     if (!mainWin) return;
     // Do NOT activate the whole app -- that foregrounds the (backgrounded) main
@@ -1345,7 +1355,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     // Focus 1Password server-side WITHOUT showing our main window (rds_window_focus,
     // not showFront), so summoning Quick Access doesn't raise or reopen the main window.
     rds_window_focus_gained(_session, _mainWid);
-    [mainWin sendControlShortcut:@"space" keyval:' ' shift:YES];
+    [self sendString:send toWindow:mainWin];
+}
+// Bring the main window forward, then send it a combo (as a menu item's "send" does).
+- (void)focusMainThenSend:(NSString *)send {
+    PortholeWindow *mainWin = _mainWid ? _windows[@(_mainWid)] : nil;
+    if (!mainWin) return;
+    [self activateForAppWindow];
+    [mainWin showFront];
+    [self sendString:send toWindow:mainWin];
 }
 // Bring the main window forward (focusing 1Password server-side) then drive it with
 // a Ctrl(+Shift)+key shortcut -- the reliable way to reach the app, as `op lock`
@@ -1368,7 +1386,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     NSNumber *twid = [[_trays allKeys] firstObject];
     if (twid) { long t = [twid longValue]; rds_button(_session, t, 1, 1, 0, 0); rds_button(_session, t, 1, 0, 0, 0); }
 }
-- (void)menuQuickAccess:(id)s { (void)s; [self summonQuickAccess]; }
+- (void)menuQuickAccess:(id)s { (void)s; [self summonPopupWithSend:@"ctrl+shift+space"]; }
 - (void)menuLock:(id)s        { (void)s; [self focusMainThenShortcut:@"l"     keyval:'l' shift:YES]; }
 - (void)menuSettings:(id)s    { (void)s; [self focusMainThenShortcut:@"comma" keyval:',' shift:NO]; }
 - (void)menuQuit:(id)s        { (void)s; [NSApp terminate:nil]; }
@@ -1566,8 +1584,10 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     [_notifications release];
     [_notificationNavigation stop]; [_notificationNavigation release];
     [_badgeMonitor stop]; [_badgeMonitor release]; [_badgeCount release];
-    if (_hotKeyRef) UnregisterEventHotKey(_hotKeyRef);
-    if (_lockHotKeyRef) UnregisterEventHotKey(_lockHotKeyRef);
+    for (NSUInteger i = 0; _globalHotkeyRefs && i < _globalHotkeys.count; i++)
+        if (_globalHotkeyRefs[i]) UnregisterEventHotKey(_globalHotkeyRefs[i]);
+    free(_globalHotkeyRefs); _globalHotkeyRefs = NULL;
+    [_globalHotkeys release]; _globalHotkeys = nil;
     [_pbTimer invalidate];
     rds_destroy(_session);
     [_windows release];   // before the copy their views read
