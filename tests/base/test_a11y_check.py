@@ -1049,6 +1049,12 @@ class Scramble(unittest.TestCase):
         self.assertEqual((got['role'], got['subrole'], got['atspi_role'], got['states']),
                          ('other', 'other', 'other', ['showing', 'other']))
 
+    def test_every_landmark_subrole_the_service_gives_survives_scrambling(self):
+        service = _service()
+        for subrole in service.LANDMARK_SUBROLES.values():
+            got = check.scramble([record(1, 'AXGroup', 'landmark', subrole=subrole)], 1)[0]
+            self.assertEqual(got['subrole'], subrole)
+
     def test_scramble_drops_children_no_record_was_held_for(self):
         records = [record(1, 'AXGroup', 'frame', [2, 3]), record(2, 'AXButton', 'push button', parent=1)]
         out = check.scramble(records, 1)
