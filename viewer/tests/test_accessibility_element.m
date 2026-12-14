@@ -612,6 +612,38 @@ static void test_hit_and_focus_find_the_element_under_its_ancestors(void) {
     printf("  ok test_hit_and_focus_find_the_element_under_its_ancestors\n");
 }
 
+// A menu an app opens (Signal's chat menu) takes focus before any item does: VoiceOver then asks
+// the menu which item is selected, and says nothing when it answers none. It is told the menu
+// opened, as an AppKit menu tells it, and is answered with the item the app highlights.
+static void test_a_focused_menu_says_it_opened_and_which_item_is_selected(void) {
+    NSMutableDictionary *menu = atspi(node(@"m1", @"AXMenu", nil, @[@0, @0, @100, @80], @[@"i1", @"i2"]), @"menu",
+                                      @[@"enabled", @"focusable", @"showing"]);
+    NSMutableDictionary *one = atspi(node(@"i1", @"AXMenuItem", @"One", @[@0, @0, @100, @40], @[]), @"menu item",
+                                     @[@"enabled", @"focusable", @"showing"]);
+    NSMutableDictionary *two = atspi(node(@"i2", @"AXMenuItem", @"Two", @[@0, @40, @100, @40], @[]), @"menu item",
+                                     @[@"enabled", @"focusable", @"showing"]);
+    buildApp(@[@"m1"], @[menu, one, two]);
+    Fixture f = served();
+    NSView *view = viewOf(f.window);
+    PortholeAccessibilityElement *m = [PortholeAccessibilityElement elementForRef:@"m1" view:(id)view];
+    assert([[m accessibilityAttributeNames] containsObject:NSAccessibilitySelectedChildrenAttribute]);
+    assert([[m accessibilityAttributeValue:NSAccessibilitySelectedChildrenAttribute] isEqual:@[]]);
+    [posted removeAllObjects];
+    NSMutableDictionary *focused = [[menu mutableCopy] autorelease];
+    focused[@"states"] = @[@"enabled", @"focusable", @"focused", @"showing"];
+    [PortholeAccessibilityElement applyEvents:@[event(@"focus", focused)] toMirror:f.mirror];
+    NSArray *names = postedFor(m);
+    assert([names containsObject:NSAccessibilityFocusedUIElementChangedNotification]);
+    assert([names containsObject:@"AXMenuOpened"]);
+    NSMutableDictionary *lit = [[two mutableCopy] autorelease];
+    lit[@"states"] = @[@"enabled", @"focusable", @"focused", @"selected", @"showing"];
+    [PortholeAccessibilityElement applyEvents:@[event(@"focus", lit)] toMirror:f.mirror];
+    PortholeAccessibilityElement *i2 = [PortholeAccessibilityElement elementForRef:@"i2" view:(id)view];
+    assert([[m accessibilityAttributeValue:NSAccessibilitySelectedChildrenAttribute] isEqual:@[i2]]);
+    assert(f.client.depth == 0);
+    printf("  ok test_a_focused_menu_says_it_opened_and_which_item_is_selected\n");
+}
+
 static void test_focus_event_posts_notification(void) {
     buildApp(@[@"t1", @"g1"], @[textField(@"t1", @"hello"), node(@"g1", @"AXGroup", @"More", @[@0, @300, @800, @300], @[@"t2"]),
                                 textField(@"t2", @"")]);
@@ -2926,6 +2958,7 @@ int main(void) {
         test_unknown_questions_answer_nil_and_send_nothing();
         test_every_element_has_a_role_description();
         test_a_landmark_is_kept_and_said_as_webkit_says_it();
+        test_a_focused_menu_says_it_opened_and_which_item_is_selected();
         test_appkit_names_an_element_by_identity_not_its_place();
         test_pointless_wrappers_are_ignored_the_appkit_way();
         test_children_and_their_places_are_kept();

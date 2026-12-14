@@ -68,8 +68,8 @@ findings: any change to how a role, state or text is mapped shows up as a diff h
 `chromium-composer-linebreak.json` is the hand-written seed: Signal's composer (a contenteditable
 whose own text is an object character per block) holding two lines, the second ending in an emoji,
 as a Shift-Return line break leaves it.
-`chromium-signal-chatgrid.json` (the conversation list) and `chromium-signal-composer.json` (Note to
-Self open, its composer empty) were recorded from Signal on an offline copy of a profile.
+`chromium-signal-composer.json` (the conversation list, with Note to Self open beside it: the list's
+table, the three landmarks and the composer) was recorded from Signal on an offline copy of a profile.
 
 ## Recording one
 

@@ -21,7 +21,7 @@
    "role": "AXButton",
    "side": "mac"
   },
-  "path": "0/0/0/0/13/0"
+  "path": "0/0/0/0/1/0"
  },
  {
   "check": "unnamed-control",
@@ -29,27 +29,6 @@
    "role": "AXTextArea",
    "side": "mac"
   },
-  "path": "0/0/0/0/20/0"
- },
- {
-  "check": "unmatched-linux",
-  "detail": {
-   "role": "landmark"
-  },
-  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0"
- },
- {
-  "check": "unmatched-linux",
-  "detail": {
-   "role": "landmark"
-  },
-  "path": "0/0/0/0/0/0/0/0/0/0/0/0/0/0/4"
- },
- {
-  "check": "unmatched-linux",
-  "detail": {
-   "role": "landmark"
-  },
-  "path": "0/0/0/0/0/0/0/0/0/0/0/0/1/0/0/0/4/0/0/1"
+  "path": "0/0/0/0/8/0"
  }
 ]

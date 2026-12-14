@@ -706,6 +706,19 @@ static id PortholeAnswer(id value) {
     return visible;
 }
 
+// A menu's items the app highlights (selected, or focused: Chromium focuses the item it highlights),
+// which VoiceOver asks a menu for. From what is held.
+- (NSArray *)highlightedItems {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSString *kid in PortholeArray([[self mirror] heldChildrenOf:_ref]) ?: @[]) {
+        NSDictionary *held = PortholeDictionary([[self mirror] heldRecordFor:kid]);
+        if (!PortholeHasState(held, @"selected") && !PortholeHasState(held, @"focused")) continue;
+        id item = [[self class] elementForRef:kid view:_view];
+        if (item) [items addObject:item];
+    }
+    return items;
+}
+
 - (NSArray *)selectedRows {
     NSArray *rows = [self rows];
     if (!rows) return nil;
@@ -1019,7 +1032,7 @@ static NSSet *PortholeAnsweredAttributes(void) {
 // One constant list per role (and a group's with text: a paragraph, heading or terminal): AppKit
 // asks for it before nearly every attribute it reads.
 static NSArray *PortholeAttributesOfRole(NSString *role, BOOL withText) {
-    static NSArray *common, *text, *editable, *rows, *list, *row;
+    static NSArray *common, *text, *editable, *rows, *list, *row, *menu;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         common = [PortholeCommonAttributes() retain];
@@ -1028,8 +1041,10 @@ static NSArray *PortholeAttributesOfRole(NSString *role, BOOL withText) {
         rows = [[common arrayByAddingObjectsFromArray:PortholeRowsAttributes()] retain];
         list = [[rows arrayByAddingObjectsFromArray:PortholeListAttributes()] retain];
         row = [[common arrayByAddingObject:NSAccessibilityIndexAttribute] retain];
+        menu = [[common arrayByAddingObject:NSAccessibilitySelectedChildrenAttribute] retain];
     });
     if ([role isEqualToString:NSAccessibilityListRole]) return list;
+    if ([role isEqualToString:NSAccessibilityMenuRole]) return menu;
     if (PortholeHasRows(role)) return rows;
     if ([role isEqualToString:NSAccessibilityRowRole]) return row;
     if (PortholeIsEditableRole(role)) return editable;
@@ -1072,7 +1087,8 @@ static NSArray *PortholeAttributesOfRole(NSString *role, BOOL withText) {
     else if ([attribute isEqualToString:NSAccessibilityVisibleChildrenAttribute])
         value = [[self role] isEqualToString:NSAccessibilityListRole] ? [self visibleRows] : nil;
     else if ([attribute isEqualToString:NSAccessibilitySelectedChildrenAttribute])
-        value = [[self role] isEqualToString:NSAccessibilityListRole] ? [self selectedRows] : nil;
+        value = [[self role] isEqualToString:NSAccessibilityListRole] ? [self selectedRows]
+              : [[self role] isEqualToString:NSAccessibilityMenuRole] ? [self highlightedItems] : nil;
     else if ([attribute isEqualToString:NSAccessibilityColumnsAttribute]) value = [self rows] ? @[] : nil;
     else if ([attribute isEqualToString:NSAccessibilityIndexAttribute]) value = [self rowIndex];
     else if ([attribute isEqualToString:NSAccessibilityPlaceholderValueAttribute])
@@ -1437,6 +1453,10 @@ static void PortholePostFocus(NSView *view, id shown, NSString *shownRef, NSDict
     PortholeTellsText(view, shownRef, @"value", record);
     PortholeTellsText(view, shownRef, @"selection", record);
     PortholePost(shown, NSAccessibilityFocusedUIElementChangedNotification);
+    // A menu taking focus has opened: told as AppKit's menus tell it (HIServices' kAXMenuOpenedNotification,
+    // which 10.9's AppKit has no name for), so VoiceOver says the menu, not nothing.
+    if ([shown respondsToSelector:@selector(role)] && [[shown role] isEqualToString:NSAccessibilityMenuRole])
+        PortholePost(shown, @"AXMenuOpened");
 }
 
 static BOOL PortholeIsFocusedRegion(PortholeAccessibilityMirror *mirror, NSString *ref);
