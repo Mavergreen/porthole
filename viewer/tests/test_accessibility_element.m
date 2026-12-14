@@ -622,7 +622,9 @@ static void test_a_focused_menu_says_it_opened_and_which_item_is_selected(void) 
                                      @[@"enabled", @"focusable", @"showing"]);
     NSMutableDictionary *two = atspi(node(@"i2", @"AXMenuItem", @"Two", @[@0, @40, @100, @40], @[]), @"menu item",
                                      @[@"enabled", @"focusable", @"showing"]);
-    buildApp(@[@"m1"], @[menu, one, two]);
+    NSMutableDictionary *other = atspi(node(@"b1", @"AXButton", @"Elsewhere", @[@200, @0, @100, @40], @[]), @"push button",
+                                       @[@"enabled", @"focusable", @"showing"]);
+    buildApp(@[@"m1", @"b1"], @[menu, one, two, other]);
     Fixture f = served();
     NSView *view = viewOf(f.window);
     PortholeAccessibilityElement *m = [PortholeAccessibilityElement elementForRef:@"m1" view:(id)view];
@@ -640,6 +642,21 @@ static void test_a_focused_menu_says_it_opened_and_which_item_is_selected(void) 
     [PortholeAccessibilityElement applyEvents:@[event(@"focus", lit)] toMirror:f.mirror];
     PortholeAccessibilityElement *i2 = [PortholeAccessibilityElement elementForRef:@"i2" view:(id)view];
     assert([[m accessibilityAttributeValue:NSAccessibilitySelectedChildrenAttribute] isEqual:@[i2]]);
+    // Opened once, however focus goes between the menu and its items; closed once focus leaves them,
+    // as AppKit pairs the two.
+    [PortholeAccessibilityElement applyEvents:@[event(@"focus", focused)] toMirror:f.mirror];
+    NSUInteger opened = 0, closed = 0;
+    for (NSString *name in postedFor(m)) {
+        if ([name isEqual:@"AXMenuOpened"]) opened++;
+        if ([name isEqual:@"AXMenuClosed"]) closed++;
+    }
+    assert(opened == 1 && closed == 0);
+    NSMutableDictionary *away = [[other mutableCopy] autorelease];
+    away[@"states"] = @[@"enabled", @"focusable", @"focused", @"showing"];
+    [PortholeAccessibilityElement applyEvents:@[event(@"focus", away)] toMirror:f.mirror];
+    closed = 0;
+    for (NSString *name in postedFor(m)) if ([name isEqual:@"AXMenuClosed"]) closed++;
+    assert(closed == 1);
     assert(f.client.depth == 0);
     printf("  ok test_a_focused_menu_says_it_opened_and_which_item_is_selected\n");
 }

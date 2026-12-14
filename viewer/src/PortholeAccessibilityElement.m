@@ -1302,6 +1302,7 @@ static NSString *PortholeParameterKind(id parameter) {
     view.a11yWindowRef = nil;
     PortholeSetFocusTold(view, nil);
     PortholeForgetToldText(view, nil);
+    objc_setAssociatedObject(view, &PortholeOpenMenuKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);   // gone with it
     view.a11yAttaching = NO;
     view.a11yAttachedAt = 0;
     view.a11yAttachMisses = 0;
@@ -1445,6 +1446,30 @@ static void PortholeSetFocusTold(NSView *view, NSString *ref) {
     objc_setAssociatedObject(view, &PortholeFocusToldKey, ref, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
+// The menu last told opened (its ref), until it is told closed. HIServices' kAXMenuOpenedNotification
+// and kAXMenuClosedNotification, which 10.9's AppKit has no names for: AppKit's menus post the two
+// as a pair, and VoiceOver reads a menu between them.
+static char PortholeOpenMenuKey;
+static void PortholeCloseMenu(NSView<PortholeAccessibilityHost> *view) {
+    NSString *open = objc_getAssociatedObject(view, &PortholeOpenMenuKey);
+    if (!open) return;
+    id menu = [[[view a11yElements] objectForKey:open] retain];
+    objc_setAssociatedObject(view, &PortholeOpenMenuKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    PortholePost(menu ?: view, @"AXMenuClosed");
+    [menu release];
+}
+// Focus on a menu opens it (once); focus on anything but it or its items closes the one open.
+static void PortholeTellMenu(NSView<PortholeAccessibilityHost> *view, id shown, NSString *shownRef) {
+    NSString *open = objc_getAssociatedObject(view, &PortholeOpenMenuKey);
+    if (open && ![open isEqualToString:shownRef ?: @""] &&
+        ![open isEqualToString:[[view a11yMirror] parentOf:shownRef] ?: @""])
+        PortholeCloseMenu(view);
+    if (shown == view || ![[(PortholeAccessibilityElement *)shown role] isEqualToString:NSAccessibilityMenuRole]) return;
+    if ([objc_getAssociatedObject(view, &PortholeOpenMenuKey) isEqualToString:shownRef]) return;
+    objc_setAssociatedObject(view, &PortholeOpenMenuKey, shownRef, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    PortholePost(shown, @"AXMenuOpened");
+}
+
 // Posts focus on `shown` unless it was the last told it, and has had it since. Focus told reads
 // its value and caret: they are what was told on it.
 static void PortholePostFocus(NSView *view, id shown, NSString *shownRef, NSDictionary *record) {
@@ -1453,10 +1478,7 @@ static void PortholePostFocus(NSView *view, id shown, NSString *shownRef, NSDict
     PortholeTellsText(view, shownRef, @"value", record);
     PortholeTellsText(view, shownRef, @"selection", record);
     PortholePost(shown, NSAccessibilityFocusedUIElementChangedNotification);
-    // A menu taking focus has opened: told as AppKit's menus tell it (HIServices' kAXMenuOpenedNotification,
-    // which 10.9's AppKit has no name for), so VoiceOver says the menu, not nothing.
-    if ([shown respondsToSelector:@selector(role)] && [[shown role] isEqualToString:NSAccessibilityMenuRole])
-        PortholePost(shown, @"AXMenuOpened");
+    PortholeTellMenu((NSView<PortholeAccessibilityHost> *)view, shown, shownRef);   // so VoiceOver says the menu, not nothing
 }
 
 static BOOL PortholeIsFocusedRegion(PortholeAccessibilityMirror *mirror, NSString *ref);
@@ -1514,6 +1536,7 @@ static BOOL PortholeIsFocusedRegion(PortholeAccessibilityMirror *mirror, NSStrin
     // editable region (Chromium rebuilds the one holding the text as it is typed in) never is:
     // it is answered and told as the region.
     if ([what isEqualToString:@"destroyed"]) {
+        if ([objc_getAssociatedObject(view, &PortholeOpenMenuKey) isEqualToString:ref]) PortholeCloseMenu(view);
         [elements removeObjectForKey:ref];
         PortholeForgetToldText(view, ref);
         [element goes];

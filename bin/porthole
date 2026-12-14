@@ -806,22 +806,24 @@ check_record() {
   rm -f "$_check_tmp/record"
   mkfifo -m 600 "$_check_tmp/record" || exit 2
   docker exec -i "$_check_ctr" python3 /usr/local/lib/porthole_a11y_check.py --scramble \
-    < "$_check_tmp/record" > "$_check_tmp/fixtures" &
+    < "$_check_tmp/record" > "$_check_tmp/fixtures" 2> "$_check_tmp/scramble.err" &
   _check_scramble_pid=$!
   _rrc=0; check_reader "$_cdt" "$_check_tmp/record" record --pid "$_check_viewer" || _rrc=$?
   # The viewer has nothing more to answer: off now, not after the scrambler (up to its own limit).
   check_step "$_ct" "$_check_tmp/out" mode --pid "$_check_viewer" off
   _check_mode=
-  # A scrambler already gone, and not through us, failed on its own: when the reader failed too, it
-  # was for want of anything reading what it wrote, and the image is what's wrong.
-  _cgone=; kill -0 "$_check_scramble_pid" 2>/dev/null || _cgone=1
   _ci=0
   while kill -0 "$_check_scramble_pid" 2>/dev/null && [ "$_ci" -lt $(( _cdt * 5 )) ]; do sleep 0.2; _ci=$((_ci + 1)); done
   kill "$_check_scramble_pid" 2>/dev/null || true
   _src=0; wait "$_check_scramble_pid" 2>/dev/null || _src=$?
   _check_scramble_pid=
   rm -f "$_check_tmp/record"
-  if [ "$_rrc" -ne 0 ] && ! { [ -n "$_cgone" ] && [ "$_src" -ne 0 ]; }; then rm -f "$_check_tmp/fixtures"; check_failed "$_rrc"; fi
+  # A scrambler that failed for want of records (the reader gave it none) is the reader's failure;
+  # one that failed any other way (an image without it, or an older one) is the image's, and a reader
+  # that failed then failed for want of anything reading what it wrote.
+  _cimage=
+  [ "$_src" -eq 0 ] || [ "$(cat "$_check_tmp/scramble.err" 2>/dev/null)" = "bad records" ] || _cimage=1
+  if [ "$_rrc" -ne 0 ] && [ -z "$_cimage" ]; then rm -f "$_check_tmp/fixtures"; check_failed "$_rrc"; fi
   [ "$_src" -eq 0 ] || { rm -f "$_check_tmp/fixtures"; echo "$_who's container can't scramble a recording; rebuild with: porthole up --rebuild $_cspec" >&2; exit 2; }
   _cn=0
   while IFS= read -r _cline; do

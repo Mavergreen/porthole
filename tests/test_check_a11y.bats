@@ -120,6 +120,8 @@ case "$*" in
     # Dying before it reads anything: the reader then can't write the records.
     [ -f "$STUB_DIR/scramble-dies" ] && { echo "python3: can't open file" >&2; exit 2; }
     cat > "$STUB_DIR/raw"
+    # As the real one: nothing to read is bad records.
+    [ -s "$STUB_DIR/raw" ] || { echo "bad records" >&2; exit 2; }
     [ -f "$STUB_DIR/scramble-slow" ] && { /bin/sleep 1; echo "scramble done" >> "$STUB_LOG"; }
     # The raw records hold names and text: none may sit in a file of the run's while they're scrambled.
     find "$TMPDIR" -path '*porthole-check.*' -type f -exec grep -l 'Secret Name' {} + >> "$STUB_DIR/raw-on-disk" 2>/dev/null
@@ -424,6 +426,16 @@ reader mode off" ] || false
   [[ "$output" == *"rebuild with: porthole up --rebuild"* ]] || { echo "$output"; return 1; }
   [ -z "$(ls "$WORK/fixtures")" ] || false
   [ "$(readerlog | tail -1)" = "reader mode off" ] || false
+}
+
+@test "--record whose reader fails says what the reader said, not to rebuild" {
+  mkdir "$WORK/fixtures"
+  echo 3 > "$STUB_DIR/reader-exit.record"   # not allowed to use accessibility: it writes nothing
+  run "$PORTHOLE" check-a11y --record "$WORK/fixtures" demo
+  [ "$status" -eq 3 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"allow Terminal in System Preferences"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"rebuild"* ]] || { echo "$output"; return 1; }
+  [ -z "$(ls "$WORK/fixtures")" ] || false
 }
 
 @test "--record sets off as soon as the reader is done, before the scrambler ends" {
