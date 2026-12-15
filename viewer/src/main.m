@@ -1,6 +1,9 @@
 #import <Cocoa/Cocoa.h>
 #include <signal.h>
-#import <Carbon/Carbon.h>   // RegisterEventHotKey (global Quick Access hotkey)
+#import <Carbon/Carbon.h>   // RegisterEventHotKey (an app's declared global hotkeys)
+#import "PortholeGlobalHotkeys.h"
+#import "PortholeHotkeyRun.h"
+#import "PortholeTrayMenuSpec.h"
 #import "remote_display.h"
 #import "PortholeWindow.h"
 #import "PortholeAccessibilityClient.h"
@@ -38,7 +41,7 @@
 
 static NSString *PortholeAppSlug(void) {
     NSString *last = [[[[NSBundle mainBundle] bundleIdentifier] componentsSeparatedByString:@"."] lastObject];
-    return last.length ? last : @"1password";
+    return last.length ? last : @"app";
 }
 static PortholeHostScreenState *PortholeStartHostScreenState(PortholeLaunchArgs *args, NSString *command, NSString *slug) {
     if (args.prepare) return nil;
@@ -88,8 +91,7 @@ static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication
 - (void)resetCursor;
 - (void)newTrayWid:(long)wid w:(int)w h:(int)h;
 - (NSImage *)imageFromCoding:(NSString *)coding pixels:(NSData *)pixels w:(int)w h:(int)h stride:(int)stride;
-- (void)quickAccessHotKey;
-- (void)lockHotKey;
+- (void)globalHotkeyPressed:(UInt32)index;
 - (void)sessionDisconnected;
 - (instancetype)initWithHeldLaunch:(PortholeLaunchSession *)launch held:(NSTimeInterval)held
                    hostScreenState:(PortholeHostScreenState *)hostScreenState;
@@ -115,8 +117,9 @@ static void PortholeActivateAppWithMenu(NSApplication *app, NSRunningApplication
     NSInteger _mainWid;        // first normal window; popups position relative to it
     NSInteger _pbChangeCount;  // last-seen local pasteboard changeCount (loop guard)
     NSTimer *_pbTimer;         // polls the local clipboard for user copies
-    EventHotKeyRef _hotKeyRef;     // global Quick Access hotkey (Cmd-Shift-Space)
-    EventHotKeyRef _lockHotKeyRef; // global Lock hotkey (Cmd-Shift-L)
+    NSArray *_trayItems;           // PortholeTrayMenuItem*, the menu-bar menu's declared items
+    NSArray *_globalHotkeys;       // PortholeGlobalHotkey*, the app's manifest's; index+1 is its Carbon id
+    EventHotKeyRef *_globalHotkeyRefs;
     NSTimer *_outputRouteTimer;
     PortholeDeviceBridge *_deviceBridge;
     PortholeDeviceBridge *_cameraBridge;
@@ -264,14 +267,12 @@ static void cb_audio_out(void *ctx, const char *codec, const void *data, size_t 
 }
 static void cb_disconnected(void *ctx) { [(PortholeAppDelegate *)ctx sessionDisconnected]; }
 
-// Carbon global-hotkey handler: forwards Cmd-Shift-Space to the delegate.
+// Carbon global-hotkey handler: hands the pressed hotkey (its id is its index + 1) to the delegate.
 static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event, void *userData) {
     (void)next;
     EventHotKeyID hkID = {0, 0};
     GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(hkID), NULL, &hkID);
-    PortholeAppDelegate *d = (PortholeAppDelegate *)userData;
-    if (hkID.id == 1)      [d quickAccessHotKey];   // Cmd-Shift-Space
-    else if (hkID.id == 2) [d lockHotKey];          // Cmd-Shift-L
+    if (hkID.signature == 'PHGK' && hkID.id > 0) [(PortholeAppDelegate *)userData globalHotkeyPressed:hkID.id - 1];
     return noErr;
 }
 
@@ -510,20 +511,23 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     _pbTimer = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(pollPasteboard) userInfo:nil repeats:YES];
     [[NSRunLoop currentRunLoop] addTimer:_pbTimer forMode:NSRunLoopCommonModes];
 
-    // Global hotkeys, the combos modern 1Password users expect: Cmd-Shift-Space ->
-    // Quick Access, Cmd-Shift-L -> Lock. Carbon's RegisterEventHotKey works app-wide
-    // (no Accessibility permission needed), which is what a menu-bar app wants. These
-    // are 1Password-specific -- other viewers (Signal) register none.
-    id globalHotkeys = PortholeKeyboardOptions()[@"globalHotkeys"];
-    if ([self isOnePassword] && (![globalHotkeys isKindOfClass:[NSNumber class]] || [globalHotkeys boolValue])) {
+    // Global hotkeys the app's manifest declares (keyboard.globalHotkeys). Carbon's RegisterEventHotKey
+    // works app-wide with no Accessibility permission, which is what a menu-bar app wants. A chord
+    // another app already holds is said and skipped; the rest still register.
+    _globalHotkeys = [PortholeGlobalHotkeysFromOptions(PortholeKeyboardOptions()) retain];
+    if (_globalHotkeys.count) {
+        _globalHotkeyRefs = calloc(_globalHotkeys.count, sizeof(EventHotKeyRef));
         EventTypeSpec hkType = { kEventClassKeyboard, kEventHotKeyPressed };
         InstallApplicationEventHandler(&porthole_hotkey_handler, 1, &hkType, self, NULL);
-        EventHotKeyID qaID = { 'OPQA', 1 };
-        RegisterEventHotKey(kVK_Space, cmdKey | shiftKey, qaID,
-                            GetApplicationEventTarget(), 0, &_hotKeyRef);
-        EventHotKeyID lkID = { 'OPLK', 2 };
-        RegisterEventHotKey(kVK_ANSI_L, cmdKey | shiftKey, lkID,
-                            GetApplicationEventTarget(), 0, &_lockHotKeyRef);
+        for (NSUInteger i = 0; i < _globalHotkeys.count; i++) {
+            PortholeGlobalHotkey *k = _globalHotkeys[i];
+            EventHotKeyID hkID = { 'PHGK', (UInt32)(i + 1) };
+            if (RegisterEventHotKey(k.keyCode, k.carbonModifiers, hkID, GetApplicationEventTarget(), 0,
+                                    &_globalHotkeyRefs[i]) != noErr) {
+                fprintf(stderr, "porthole: global hotkey %s is taken\n", [k.chord UTF8String]);
+                _globalHotkeyRefs[i] = NULL;
+            }
+        }
     }
 
     // Menu-bar-resident Dock behavior: keep a Dock icon only while a real (titled) window
@@ -537,11 +541,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 
 }
 
-// Cmd-Shift-Space: summon Quick Access directly (native 1Password's hotkey opens
-// the panel, not the menu). No tray yet -> nothing to summon.
-- (void)quickAccessHotKey { [self summonQuickAccess]; }
-// Cmd-Shift-L: lock (the native macOS 1Password lock shortcut).
-- (void)lockHotKey { [self focusMainThenShortcut:@"l" keyval:'l' shift:YES]; }
+// A declared global hotkey: a combo for the app (its next popup brought forward centred, or its main
+// window shown first), or a program the preset ships, told the app in front at the press.
+- (void)globalHotkeyPressed:(UInt32)index {
+    if (index >= _globalHotkeys.count) return;
+    PortholeGlobalHotkey *k = _globalHotkeys[index];
+    if (k.run) PortholeHotkeyRun(k.run, [[NSWorkspace sharedWorkspace] frontmostApplication]);
+    else if (k.popup) [self summonPopupWithSend:k.send];
+    else [self focusMainThenSend:k.send];
+}
 
 - (void)windowWid:(long)wid resizedTo:(NSSize)size { [_windows[@(wid)] appResizedTo:size]; }
 
@@ -549,9 +557,15 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     if (title && _titles[@(wid)]) _titles[@(wid)] = title;
     [self titlesChanged];
 }
-// 1Password's titles say whether it's locked; menu.json's Lock grays out while it is.
+// The app's titles may say a state its manifest names (1Password's say whether it's locked); a menu
+// item marked enabled_when "unlocked" grays out while it is.
 - (void)titlesChanged {
-    [_staticMenu setAppLocked:!PortholeLockItemEnabled([_titles allValues])];
+    [_staticMenu setAppLocked:PortholeTitlesSayState([_titles allValues], [self manifestStates], @"locked")];
+}
+- (NSDictionary *)menuManifest { return PortholeMenuManifest(); }
+- (NSDictionary *)manifestStates {
+    id states = [self menuManifest][@"states"];
+    return [states isKindOfClass:[NSDictionary class]] ? states : nil;
 }
 - (void)newWindowWid:(long)wid frame:(NSRect)frame overrideRedirect:(BOOL)overrideRedirect title:(NSString *)title menuPopupParent:(long)parent xid:(long)xid {
     NSWindow *owner = parent ? [_windows[@(parent)] nativeWindow] : nil;
@@ -586,8 +600,8 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     } else if (!overrideRedirect) {
         [w.nativeWindow orderFront:nil];
     }
-    // A tray was just clicked/hotkeyed -> this OR window is 1Password's Quick
-    // Access panel; show it centered (where modern 1Password puts it) rather than
+    // A popup was just summoned (a tray item or hotkey marked popup) -> this OR window is it (as
+    // 1Password's Quick Access); show it centered (where modern 1Password puts it) rather than
     // at its remote position relative to the main window.
     if (_trayPopupPending && overrideRedirect) {
         [w centerOnScreen];
@@ -1018,7 +1032,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 // replace this with real per-app config.
 - (NSString *)appDisplayName {
     NSString *n = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"];
-    return n.length ? n : @"1Password";
+    return n.length ? n : [[NSProcessInfo processInfo] processName];
 }
 // The app IDENTITY slug (e.g. "1password"): the last component of the bundle id
 // (dev.mavergreen.porthole.<slug>). Per-app behavior + the menu socket key off THIS,
@@ -1026,10 +1040,9 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (NSString *)appSlug {
     return PortholeAppSlug();
 }
-- (BOOL)isOnePassword { return [[self appSlug] isEqualToString:@"1password"]; }
 
-// The menu the menu-bar item pops. For 1Password it mirrors native (Open / Quick
-// Access / Lock / Settings / Quit); other apps get a generic Open <name> / Quit.
+// The menu the menu-bar item pops: Open <name>, the items the app's manifest declares (1Password's
+// mirror its native menu: Open Quick Access / Lock / Settings), then Quit.
 - (NSMenu *)buildTrayMenu {
     NSMenu *m = [[[NSMenu alloc] initWithTitle:[self appDisplayName]] autorelease];
     [m setDelegate:self];   // menuNeedsUpdate: enables Lock by the app's real state
@@ -1038,21 +1051,28 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     // equivalents right-align in a column, like modern macOS. Use the menu's OWN font.
     NSFont *mfont = [m font] ?: [NSFont menuFontOfSize:0];
     NSDictionary *fa = @{NSFontAttributeName: mfont};
-    CGFloat tabLoc = [@"Open Quick Access" sizeWithAttributes:fa].width + 24
-                   + [@"⇧⌘Space" sizeWithAttributes:fa].width;
+    NSArray *declared = PortholeTrayMenuItemsFromManifest([self menuManifest]);
+    CGFloat widest = 0, widestLabel = 0;
+    for (PortholeTrayMenuItem *it in declared) {
+        widest = MAX(widest, [it.title ?: @"" sizeWithAttributes:fa].width);
+        widestLabel = MAX(widestLabel, [it.shortcutLabel ?: @"" sizeWithAttributes:fa].width);
+    }
+    CGFloat tabLoc = widest + 24 + widestLabel;
     [m setMinimumWidth:tabLoc + 24];
     [self addItemTo:m title:[@"Open " stringByAppendingString:[self appDisplayName]]
            shortcut:nil action:@selector(menuOpenMain:) tabLoc:tabLoc];
-    if ([self isOnePassword]) {
-        // 1Password-only: Quick Access + Lock ride the global hotkeys (shown for
-        // display); Settings has no shortcut.
-        [self addItemTo:m title:@"Open Quick Access" shortcut:@"⇧⌘Space" action:@selector(menuQuickAccess:) tabLoc:tabLoc];
-        [m addItem:[NSMenuItem separatorItem]];
-        [[self addItemTo:m title:@"Lock"     shortcut:@"⇧⌘L" action:@selector(menuLock:)     tabLoc:tabLoc] setTag:1];
-        [self addItemTo:m title:@"Settings" shortcut:nil     action:@selector(menuSettings:) tabLoc:tabLoc];
-    } else {
-        [m addItem:[NSMenuItem separatorItem]];
+    // The app's own items (its manifest's trayMenu): each sends its combo, as a menu item's send does.
+    [_trayItems release];
+    _trayItems = [declared retain];
+    // Declared items sit between Open and Quit exactly as declared; with none, a separator does.
+    for (NSUInteger i = 0; i < declared.count; i++) {
+        PortholeTrayMenuItem *it = declared[i];
+        if (it.separator) { [m addItem:[NSMenuItem separatorItem]]; continue; }
+        NSMenuItem *item = [self addItemTo:m title:it.title shortcut:it.shortcutLabel
+                                    action:@selector(menuTrayItem:) tabLoc:tabLoc];
+        [item setRepresentedObject:@(i)];
     }
+    if (!declared.count) [m addItem:[NSMenuItem separatorItem]];
     [self addItemTo:m title:@"Quit" shortcut:nil action:@selector(menuQuit:) tabLoc:tabLoc];
     return m;
 }
@@ -1074,9 +1094,14 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     [it setAttributedTitle:as];
     return it;
 }
-// As on a modern Mac, the 1Password tray menu's Lock grays out while the app is locked.
+// A declared item's enabledWhen (as on a modern Mac, 1Password's Lock grays out while it's locked).
 - (void)menuNeedsUpdate:(NSMenu *)menu {
-    [[menu itemWithTag:1] setEnabled:PortholeLockItemEnabled([_titles allValues])];
+    for (NSMenuItem *item in [menu itemArray]) {
+        NSNumber *index = [[item representedObject] isKindOfClass:[NSNumber class]] ? [item representedObject] : nil;
+        if (!index || [index unsignedIntegerValue] >= _trayItems.count) continue;
+        PortholeTrayMenuItem *it = _trayItems[[index unsignedIntegerValue]];
+        [item setEnabled:PortholeEnabledWhen(it.enabledWhen, [_titles allValues], [self manifestStates])];
+    }
     NSMenuItem *upd = [menu itemWithTag:2];
     if (!upd) return;
     NSString *cache = [[[NSProcessInfo processInfo] environment][@"PORTHOLE_CACHE_DIR"] length]
@@ -1200,8 +1225,10 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 - (void)menuUndo:(id)s      { [self editCommand:@"undo" nativeAction:@selector(undo:) key:@"z" shift:NO sender:s]; }
 - (void)menuRedo:(id)s      { [self editCommand:@"redo" nativeAction:@selector(redo:) key:@"z" shift:YES sender:s]; }
 - (void)menuQuitShortcut:(id)sender {
-    // 1Password stays resident so its global Quick Access chord still works.
-    if ([self isOnePassword]) [[NSApp keyWindow] performClose:nil];
+    // An app whose manifest says so stays resident on ⌘Q, as 1Password for Mac does, so its global
+    // hotkeys still answer.
+    id closes = [self menuManifest][@"commandQClosesWindow"];
+    if ([closes isKindOfClass:[NSNumber class]] && [closes boolValue]) [[NSApp keyWindow] performClose:nil];
     else [NSApp terminate:sender];
 }
 - (NSMenuItem *)item:(NSMenu *)m title:(NSString *)t action:(SEL)a key:(NSString *)k target:(id)tg {
@@ -1223,6 +1250,11 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
         else if ([send isEqualToString:@"@quit"])     [NSApp terminate:nil];
         return;
     }
+    [self sendString:send toWindow:[self keyOPWindow]];
+}
+// A combo such as "ctrl+shift+l" to `window`, as the app's key bindings take it.
+- (void)sendString:(NSString *)send toWindow:(PortholeWindow *)window {
+    if (![send isKindOfClass:[NSString class]] || !send.length || [send hasPrefix:@"@"]) return;
     NSArray *parts = [send componentsSeparatedByString:@"+"];
     NSMutableArray *mods = [NSMutableArray array];
     for (NSUInteger i = 0; i + 1 < parts.count; i++) {
@@ -1240,7 +1272,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     else if ([key isEqualToString:@"period"]) keyval = '.';
     else if ([key isEqualToString:@"space"])  keyval = ' ';
     else if (key.length == 1)                 keyval = [key characterAtIndex:0];
-    [[self keyOPWindow] sendCombo:mods keyname:key keyval:keyval];
+    [window sendCombo:mods keyname:key keyval:keyval];
 }
 - (void)portholeUnmatchedShortcut:(NSEvent *)event {
     if (![self keyOPWindow]) return;
@@ -1332,35 +1364,32 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 
     [_menuController useStaticProducer:_staticMenu remoteProducer:_remoteMenu];
 }
-// Summon Quick Access: 1Password's shortcut is Ctrl+Shift+Space, sent to the
-// focused main window (verified: a tray left-click merely toggles the main window,
-// it does NOT open Quick Access). Flag the next OR window to be centered.
-- (void)summonQuickAccess {
+// Summon a popup the app opens on a combo (as 1Password's Quick Access on Ctrl+Shift+Space), sent to
+// the focused main window. Flag the next OR window to be centered.
+- (void)summonPopupWithSend:(NSString *)send {
     PortholeWindow *mainWin = _mainWid ? _windows[@(_mainWid)] : nil;
     if (!mainWin) return;
     // Do NOT activate the whole app -- that foregrounds the (backgrounded) main
     // window too. Only the Quick Access panel should come forward: it does so itself
     // when it maps (makeKeyPopup -> orderFrontRegardless + becomes key).
     _trayPopupPending = YES;
-    // Focus 1Password server-side WITHOUT showing our main window (rds_window_focus,
-    // not showFront), so summoning Quick Access doesn't raise or reopen the main window.
+    // Focus the app server-side WITHOUT showing our main window (rds_window_focus,
+    // not showFront), so summoning the popup doesn't raise or reopen the main window.
     rds_window_focus_gained(_session, _mainWid);
-    [mainWin sendControlShortcut:@"space" keyval:' ' shift:YES];
+    [self sendString:send toWindow:mainWin];
 }
-// Bring the main window forward (focusing 1Password server-side) then drive it with
-// a Ctrl(+Shift)+key shortcut -- the reliable way to reach the app, as `op lock`
-// does (windowfocus, then the shortcut).
-- (void)focusMainThenShortcut:(NSString *)keyname keyval:(uint32_t)keyval shift:(BOOL)shift {
+// Bring the main window forward, then send it a combo (as a menu item's "send" does).
+- (void)focusMainThenSend:(NSString *)send {
     PortholeWindow *mainWin = _mainWid ? _windows[@(_mainWid)] : nil;
     if (!mainWin) return;
     [self activateForAppWindow];
     [mainWin showFront];
-    [mainWin sendControlShortcut:keyname keyval:keyval shift:shift];
+    [self sendString:send toWindow:mainWin];
 }
 // Show the main window. If we still have it (you closed the Porthole window but it's
-// alive client-side), just bring it front. If 1Password destroyed it (its own tray
-// toggle-hide), we have nothing to show -> forward a tray left-click, which makes
-// 1Password re-create/show its window (that toggle is what closed it).
+// alive client-side), just bring it front. If the app destroyed it (as 1Password's own tray
+// toggle-hide does), we have nothing to show -> forward a tray left-click, which makes
+// the app re-create/show its window (that toggle is what closed it).
 - (void)menuOpenMain:(id)s {
     (void)s;
     [self activateForAppWindow];
@@ -1368,9 +1397,13 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
     NSNumber *twid = [[_trays allKeys] firstObject];
     if (twid) { long t = [twid longValue]; rds_button(_session, t, 1, 1, 0, 0); rds_button(_session, t, 1, 0, 0, 0); }
 }
-- (void)menuQuickAccess:(id)s { (void)s; [self summonQuickAccess]; }
-- (void)menuLock:(id)s        { (void)s; [self focusMainThenShortcut:@"l"     keyval:'l' shift:YES]; }
-- (void)menuSettings:(id)s    { (void)s; [self focusMainThenShortcut:@"comma" keyval:',' shift:NO]; }
+- (void)menuTrayItem:(NSMenuItem *)sender {
+    NSUInteger i = [[sender representedObject] unsignedIntegerValue];
+    if (i >= _trayItems.count) return;
+    PortholeTrayMenuItem *it = _trayItems[i];
+    if (it.popup) [self summonPopupWithSend:it.send];
+    else [self focusMainThenSend:it.send];
+}
 - (void)menuQuit:(id)s        { (void)s; [NSApp terminate:nil]; }
 // Build an NSImage from a full-frame draw (jpeg/png data, or raw 3/4-byte BGR(X)).
 - (NSImage *)imageFromCoding:(NSString *)coding pixels:(NSData *)pixels w:(int)w h:(int)h stride:(int)stride {
@@ -1404,7 +1437,7 @@ static OSStatus porthole_hotkey_handler(EventHandlerCallRef next, EventRef event
 }
 // Re-launching (`op gui` / clicking the app) while we sit resident in the menu bar
 // with no window open: single-instance means LaunchServices re-activates us rather
-// than starting a second process -- so bring the main 1Password window back.
+// than starting a second process -- so bring the app's main window back.
 // During an install's prepare, it's this process the click re-activates (same bundle, already
 // running): remember, and launch once the build is done.
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)hasVisible {
@@ -1566,8 +1599,11 @@ static BOOL PortholeCaptureForwardingEnabled(NSUserDefaults *defaults, NSString 
     [_notifications release];
     [_notificationNavigation stop]; [_notificationNavigation release];
     [_badgeMonitor stop]; [_badgeMonitor release]; [_badgeCount release];
-    if (_hotKeyRef) UnregisterEventHotKey(_hotKeyRef);
-    if (_lockHotKeyRef) UnregisterEventHotKey(_lockHotKeyRef);
+    for (NSUInteger i = 0; _globalHotkeyRefs && i < _globalHotkeys.count; i++)
+        if (_globalHotkeyRefs[i]) UnregisterEventHotKey(_globalHotkeyRefs[i]);
+    free(_globalHotkeyRefs); _globalHotkeyRefs = NULL;
+    [_globalHotkeys release]; _globalHotkeys = nil;
+    [_trayItems release]; _trayItems = nil;
     [_pbTimer invalidate];
     rds_destroy(_session);
     [_windows release];   // before the copy their views read

@@ -1,11 +1,15 @@
-// PortholeWindowTitles -- what a remote window's title says. 1Password names its locked window
-// "Lock Screen — 1Password"; that title is how the viewer knows the app is locked.
+// PortholeWindowTitles -- what a remote window's title says. An app's manifest may name states its
+// titles show, top-level "states": {"locked": {"titlePrefix": "Lock Screen"}} (1Password names its
+// locked window "Lock Screen — 1Password"); menu items can then be enabled only in or out of one.
 #import <Foundation/Foundation.h>
 NSString *PortholeTitleFromMetadata(id metadata);
 long PortholeXidFromMetadata(id metadata);   // the window's X id (xpra sends hex text); 0 = unknown
-int PortholeOnePasswordLockState(NSArray *titles);   // 1 locked, 0 unlocked, -1 unknown
+// YES when any title shows `state` as `states` (the manifest's "states") defines it.
+BOOL PortholeTitlesSayState(NSArray *titles, NSDictionary *states, NSString *state);
 NSString *PortholeTrackedTitle(BOOL overrideRedirect, NSString *title);   // nil: not a window we track
-BOOL PortholeLockItemEnabled(NSArray *titles);                            // Lock grays out while locked
+// A menu item's "enabledWhen": "<state>", "not:<state>", or "unlocked" (as "not:locked"); none or an
+// unknown condition leaves it enabled.
+BOOL PortholeEnabledWhen(NSString *condition, NSArray *titles, NSDictionary *states);
 BOOL PortholeWantsDockIcon(BOOL visibleAppWindow, NSUInteger trayCount, BOOL unread);  // no tray to click -> keep the Dock
 BOOL PortholeCloseTellsApp(BOOL isMainWindow, BOOL overrideRedirect);       // a Mac close closes it in the app
 BOOL PortholeQuitsWhenWindowsClose(BOOL appHasShownSomething, NSUInteger trayCount);  // not while still starting

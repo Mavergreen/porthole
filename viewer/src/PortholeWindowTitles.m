@@ -27,16 +27,25 @@ long PortholeXidFromMetadata(id metadata) {
     return (errno == 0 && *end == '\0' && v > 0) ? v : 0;
 }
 
-int PortholeOnePasswordLockState(NSArray *titles) {
-    if (titles.count == 0) return -1;
-    for (NSString *t in titles) if ([t hasPrefix:@"Lock Screen"]) return 1;
-    return 0;
+BOOL PortholeTitlesSayState(NSArray *titles, NSDictionary *states, NSString *state) {
+    id spec = [states isKindOfClass:[NSDictionary class]] && state ? states[state] : nil;
+    id prefix = [spec isKindOfClass:[NSDictionary class]] ? spec[@"titlePrefix"] : nil;
+    if (![prefix isKindOfClass:[NSString class]] || ![prefix length]) return NO;
+    for (id t in titles) if ([t isKindOfClass:[NSString class]] && [t hasPrefix:prefix]) return YES;
+    return NO;
 }
 
 NSString *PortholeTrackedTitle(BOOL overrideRedirect, NSString *title) {
     return overrideRedirect ? nil : (title ?: @"");
 }
-BOOL PortholeLockItemEnabled(NSArray *titles) { return PortholeOnePasswordLockState(titles) != 1; }
+BOOL PortholeEnabledWhen(NSString *condition, NSArray *titles, NSDictionary *states) {
+    if (![condition isKindOfClass:[NSString class]] || !condition.length) return YES;
+    if ([condition isEqualToString:@"unlocked"]) condition = @"not:locked";
+    if ([condition hasPrefix:@"not:"])
+        return !PortholeTitlesSayState(titles, states, [condition substringFromIndex:4]);
+    id spec = [states isKindOfClass:[NSDictionary class]] ? states[condition] : nil;
+    return spec ? PortholeTitlesSayState(titles, states, condition) : YES;
+}
 BOOL PortholeWantsDockIcon(BOOL visibleAppWindow, NSUInteger trayCount, BOOL unread) { return visibleAppWindow || trayCount == 0 || unread; }
 // Closing a window on the Mac closes it in the app, as a Linux window manager would; only the main
 // window closes to the menu bar, and popups are the app's to dismiss.

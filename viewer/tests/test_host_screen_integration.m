@@ -7,10 +7,12 @@
 
 @interface MenuFixture : PortholeAppDelegate
 @property(nonatomic, copy) NSString *fixtureSlug;
+@property(nonatomic, copy) NSDictionary *fixtureManifest;
 @end
 @implementation MenuFixture
 - (NSString *)appSlug { return _fixtureSlug; }
-- (void)dealloc { [_fixtureSlug release]; [super dealloc]; }
+- (NSDictionary *)menuManifest { return _fixtureManifest ?: @{}; }
+- (void)dealloc { [_fixtureSlug release]; [_fixtureManifest release]; [super dealloc]; }
 @end
 
 @interface ActivationFixture : NSObject
@@ -93,9 +95,22 @@ static void checkAppMenus(void) {
         assert(![appMenu itemWithTitle:@"Forward Mac Cameras"]);
         NSMenu *tray = [d buildTrayMenu];
         assert(![tray itemWithTitle:@"Notifications"]);
-        if ([slug isEqualToString:@"1password"])
-            assert([tray indexOfItemWithTarget:d andAction:@selector(menuQuickAccess:)] >= 0);
+        // Whatever the app, its menu-bar items come only from its manifest (none here): no slug is
+        // special. Without any, the menu is Open <name> / — / Quit, as before.
+        assert([tray indexOfItemWithTarget:d andAction:@selector(menuTrayItem:)] < 0);
+        assert(tray.numberOfItems == 3 && [[tray itemAtIndex:1] isSeparatorItem]);
     }
+    // Declared items sit between Open and Quit exactly as declared: 1Password's menu stays
+    // Open / Open Quick Access / — / Lock / Settings / Quit, no separator added before Quit.
+    d.fixtureManifest = @{@"trayMenu": @[
+        @{@"title": @"Open Quick Access", @"send": @"ctrl+shift+space", @"popup": @YES},
+        @{@"separator": @YES},
+        @{@"title": @"Lock", @"send": @"ctrl+shift+l", @"enabledWhen": @"unlocked"},
+        @{@"title": @"Settings", @"send": @"ctrl+comma"}]};
+    NSMenu *tray = [d buildTrayMenu];
+    assert(tray.numberOfItems == 6);
+    assert([[tray itemAtIndex:2] isSeparatorItem] && ![[tray itemAtIndex:4] isSeparatorItem]);
+    assert([[[tray itemAtIndex:5] title] isEqualToString:@"Quit"]);
 }
 
 @interface CameraBridgeFixture : PortholeDeviceBridge

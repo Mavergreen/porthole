@@ -13,7 +13,8 @@ NSArray *PortholeEditingKeys(NSEvent *event);
 NSArray *PortholeCommittedKeys(NSString *text);
 BOOL PortholeShouldInterpretText(NSEvent *event);
 
-NSDictionary *PortholeKeyboardOptions(void);
+NSDictionary *PortholeMenuManifest(void);      // the app's whole Resources/menu.json ({} without one)
+NSDictionary *PortholeKeyboardOptions(void);   // its "keyboard" object
 BOOL PortholeUsesMacTextNavigation(void);
 BOOL PortholeUsesRawOption(NSEvent *event);
 NSString *PortholeShortcutChord(NSString *characters, NSUInteger flags);

@@ -1174,9 +1174,18 @@ CONF=$(cd "$(dirname "$CONF_ARG")" && pwd)/$(basename "$CONF_ARG")
 [ -f "$CONF" ] || { echo "porthole materialize: no such conf: $CONF" >&2; exit 1; }
 
 # Load the conf for NAME + ICON_GLOB, using the same defaults the generator applies.
-APP= NAME= ICON_GLOB= ICON_URL= ABOUT_CMD= URL_SCHEMES= BADGES=
+APP= NAME= ICON_GLOB= ICON_URL= ABOUT_CMD= URL_SCHEMES= BADGES= WEBSITES=
 # shellcheck disable=SC1090
 . "$CONF"
+# WEBSITES: the sites the app is, as bare hosts (zoom.us), for anything that fills or routes by site.
+for _w in $WEBSITES; do
+  case $_w in
+    *[!A-Za-z0-9.-]*|*.|.*|"") _wbad=1 ;;
+    *.*) _wbad= ;;
+    *) _wbad=1 ;;
+  esac
+  [ -z "$_wbad" ] || { echo "porthole materialize: WEBSITES wants bare hosts such as zoom.us, not '$_w'" >&2; exit 1; }
+done
 # The conf's basename is authoritative for the slug -- a manifest SLUG= is ignored, exactly as
 # generate-viewer does. Compute it AFTER sourcing so a conf's SLUG= line cannot clobber it.
 SLUG=$(basename "$CONF" .conf)
@@ -1318,6 +1327,13 @@ fi
 BADGES_PLIST=false
 [ "$BADGES" != yes ] || BADGES_PLIST=true
 URL_TYPES=
+WEBSITES_PLIST=
+if [ -n "$WEBSITES" ]; then
+  WEBSITES_PLIST="
+	<key>PortholeWebsites</key><array>"
+  for _w in $WEBSITES; do WEBSITES_PLIST="$WEBSITES_PLIST<string>$_w</string>"; done
+  WEBSITES_PLIST="$WEBSITES_PLIST</array>"
+fi
 if [ -n "$URL_SCHEMES" ]; then
   URL_TYPES="
 	<key>CFBundleURLTypes</key><array><dict>
@@ -1338,7 +1354,7 @@ cat > "$BUNDLE/Contents/Info.plist" <<EOF
 	<key>CFBundleIdentifier</key><string>$BUNDLEID</string>
 	<key>CFBundleIconFile</key><string>$ICON_FILE</string>
 	<key>CFBundlePackageType</key><string>APPL</string>${ABOUT_CMD:+
-	<key>PortholeHasAbout</key><true/>}$URL_TYPES
+	<key>PortholeHasAbout</key><true/>}$URL_TYPES$WEBSITES_PLIST
 	<key>PortholeBadges</key><$BADGES_PLIST/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>LSMinimumSystemVersion</key><string>10.9</string>

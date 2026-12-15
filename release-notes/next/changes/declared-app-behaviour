@@ -1,0 +1,1 @@
+Apps declare their own global shortcuts, menu-bar menu items, locked state and Command-Q behaviour, so Porthole no longer builds in 1Password's.
