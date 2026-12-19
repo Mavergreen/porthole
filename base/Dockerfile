@@ -17,9 +17,9 @@
 # libskarnet is linked in statically; glibc stays dynamic, and both stages FROM the same pinned
 # Debian, so the copied binaries always meet the glibc they were built against.
 # Optional local caches reuse verified dependencies on space-constrained VMs.
-ARG FILE_DIALOG_BUILD_IMAGE=debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-ARG PORTHOLE_RUNTIME_BASE=debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS s6
+ARG FILE_DIALOG_BUILD_IMAGE=debian:13-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
+ARG PORTHOLE_RUNTIME_BASE=debian:13-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
+FROM debian:13-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747 AS s6
 ARG SKALIBS_REF
 ARG S6_REF
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git ca-certificates \
